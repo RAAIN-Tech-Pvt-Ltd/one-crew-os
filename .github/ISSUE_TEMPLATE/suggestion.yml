@@ -1,0 +1,43 @@
+name: Suggestion
+description: An idea for something new
+labels: [suggestion, feedback]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste keys, tokens, passwords or private code. Reports that contain them are refused."
+  - type: input
+    id: title
+    attributes:
+      label: Short title
+    validations: { required: true }
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup and install
+        - Terminal and deck
+        - Local web
+        - Agents and accounts
+        - Checks and standards
+        - Schedules and jobs
+        - Docs and website
+        - Other
+    validations: { required: true }
+  - type: input
+    id: contact
+    attributes:
+      label: Contact (optional)
+      description: An email only if you want a reply. It is the only place an email may appear.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent
+      options:
+        - label: I agree this may be published in this public repository
+          required: true

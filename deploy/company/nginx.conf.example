@@ -1,0 +1,34 @@
+# The company server behind an nginx that already holds ports 80 and 443. Replace crew.example.com, issue the
+# certificate first, and start the server with ONECREW_BIND=172.17.0.1 when this nginx runs in a container.
+upstream onecrew_company {
+    server host.docker.internal:8443;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name crew.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/crew.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/crew.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    client_max_body_size 25m;
+
+    location / {
+        # The certificate behind this one is the server's own, made on its first start; the traffic stays on this machine.
+        proxy_pass https://onecrew_company;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # Replaced, never added to: the server believes this address for its sign-in limits.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # The terminal and the live pages are streams: send each piece as it comes, and leave them open.
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}

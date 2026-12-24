@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "retrieved": "2026-12-11",
+  "entries": [
+    {
+      "id": "push-notifications",
+      "name": "Push notifications",
+      "for": "Reach a person's phone or browser when the app is closed: reminders, messages, order updates.",
+      "when": ["mobile", "web"],
+      "providers": [
+        { "name": "Firebase Cloud Messaging (Android, iOS, web)", "url": "https://firebase.google.com/docs/cloud-messaging/get-started" },
+        { "name": "Apple Push Notification service (iOS directly)", "url": "https://developer.apple.com/documentation/usernotifications/setting-up-a-remote-notification-server" }
+      ],
+      "steps": [
+        { "do": "Create a Firebase project in the Firebase console and register the app in it.", "approval": "account" },
+        { "do": "Add the Firebase Cloud Messaging library to the app and, on Android 13 or later, ask for the notification permission while the app is in the foreground.", "approval": null },
+        { "do": "On iOS, enable the push notification service for the app's identifier in the Apple developer account; the app then registers with APNs on each launch and receives a device token.", "approval": "account" },
+        { "do": "Send the device token to the server and store it per user; send notifications from the server (FCM, or an HTTP/2 POST to APNs).", "approval": null },
+        { "do": "Send a test notification from the Firebase console to a device with the app in the background and check it arrives.", "approval": null }
+      ],
+      "notes": ["APNs may reorder notifications sent to one device; do not depend on order.", "Credentials (service account keys, APNs keys) are provided by the owner and never written into the repository."],
+      "sources": [
+        { "title": "Get started with Firebase Cloud Messaging", "url": "https://firebase.google.com/docs/cloud-messaging/get-started" },
+        { "title": "Send your first message (Android)", "url": "https://firebase.google.com/docs/cloud-messaging/android/first-message" },
+        { "title": "Registering your app with APNs", "url": "https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns" },
+        { "title": "Sending notification requests to APNs", "url": "https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns" }
+      ]
+    },
+    {
+      "id": "app-store-release",
+      "name": "App Store release (iOS)",
+      "for": "Put an iOS app in front of testers and then the public.",
+      "when": ["ios"],
+      "providers": [{ "name": "App Store Connect and TestFlight", "url": "https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds" }],
+      "steps": [
+        { "do": "Enrol in the Apple Developer Program and create the app record in App Store Connect.", "approval": "money" },
+        { "do": "Upload a build with Xcode, Transporter or the App Store Connect API; the bundle identifier and version tie it to the record. Wait for Apple's processing email.", "approval": null },
+        { "do": "Add testers in TestFlight; the first build of a group goes to review for external testing.", "approval": "submission" },
+        { "do": "Select the build and submit it to App Review for distribution.", "approval": "submission" }
+      ],
+      "notes": ["A build made with a beta Xcode cannot be submitted for review.", "TestFlight builds expire after 90 days."],
+      "sources": [
+        { "title": "Upload builds (App Store Connect Help)", "url": "https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds" },
+        { "title": "App build statuses (App Store Connect Help)", "url": "https://developer.apple.com/help/app-store-connect/reference/app-build-statuses/" },
+        { "title": "Overview of TestFlight", "url": "https://developer.apple.com/help/app-store-connect/test-a-beta-version/overview-of-testflight/" }
+      ]
+    },
+    {
+      "id": "google-play-release",
+      "name": "Google Play release (Android)",
+      "for": "Put an Android app in front of testers and then the public.",
+      "when": ["android"],
+      "providers": [{ "name": "Google Play Console", "url": "https://support.google.com/googleplay/android-developer/answer/14151465" }],
+      "steps": [
+        { "do": "Create a Google Play developer account and the app in Play Console.", "approval": "money" },
+        { "do": "Release to the internal testing track first; it has no access requirements.", "approval": null },
+        { "do": "A personal account created after 13 November 2023 must run a closed test with at least 12 testers opted in for 14 days before applying for production access; recruit them.", "approval": "account" },
+        { "do": "Apply for production access in Play Console, summarising the testing feedback, then release to production.", "approval": "submission" }
+      ],
+      "notes": ["The tester count was lowered from 20 to 12 after the first announcement; check the Help Center article for the current figure before relying on it."],
+      "sources": [
+        { "title": "Test requirements for new personal developer accounts (Play Console Help)", "url": "https://support.google.com/googleplay/android-developer/answer/14151465" },
+        { "title": "Ensuring high quality apps on Google Play (Android Developers Blog, 2023-11)", "url": "https://android-developers.googleblog.com/2023/11/ensuring-high-quality-apps-on-google-play.html" }
+      ]
+    },
+    {
+      "id": "social-sign-in",
+      "name": "Social sign-in",
+      "for": "Let people sign in with an account they already have instead of a new password.",
+      "when": ["mobile", "web"],
+      "providers": [{ "name": "Sign in with Apple", "url": "https://developer.apple.com/forums/thread/765145" }],
+      "steps": [
+        { "do": "Decide which providers your people use, and register the app with each provider's developer console.", "approval": "account" },
+        { "do": "Add the provider's sign-in flow (OpenID Connect or its SDK) and map the provider's user id to your own user record.", "approval": null },
+        { "do": "For an iOS app that offers a third-party sign-in, check App Review guideline 4.8: reviewers have asked for Sign in with Apple, or an equivalent login option with its privacy features, alongside it.", "approval": null }
+      ],
+      "notes": ["The sources for guideline 4.8 are developer-forum threads and a news article, not Apple's own guideline text: read the current guideline before relying on it."],
+      "sources": [
+        { "title": "App Review, 4.8 Design: Login Services (Apple developer forums)", "url": "https://developer.apple.com/forums/thread/765145" },
+        { "title": "Sign in with Apple rules for the App Store (9to5Mac, 2024-01-27)", "url": "https://9to5mac.com/2024/01/27/sign-in-with-apple-rules-app-store/" }
+      ]
+    },
+    {
+      "id": "payments",
+      "name": "Taking payments",
+      "for": "Charge for a product or subscription.",
+      "when": ["web", "mobile"],
+      "providers": [{ "name": "Stripe Checkout (hosted page)", "url": "https://docs.stripe.com/checkout/quickstart" }],
+      "steps": [
+        { "do": "Create the payment provider account and complete its business verification.", "approval": "account" },
+        { "do": "Create a Checkout Session on the server (mode payment for one-time, subscription for recurring) and redirect the customer to the hosted page it returns.", "approval": null },
+        { "do": "Fulfil the order from the provider's checkout.session.completed webhook, not from the landing page.", "approval": null },
+        { "do": "Test with the provider's test mode, then switch to live keys supplied by the owner.", "approval": "money" }
+      ],
+      "notes": ["App stores have their own rules for digital goods sold inside an app; check them before using an outside payment page in a mobile app."],
+      "sources": [
+        { "title": "Build a Stripe-hosted checkout page", "url": "https://docs.stripe.com/checkout/quickstart" },
+        { "title": "Accept a payment", "url": "https://docs.stripe.com/payments/accept-a-payment" }
+      ]
+    },
+    {
+      "id": "pitch-deck",
+      "name": "Pitch deck",
+      "for": "Tell investors the story of the company in a few slides.",
+      "when": ["business"],
+      "providers": [{ "name": "Y Combinator seed deck guide", "url": "https://www.ycombinator.com/library/2u-how-to-build-your-seed-round-pitch-deck" }],
+      "steps": [
+        { "do": "Start from the title slide: the company name and one line saying what it does.", "approval": null },
+        { "do": "Build the deck around one narrative, slide by slide, following the guide; keep extra appendix slides to a minimum.", "approval": null },
+        { "do": "Design the slides to support the speaker; investors back teams, not slides.", "approval": null }
+      ],
+      "notes": ["The third-party summaries of the guide were not checked against the original; follow the guide itself."],
+      "sources": [
+        { "title": "How to build your seed round pitch deck (Y Combinator)", "url": "https://www.ycombinator.com/library/2u-how-to-build-your-seed-round-pitch-deck" },
+        { "title": "Intro to the YC seed deck (Y Combinator blog, 2018-03-12)", "url": "https://blog.ycombinator.com/intro-to-the-yc-seed-deck" },
+        { "title": "How to design a better pitch deck (Y Combinator)", "url": "https://www.ycombinator.com/blog/how-to-design-a-better-pitch-deck" }
+      ]
+    },
+    {
+      "id": "pilot",
+      "name": "Running a pilot",
+      "for": "Test the product with a few real customers before a full launch.",
+      "when": ["business"],
+      "providers": [{ "name": "Microsoft planning task list for conducting a pilot", "url": "https://technet.microsoft.com/en-us/library/cc961309.aspx" }],
+      "steps": [
+        { "do": "Write what the pilot covers and excludes, and what it must achieve.", "approval": null },
+        { "do": "Choose no more than three measurable success criteria with a threshold for each, so the pilot has a pass or fail.", "approval": null },
+        { "do": "Fix an end date or exit criteria so the pilot cannot run on without a decision.", "approval": null },
+        { "do": "Pick a small, defined group of users and plan support, training, communication and a way back.", "approval": "outreach" }
+      ],
+      "notes": ["Most of the sources are vendor or consultancy articles; treat their example numbers as examples, not standards."],
+      "sources": [
+        { "title": "Scope and Objectives (Microsoft TechNet)", "url": "https://technet.microsoft.com/en-us/library/cc961314.aspx" },
+        { "title": "Planning Task List for Conducting a Pilot (Microsoft TechNet)", "url": "https://technet.microsoft.com/en-us/library/cc961309.aspx" },
+        { "title": "Success Criteria for a PPM Pilot (Businessmap)", "url": "https://businessmap.io/blog/ppm-pilot-success-criteria" }
+      ]
+    }
+  ]
+}

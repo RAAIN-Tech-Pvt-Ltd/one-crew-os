@@ -1,0 +1,119 @@
+{
+  "$comment": "What the public repository receives on each release. Only git-tracked files are considered. A path is published when it matches an include prefix and no exclude prefix. 'map' copies a private-repo file to a different public path. 'built' adds what a build wrote, because a clone has no build tools. 'guides' publishes every user guide of the website as plain markdown, with its links kept inside the folder or sent to the site. In the 'filled' files, {{version}} is the version being released and {{sentence}} is the product's sentence in brand.json. The checks run before anything is written.",
+  "publicRepo": "RAAIN-Tech-Pvt-Ltd/one-crew-os",
+  "publicBranch": "main",
+  "include": [
+    "bin/",
+    "src/",
+    "test/",
+    "examples/",
+    "packaging/",
+    "deploy/company/",
+    "scripts/agents/model-switch.mjs",
+    "scripts/release/",
+    "scripts/test/",
+    "scripts/install/",
+    "scripts/setup/",
+    "LICENSE",
+    "NOTICE",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "brand.json",
+    "brand-icon.png",
+    "brand-icon-192.png",
+    "brand-icon-512.png",
+    ".gitattributes",
+    ".gitignore"
+  ],
+  "exclude": [
+    "test/device-sync-cloud.test.ts",
+    "test/platform-automations.test.ts",
+    "closed/",
+    "test/platform.test.ts",
+    "test/licensing.test.ts",
+    "test/module-fixtures.ts",
+    "test/platform-e2e.test.ts",
+    ".todo/",
+    "apps/onecrew-website/",
+    ".github/",
+    ".claude/",
+    "packaging/public/",
+    "test/platform-services.test.ts",
+    "test/platform-feedback.test.ts",
+    "test/module-platform.test.ts",
+    "test/paid-module.test.ts",
+    "test/deploy.test.ts",
+    "test/brand.test.ts",
+    "test/private/",
+    "test/site.test.ts",
+    "test/dependencies.test.ts",
+    "test/docs-feature.test.ts",
+    "test/issue-qa.test.ts",
+    "test/issues/",
+    "test/site-visibility.test.ts",
+    "test/site-tools.test.ts",
+    "test/web-pages.test.ts",
+    "test/knowledge-eval.test.ts",
+    "test/parity.test.ts"
+  ],
+  "map": {
+    "apps/onecrew-website/assets/logo.svg": "apps/onecrew-website/assets/logo.svg",
+    "packaging/public/README.md": "README.md",
+    "packaging/public/ci.yml": ".github/workflows/ci.yml",
+    "packaging/public/CONTRIBUTING.md": "CONTRIBUTING.md",
+    "packaging/public/logo.svg": "logo.svg",
+    "scripts/install/install.sh": "install.sh",
+    "scripts/install/install.ps1": "install.ps1",
+    "packaging/public/bug_report.yml": ".github/ISSUE_TEMPLATE/bug_report.yml",
+    "packaging/public/capability_feedback.yml": ".github/ISSUE_TEMPLATE/capability_feedback.yml",
+    "packaging/public/suggestion.yml": ".github/ISSUE_TEMPLATE/suggestion.yml",
+    "packaging/public/improvement.yml": ".github/ISSUE_TEMPLATE/improvement.yml",
+    "packaging/public/issue_config.yml": ".github/ISSUE_TEMPLATE/config.yml",
+    "packaging/public/pull_request_template.md": ".github/pull_request_template.md",
+    "packaging/public/feedback.yml": ".github/workflows/feedback.yml",
+    "packaging/public/dco.yml": ".github/workflows/sign-off.yml",
+    "packaging/public/SUPPORT.md": "SUPPORT.md",
+    "packaging/public/CODE_OF_CONDUCT.md": "CODE_OF_CONDUCT.md"
+  },
+  "built": {
+    "build/web-app/": "web-app/"
+  },
+  "guides": {
+    "from": "apps/onecrew-website/content/docs/",
+    "to": "docs/"
+  },
+  "filled": [
+    "README.md"
+  ],
+  "required": [
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "package.json",
+    "bin/onecrew.js",
+    "src/core/cli.ts"
+  ],
+  "forbiddenContent": [
+    {
+      "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+      "in": [
+        ""
+      ],
+      "why": "a signing or TLS key"
+    },
+    {
+      "pattern": "(from|import)\\s*\\(?\\s*['\"](\\.\\./)+closed/",
+      "in": [
+        "src/",
+        "bin/",
+        "test/",
+        "packaging/",
+        "scripts/"
+      ],
+      "why": "published code must not import the closed/ folder (exclude the file, or move what it needs out of closed/)"
+    }
+  ]
+}

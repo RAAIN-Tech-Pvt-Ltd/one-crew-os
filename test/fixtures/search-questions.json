@@ -1,0 +1,196 @@
+{
+  "about": "Questions about this repository with the files that answer them, for the search recall check (issue 266). Any one listed file in the top five counts as found.",
+  "questions": [
+    {
+      "question": "why are coding agent accounts kept in separate config folders",
+      "answers": [
+        ".docs/adr/0001-provider-accounts-use-config-homes.md"
+      ]
+    },
+    {
+      "question": "why is the first version of search based on words and not embeddings",
+      "answers": [
+        ".docs/adr/0008-indexing-large-repositories-with-access-scoping.md",
+        ".docs/features/search.md"
+      ]
+    },
+    {
+      "question": "where does onecrew keep its own data on disk",
+      "answers": [
+        "src/core/paths.ts"
+      ]
+    },
+    {
+      "question": "how are shell commands sorted into risk tiers before they run",
+      "answers": [
+        "src/core/risk.ts"
+      ]
+    },
+    {
+      "question": "which text counts as a secret and gets refused",
+      "answers": [
+        "src/core/secret-patterns.ts"
+      ]
+    },
+    {
+      "question": "how is someone offboarded and when is their access really revoked",
+      "answers": [
+        "src/core/company/offboard.ts",
+        ".docs/features/employee-registry.md"
+      ]
+    },
+    {
+      "question": "what does a workspace send to the hub and what is kept out",
+      "answers": [
+        "src/core/hub/report.ts",
+        ".docs/features/hub.md"
+      ]
+    },
+    {
+      "question": "how is a phone paired with the hub",
+      "answers": [
+        "src/core/hub/devices.ts"
+      ]
+    },
+    {
+      "question": "how does the hub audit trail show that a line was edited",
+      "answers": [
+        "src/core/hub/audit.ts"
+      ]
+    },
+    {
+      "question": "what happens when every paid agent account is at its limit",
+      "answers": [
+        ".docs/features/free-model-fallback.md"
+      ]
+    },
+    {
+      "question": "can I use a model server on my own computer without an account or key",
+      "answers": [
+        ".docs/features/local-models.md"
+      ]
+    },
+    {
+      "question": "where do my personal rules for coding agents live",
+      "answers": [
+        ".docs/features/personal-rules.md",
+        ".docs/adr/0011-personal-rules-a-private-instruction-source.md"
+      ]
+    },
+    {
+      "question": "how do my settings move between my computers",
+      "answers": [
+        ".docs/features/device-sync.md"
+      ]
+    },
+    {
+      "question": "is a database required to keep state",
+      "answers": [
+        ".docs/features/storage.md",
+        ".docs/adr/0003-storage-behind-a-port-files-by-default.md"
+      ]
+    },
+    {
+      "question": "which ports does a project listen on",
+      "answers": [
+        "src/core/ports.ts"
+      ]
+    },
+    {
+      "question": "what does onecrew upgrade do after I pull",
+      "answers": [
+        "src/core/upgrade.ts"
+      ]
+    },
+    {
+      "question": "how do I take onecrew out of a repository",
+      "answers": [
+        "src/core/uninstall.ts"
+      ]
+    },
+    {
+      "question": "how is the reading grade of screen text measured",
+      "answers": [
+        "src/core/readability.ts"
+      ]
+    },
+    {
+      "question": "how does codex resume a session with a sandbox mode",
+      "answers": [
+        "src/core/agentops/providers.ts"
+      ]
+    },
+    {
+      "question": "how do we notice that a provider CLI dropped an option we rely on",
+      "answers": [
+        "src/core/agentops/drift.ts"
+      ]
+    },
+    {
+      "question": "which provider operations are confirmed and which are unverified",
+      "answers": [
+        "src/core/agentops/capabilities.ts"
+      ]
+    },
+    {
+      "question": "how are a project's services found from its compose file",
+      "answers": [
+        "src/core/services/discover.ts",
+        ".docs/features/project-services.md"
+      ]
+    },
+    {
+      "question": "who approved a company decision and what exactly was approved",
+      "answers": [
+        ".docs/features/decision-register.md",
+        "src/core/company/decisions.ts"
+      ]
+    },
+    {
+      "question": "how does a GitHub login map to a department and repositories",
+      "answers": [
+        ".docs/features/employee-registry.md",
+        "src/core/company/people.ts"
+      ]
+    },
+    {
+      "question": "what areas does the screen have and which one opens first",
+      "answers": [
+        ".docs/features/tabs.md",
+        ".docs/adr/0010-four-areas-inbox-first.md"
+      ]
+    },
+    {
+      "question": "how does a role send what it finds to the roles it reports to",
+      "answers": [
+        ".docs/features/role-reporting.md",
+        ".docs/adr/0014-roles-address-and-escalate-work.md"
+      ]
+    },
+    {
+      "question": "how is a pull request from the public repository checked before it is imported",
+      "answers": [
+        "src/core/contribution.ts"
+      ]
+    },
+    {
+      "question": "where do the results of scheduled jobs arrive",
+      "answers": [
+        ".docs/features/delivery.md"
+      ]
+    },
+    {
+      "question": "how does the board find status moves that are missing",
+      "answers": [
+        ".docs/features/board-automation.md"
+      ]
+    },
+    {
+      "question": "can the hub server run commands or open a terminal",
+      "answers": [
+        "src/core/hub/server.ts",
+        ".docs/adr/0013-self-hosting-security.md"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "supply-chain",
+  "title": "Supply chain",
+  "summary": "Reproducible installs, pinned CI actions and an update policy.",
+  "rules": [
+    { "id": "lockfile-present", "severity": "error", "type": "exists-if", "if": "package.json", "files": "package-lock.json|pnpm-lock.yaml|yarn.lock|bun.lockb|bun.lock", "why": "Without a lockfile every install can resolve different code.", "fix": "Commit the lockfile your package manager writes." },
+    { "id": "python-lock", "severity": "warn", "type": "exists-if", "if": "pyproject.toml", "files": "uv.lock|poetry.lock|requirements.txt|pdm.lock", "why": "Unpinned Python installs drift.", "fix": "Commit a lock or pinned requirements file." },
+    { "id": "actions-pinned", "severity": "warn", "type": "forbid", "files": ".github/workflows/*.yml|.github/workflows/*.yaml", "pattern": "uses:\\s*[^\\s@]+@(main|master|latest)\\b", "why": "A moving tag runs whatever the action's owner pushes next.", "fix": "Pin to a release tag or, better, a full commit SHA." },
+    { "id": "dependency-updates", "severity": "warn", "type": "exists", "files": ".github/dependabot.yml|.github/dependabot.yaml|renovate.json|.github/renovate.json|renovate.json5", "why": "Without an update bot, security fixes wait for someone to remember.", "fix": "Add Dependabot or Renovate configuration." },
+    { "id": "no-curl-pipe-shell", "severity": "warn", "type": "forbid", "files": "**/*.sh|Dockerfile|**/Dockerfile|.github/workflows/*.yml", "pattern": "curl[^|\\n]*\\|\\s*(sudo\\s+)?(ba|z)?sh\\b", "why": "Piping a download into a shell runs unverified code.", "fix": "Download, verify a checksum or signature, then run." }
+  ]
+}

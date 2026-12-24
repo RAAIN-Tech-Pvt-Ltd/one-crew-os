@@ -1,0 +1,26 @@
+# Takes a first look at new feedback: labels possible duplicates, spam and leaked keys. A person decides the rest.
+name: feedback
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: feedback
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The issue's text is read by the script, never put into this file's shell.
+      - run: node scripts/release/triage-feedback.mjs --repo "$GITHUB_REPOSITORY" --apply
+        env:
+          GH_TOKEN: ${{ github.token }}

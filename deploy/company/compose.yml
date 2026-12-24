@@ -1,0 +1,41 @@
+# OneCrew OS for a whole company: the server, and Caddy in front of it with a public certificate it gets by itself.
+#   ONECREW_DOMAIN=crew.example.com docker compose -f deploy/company/compose.yml up -d --build
+#   docker compose -f deploy/company/compose.yml logs onecrew     shows the setup code
+# Already have a proxy? Start only the server (`up -d --build onecrew`) and send your proxy to https://127.0.0.1:8443;
+# nginx.conf.example is a site for one that runs in a container, with ONECREW_BIND=172.17.0.1 so that it can reach this.
+# On a server shared with other programs, ONECREW_MEMORY=512m keeps this one from taking their memory.
+name: onecrew-company
+services:
+  onecrew:
+    build:
+      context: ../..
+      dockerfile: deploy/company/Dockerfile
+    image: ${ONECREW_IMAGE:-onecrew-company}
+    restart: unless-stopped
+    environment:
+      ONECREW_HOST_ORIGIN: https://${ONECREW_DOMAIN:?set ONECREW_DOMAIN to the address people open, such as crew.example.com}
+      # The proxy in front is the only way in, so the address it gives for each visitor is believed.
+      ONECREW_HOST_PROXY: "1"
+      TZ: ${TZ:-UTC}
+    ports:
+      - "${ONECREW_BIND:-127.0.0.1}:${ONECREW_PORT:-8443}:8443"
+    volumes:
+      - data:/data
+    # What starting programs as another account and keeping each home closed need, and nothing else.
+    mem_limit: ${ONECREW_MEMORY:-0}
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [onecrew]
+    ports: ["80:80", "443:443"]
+    environment:
+      ONECREW_DOMAIN: ${ONECREW_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+volumes:
+  data:
+  caddy:

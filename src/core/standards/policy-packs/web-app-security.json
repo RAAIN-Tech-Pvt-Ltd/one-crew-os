@@ -1,0 +1,12 @@
+{
+  "id": "web-app-security",
+  "title": "Web application security",
+  "summary": "Common web vulnerabilities that a pattern check can catch before review.",
+  "rules": [
+    { "id": "no-eval", "severity": "error", "type": "forbid", "files": "**/*.js|**/*.ts|**/*.jsx|**/*.tsx|**/*.mjs", "pattern": "(^|[^.\\w])eval\\s*\\(|new\\s+Function\\s*\\(", "why": "eval runs strings as code; any user input in it is remote code execution.", "fix": "Parse the data (JSON.parse) or use a lookup table." },
+    { "id": "no-inner-html-assign", "severity": "warn", "type": "forbid", "files": "**/*.js|**/*.ts|**/*.jsx|**/*.tsx", "pattern": "\\.innerHTML\\s*=(?!=)|dangerouslySetInnerHTML", "why": "Assigning HTML from data is the classic XSS.", "fix": "Use textContent, or sanitize with a vetted library." },
+    { "id": "no-sql-concat", "severity": "warn", "type": "forbid", "files": "**/*.js|**/*.ts|**/*.py|**/*.go|**/*.java|**/*.cs|**/*.php", "pattern": "(SELECT|INSERT|UPDATE|DELETE)\\s[^;\\n]*(\\+\\s*\\w|\\$\\{|%s|\\.format\\(|f\")", "why": "Building SQL from strings is SQL injection.", "fix": "Use parameterized queries." },
+    { "id": "no-disabled-tls", "severity": "error", "type": "forbid", "files": "**", "pattern": "rejectUnauthorized\\s*:\\s*false|NODE_TLS_REJECT_UNAUTHORIZED\\s*=\\s*['\"]?0|verify\\s*=\\s*False|InsecureSkipVerify\\s*:\\s*true", "why": "Turning off certificate checks lets anyone on the network read and change traffic.", "fix": "Fix the certificate chain instead." },
+    { "id": "no-wildcard-cors-credentials", "severity": "warn", "type": "forbid", "files": "**/*.js|**/*.ts|**/*.py|**/*.go", "pattern": "Access-Control-Allow-Origin['\"]?\\s*[:,]\\s*['\"]\\*['\"]", "why": "A wildcard origin exposes the API to every site.", "fix": "List the allowed origins." }
+  ]
+}

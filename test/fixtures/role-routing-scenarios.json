@@ -1,0 +1,762 @@
+[
+  {
+    "name": "engineering team",
+    "enabled": [
+      "developer",
+      "qa",
+      "team-lead",
+      "architect",
+      "security",
+      "cto",
+      "project-manager",
+      "chief-of-staff",
+      "ceo"
+    ],
+    "planted": [
+      {
+        "from": "developer",
+        "finding": {
+          "subject": "login test",
+          "kind": "flaky-test",
+          "title": "The login test fails one run in five",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "login test"
+            }
+          ],
+          "detail": "It failed in 4 of the last 20 runs on main."
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "developer",
+        "finding": {
+          "subject": "build",
+          "kind": "slow-build",
+          "title": "The build takes 14 minutes, up from 6",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "build"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "qa",
+        "finding": {
+          "subject": "checkout",
+          "kind": "regression",
+          "title": "Checkout rejects saved cards since Tuesday",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "checkout"
+            }
+          ],
+          "to": [
+            "developer"
+          ],
+          "cc": [
+            "team-lead"
+          ]
+        },
+        "expect": {
+          "to": [
+            "developer",
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "cto",
+        "finding": {
+          "subject": "main pipeline",
+          "kind": "pipeline-broken",
+          "title": "The main pipeline has been red for a day",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "main pipeline"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "ceo",
+            "qa"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "security",
+        "finding": {
+          "subject": "config.js",
+          "kind": "secret-committed",
+          "title": "A live API key is committed in config.js",
+          "severity": "critical",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "config.js"
+            }
+          ],
+          "detail": "Rotate the key; the commit is public."
+        },
+        "expect": {
+          "to": [
+            "cto"
+          ],
+          "person": true
+        }
+      },
+      {
+        "from": "architect",
+        "finding": {
+          "subject": "billing module",
+          "kind": "boundary-violated",
+          "title": "The web layer calls the billing database directly",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "billing module"
+            }
+          ],
+          "to": [
+            "developer",
+            "team-lead"
+          ]
+        },
+        "expect": {
+          "to": [
+            "developer",
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "team-lead",
+        "finding": {
+          "subject": "sprint 14",
+          "kind": "at-risk",
+          "title": "Sprint 14 will miss two of its five items",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "sprint 14"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "project-manager"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "project-manager",
+        "finding": {
+          "subject": "release 2.3",
+          "kind": "blocked",
+          "title": "Release 2.3 waits on a vendor contract",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "release 2.3"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "chief-of-staff"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "architect",
+        "finding": {
+          "subject": "queue choice",
+          "kind": "decision-needed",
+          "title": "Choose a message queue before the payments work starts",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "queue choice"
+            }
+          ],
+          "escalate": true
+        },
+        "expect": {
+          "to": [
+            "cto"
+          ],
+          "person": true
+        }
+      },
+      {
+        "from": "developer",
+        "finding": {
+          "subject": "lodash",
+          "kind": "outdated-dependency",
+          "title": "lodash is three minor versions behind",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "lodash"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": false
+        }
+      }
+    ]
+  },
+  {
+    "name": "product team",
+    "enabled": [
+      "designer",
+      "product-manager",
+      "cpo",
+      "marketing",
+      "qa",
+      "team-lead",
+      "project-manager",
+      "chief-of-staff",
+      "ceo"
+    ],
+    "planted": [
+      {
+        "from": "designer",
+        "finding": {
+          "subject": "buttons",
+          "kind": "inconsistent-ui",
+          "title": "Primary buttons use three different colours",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "buttons"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "product-manager"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "product-manager",
+        "finding": {
+          "subject": "onboarding objective",
+          "kind": "objective-without-work",
+          "title": "The onboarding objective has no open work",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "onboarding objective"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "cpo"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "marketing",
+        "finding": {
+          "subject": "2.3 launch",
+          "kind": "no-launch-plan",
+          "title": "Release 2.3 has no launch plan",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "2.3 launch"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "cpo"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "cpo",
+        "finding": {
+          "subject": "roadmap",
+          "kind": "roadmap-drift",
+          "title": "Half of this quarter's work serves no objective",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "roadmap"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "ceo"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "product-manager",
+        "finding": {
+          "subject": "export request",
+          "kind": "likely-duplicate",
+          "title": "Two requests ask for the same CSV export",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "export request"
+            }
+          ],
+          "to": [
+            "designer"
+          ]
+        },
+        "expect": {
+          "to": [
+            "designer"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "qa",
+        "finding": {
+          "subject": "release 2.3",
+          "kind": "release-blocker",
+          "title": "Release 2.3 crashes on start on older phones",
+          "severity": "high",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "release 2.3"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": true
+        }
+      },
+      {
+        "from": "designer",
+        "finding": {
+          "subject": "signup form",
+          "kind": "accessibility",
+          "title": "The signup form cannot be used with a keyboard",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "signup form"
+            }
+          ],
+          "to": [
+            "product-manager"
+          ],
+          "cc": [
+            "qa"
+          ]
+        },
+        "expect": {
+          "to": [
+            "product-manager",
+            "qa"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "project-manager",
+        "finding": {
+          "subject": "design review",
+          "kind": "overdue",
+          "title": "The design review is a week overdue",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "design review"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "chief-of-staff"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "marketing",
+        "finding": {
+          "subject": "ads",
+          "kind": "over-budget",
+          "title": "Ad spend is 20 percent over this month's budget",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "ads"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "cpo"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "cpo",
+        "finding": {
+          "subject": "pricing",
+          "kind": "decision-needed",
+          "title": "Decide whether the team plan keeps its free tier",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "pricing"
+            }
+          ],
+          "to": [
+            "ceo"
+          ],
+          "escalate": true
+        },
+        "expect": {
+          "to": [
+            "ceo"
+          ],
+          "person": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "whole company",
+    "enabled": [
+      "developer",
+      "qa",
+      "team-lead",
+      "architect",
+      "security",
+      "security-reviewer",
+      "cto",
+      "designer",
+      "product-manager",
+      "cpo",
+      "marketing",
+      "project-manager",
+      "project-coordinator",
+      "knowledge-curator",
+      "decision-analyst",
+      "chief-of-staff",
+      "cfo",
+      "hr",
+      "ceo"
+    ],
+    "planted": [
+      {
+        "from": "developer",
+        "finding": {
+          "subject": "login test",
+          "kind": "flaky-test",
+          "title": "The login test fails one run in five",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "login test"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "hr",
+        "finding": {
+          "subject": "payments service",
+          "kind": "single-person-dependency",
+          "title": "Only one person has committed to payments this quarter",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "payments service"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "ceo",
+            "project-manager"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "cfo",
+        "finding": {
+          "subject": "cloud",
+          "kind": "over-budget",
+          "title": "Cloud spend is 30 percent over budget",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "cloud"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "ceo"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "security-reviewer",
+        "finding": {
+          "subject": "auth change",
+          "kind": "weak-check",
+          "title": "The new auth change skips the rate limit",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "auth change"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "security"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "knowledge-curator",
+        "finding": {
+          "subject": "setup guide",
+          "kind": "untouched",
+          "title": "The setup guide has not changed in a year",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "setup guide"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "chief-of-staff"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "decision-analyst",
+        "finding": {
+          "subject": "D-0012",
+          "kind": "stale-decision",
+          "title": "Decision D-0012 rests on an artifact that changed",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "D-0012"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "chief-of-staff"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "project-coordinator",
+        "finding": {
+          "subject": "migration",
+          "kind": "unowned",
+          "title": "The database migration has no owner",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "migration"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "chief-of-staff"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "cto",
+        "finding": {
+          "subject": "main pipeline",
+          "kind": "pipeline-broken",
+          "title": "The main pipeline has been red for two days",
+          "severity": "high",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "main pipeline"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "ceo",
+            "qa"
+          ],
+          "person": true
+        }
+      },
+      {
+        "from": "ceo",
+        "finding": {
+          "subject": "runway",
+          "kind": "runway",
+          "title": "Runway is under nine months at this spend",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "runway"
+            }
+          ]
+        },
+        "expect": {
+          "to": [],
+          "person": true
+        }
+      },
+      {
+        "from": "qa",
+        "finding": {
+          "subject": "search",
+          "kind": "flaky-test",
+          "title": "The search test times out on slow runners",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "search"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "team-lead"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "architect",
+        "finding": {
+          "subject": "cache",
+          "kind": "boundary-violated",
+          "title": "Three services read the cache with different keys",
+          "severity": "medium",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "cache"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "cto"
+          ],
+          "person": false
+        }
+      },
+      {
+        "from": "marketing",
+        "finding": {
+          "subject": "site",
+          "kind": "stale-page",
+          "title": "The pricing page shows last year's plans",
+          "severity": "low",
+          "evidence": [
+            {
+              "source": "fixture",
+              "ref": "site"
+            }
+          ]
+        },
+        "expect": {
+          "to": [
+            "cpo"
+          ],
+          "person": false
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,154 @@
+/**
+ * The employee registry. GitHub is the identity provider: a person is matched by their GitHub numeric user id, never by
+ * login (a login can be renamed or reused), and what they may reach comes from the org's teams as last imported, not from
+ * a second set of credentials. Authority profiles are data. Where a registry exists, a sensitive operation needs an
+ * identity that resolves to an active employee.
+ *
+ * The team data is a snapshot (`.onecrew/company/github-org.json`) that `company people import` reads from a file or from
+ * `gh api`; this module never calls GitHub itself, so access changes when the snapshot changes and no code does.
+ */
+import { readJson, writeJsonAtomic } from '../state.ts';
+import { join } from 'node:path';
+import { effectiveAccess, type Capped } from './access.ts';
+
+export const PROFILES = ['employee', 'project_owner', 'department_lead', 'company_owner', 'system_administrator', 'auditor'] as const;
+/** Reads the audit trail and never approves, rejects or answers anything (ADR 0013): checking a decision is not making it. */
+export const AUDITOR = 'auditor';
+export type Profile = (typeof PROFILES)[number];
+export type Permission = 'read' | 'triage' | 'write' | 'maintain' | 'admin';
+const RANK: Record<Permission, number> = { read: 1, triage: 2, write: 3, maintain: 4, admin: 5 };
+
+export interface Employee {
+  id: string;
+  /** GitHub's numeric user id: the stable key. */
+  githubId: number;
+  /** The login when last seen; informational. */
+  login: string;
+  email: string;
+  department: string;
+  position: string;
+  manager?: string;
+  status: 'active' | 'offboarding' | 'offboarded';
+  authority: Profile;
+  /** Who they are in a chat service, by that service's own id, so an answer given there can be theirs. */
+  contact?: Contact;
+  /** The approved hiring decision that added them; absent for the people added before the first company owner. */
+  decision?: string;
+  /** Who added them, verified against the registry. */
+  addedBy?: string;
+}
+export const CHANNELS = ['slack', 'telegram', 'teams', 'whatsapp', 'discord'] as const;
+export type Channel = (typeof CHANNELS)[number];
+export type Contact = Partial<Record<Channel, string>>;
+/** What an id looks like in each service: a Slack member id, a Telegram user id, an Entra object id, a phone number, a Discord user id. */
+const CONTACT: Record<Channel, [RegExp, string]> = {
+  slack: [/^[UW][A-Z0-9]{6,20}$/, 'a Slack member id, such as U012AB3CD'], telegram: [/^\d{4,20}$/, 'a numeric Telegram user id'],
+  teams: [/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, 'a Microsoft Entra object id'], whatsapp: [/^\+\d{7,15}$/, 'a phone number with its country code, such as +9779800000000'], discord: [/^\d{15,21}$/, 'a numeric Discord user id'],
+};
+export interface TeamGrant { repo: string; permission: Permission }
+export interface Team { slug: string; members: number[]; repos: TeamGrant[] }
+export interface OrgSnapshot { version: 1; org: string; importedAt: string; teams: Team[]; logins?: Record<string, number> }
+interface Registry { version: 1; employees: Employee[] }
+
+const dir = (root: string): string => join(root, '.onecrew', 'company');
+const regFile = (root: string): string => join(dir(root), 'employees.json');
+const orgFile = (root: string): string => join(dir(root), 'github-org.json');
+const read = (root: string): Registry => readJson<Registry>(regFile(root), { version: 1, employees: [] });
+
+export const employees = (root: string): Employee[] => read(root).employees;
+export const hasRegistry = (root: string): boolean => read(root).employees.length > 0;
+export const snapshot = (root: string): OrgSnapshot | undefined => readJson<OrgSnapshot | null>(orgFile(root), null) ?? undefined;
+
+export function addEmployee(root: string, e: Omit<Employee, 'status'> & { status?: Employee['status'] }): Employee {
+  if (!PROFILES.includes(e.authority)) throw new Error(`'${e.authority}' is not an authority profile (${PROFILES.join(', ')})`);
+  if (!Number.isInteger(e.githubId) || e.githubId <= 0) throw new Error('githubId is the numeric GitHub user id (not the login)');
+  if (!/^\S+@\S+\.\S+$/.test(e.email)) throw new Error(`'${e.email}' is not an email address`);
+  const r = read(root);
+  if (r.employees.some((x) => x.id === e.id)) throw new Error(`employee ${e.id} exists`);
+  if (r.employees.some((x) => x.githubId === e.githubId)) throw new Error(`GitHub user ${e.githubId} is already employee ${r.employees.find((x) => x.githubId === e.githubId)!.id}`);
+  const full: Employee = { ...e, status: e.status ?? 'active' };
+  writeJsonAtomic(regFile(root), { ...r, employees: [...r.employees, full] });
+  return full;
+}
+
+/** Says who a person is in a chat service; an empty id forgets it. One id belongs to one person. */
+export function setContact(root: string, id: string, contact: Contact): Employee {
+  const r = read(root);
+  const e = r.employees.find((x) => x.id === id);
+  if (!e) throw new Error(`no employee ${id}`);
+  const next: Contact = { ...e.contact };
+  for (const [ch, value] of Object.entries(contact) as [Channel, string][]) {
+    if (!value) { delete next[ch]; continue; }
+    const [shape, what] = CONTACT[ch];
+    if (!shape.test(value)) throw new Error(`'${value}' is not ${what}`);
+    const other = r.employees.find((x) => x.id !== id && x.contact?.[ch]?.toLowerCase() === value.toLowerCase());
+    if (other) throw new Error(`that ${ch} id belongs to ${other.id}`);
+    next[ch] = value;
+  }
+  const { contact: _, ...rest } = e;
+  const full: Employee = { ...rest, ...(Object.keys(next).length ? { contact: next } : {}) };
+  writeJsonAtomic(regFile(root), { ...r, employees: r.employees.map((x) => (x.id === id ? full : x)) });
+  return full;
+}
+
+/** The active employee a chat service's id belongs to, or undefined. */
+export const employeeByContact = (root: string, ch: Channel, id: string): Employee | undefined => (id ? employees(root).find((e) => e.status === 'active' && e.contact?.[ch]?.toLowerCase() === id.toLowerCase()) : undefined);
+
+export function setStatus(root: string, id: string, status: Employee['status']): Employee {
+  const r = read(root);
+  const e = r.employees.find((x) => x.id === id);
+  if (!e) throw new Error(`no employee ${id}`);
+  const next = { ...e, status };
+  writeJsonAtomic(regFile(root), { ...r, employees: r.employees.map((x) => (x.id === id ? next : x)) });
+  return next;
+}
+
+export function importSnapshot(root: string, s: OrgSnapshot): void {
+  if (s.version !== 1 || !Array.isArray(s.teams)) throw new Error('not an org snapshot: expected { version: 1, org, teams: [{ slug, members: [id], repos: [{ repo, permission }] }] }');
+  for (const t of s.teams) for (const g of t.repos) if (!(g.permission in RANK)) throw new Error(`team ${t.slug}: '${g.permission}' is not a permission`);
+  writeJsonAtomic(orgFile(root), s);
+}
+
+export interface Resolved {
+  employee: Employee;
+  department: string;
+  authority: Profile;
+  teams: string[];
+  /** Highest permission per repository across the person's teams, as GitHub grants it; empty for someone offboarded. */
+  repos: Record<string, Permission>;
+  /** What they may reach: `repos`, each held to the scope policy's cap (most restrictive wins). Use this to decide. */
+  access: Record<string, Permission>;
+  /** The grants the policy lowered or removed. */
+  capped: Capped[];
+}
+
+/** The employee for a GitHub login (through the snapshot's login map) or numeric id, with access from the teams as imported. Undefined when nobody active matches. */
+export function resolve(root: string, who: string | number): Resolved | undefined {
+  const snap = snapshot(root);
+  const githubId = typeof who === 'number' ? who : /^\d+$/.test(who) ? Number(who) : snap?.logins?.[who.toLowerCase()];
+  const e = employees(root).find((x) => (typeof who === 'string' && x.id === who) || (githubId !== undefined && x.githubId === githubId) || (githubId === undefined && x.login.toLowerCase() === String(who).toLowerCase() && !snap));
+  if (!e || (e.status !== 'active' && e.status !== 'offboarding')) return undefined;
+  const mine = (snap?.teams ?? []).filter((t) => t.members.includes(e.githubId));
+  const repos: Record<string, Permission> = {};
+  for (const t of mine) for (const g of t.repos) if (!repos[g.repo] || RANK[g.permission] > RANK[repos[g.repo]!]) repos[g.repo] = g.permission;
+  return { employee: e, department: e.department, authority: e.authority, teams: mine.map((t) => t.slug), repos, ...effectiveAccess(root, e, repos) };
+}
+
+/**
+ * The gate for a change to who can reach what (an org snapshot, a repository link, a repository's product): once the
+ * registry has people, the person behind the change must be one of them. Before the first person is added there is
+ * nobody to check against, which is how a company sets itself up.
+ */
+export function actingEmployee(root: string, who: string | undefined, what: string): void {
+  if (!hasRegistry(root)) return;
+  if (!who) throw new Error(`refused: ${what} needs --as <your id>, an active employee in the registry`);
+  verified(root, who);
+}
+
+/** The gate a sensitive operation calls: an identity that resolves to an active employee, or a refusal. With no registry there is nobody to verify against, so the operation is refused when `required`. */
+export function verified(root: string, who: string | number | undefined, required = true): Resolved | undefined {
+  if (!hasRegistry(root)) { if (required) throw new Error('refused: no employee registry exists, so no identity can be verified (onecrew company people add)'); return undefined; }
+  const r = who === undefined ? undefined : resolve(root, who);
+  if (!r) throw new Error(`refused: ${who ?? 'no identity'} is not an active employee`);
+  return r;
+}

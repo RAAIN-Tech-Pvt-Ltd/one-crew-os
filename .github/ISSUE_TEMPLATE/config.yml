@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/security/advisories/new
+    about: Report it privately. Never open a public issue for a vulnerability.
+  - name: Release notes
+    url: https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/blob/main/CHANGELOG.md
+    about: Check whether a newer release already changed it.
+  - name: Where to ask what
+    url: https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/blob/main/SUPPORT.md
+    about: Questions, bugs, ideas and security, and where each goes.

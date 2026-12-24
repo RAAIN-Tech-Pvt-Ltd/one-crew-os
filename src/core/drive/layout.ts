@@ -1,0 +1,92 @@
+/**
+ * The company Drive layout (issue 171): one structure every company gets, the folder each record kind lives in, and who
+ * may open or change each. The company connects its Drive once; people never connect their own. What a person can
+ * reach through OneCrew comes from this layout and their place in the employee registry, and never goes beyond what
+ * the Drive itself shares (see access.ts).
+ *
+ * The map from a layout key to a real folder id is kept in `.onecrew/drive.json`, so it changes without a code change.
+ */
+import { join } from 'node:path';
+import { readJson, writeJsonAtomic } from '../state.ts';
+import type { Employee, Profile } from '../company/people.ts';
+
+/** Who passes a rule: anyone matching one of its clauses. An empty rule lets no one in. */
+export interface Rule {
+  everyone?: boolean;
+  profiles?: Profile[];
+  /** Members of these departments. */
+  departments?: string[];
+  /** Department leads of these departments. */
+  leadsOf?: string[];
+  /** The person a per-person folder belongs to (employees/<id>). */
+  self?: boolean;
+}
+
+export type Sensitivity = 'open' | 'internal' | 'department' | 'restricted' | 'personal';
+
+export interface Entry {
+  /** The layout key: a path such as `hr/contracts`; `{department}` and `{employee}` are filled per department and person. */
+  key: string;
+  name: string;
+  purpose: string;
+  sensitivity: Sensitivity;
+  read: Rule;
+  write: Rule;
+  /** Files kept in it, by the name pattern OneCrew writes: a Sheet per month for the timeclock, for example. */
+  files?: { name: string; type: 'sheet' | 'doc'; what: string }[];
+}
+
+export const DEFAULT_DEPARTMENTS = ['Engineering', 'Product', 'Design', 'Marketing', 'Sales', 'Operations', 'Finance', 'HR'];
+const OWNER: Profile[] = ['company_owner'];
+
+/** The standard layout. Departments and people are filled in by `expand`. */
+export const LAYOUT: Entry[] = [
+  { key: 'company', name: 'Company', purpose: 'The top folder; everything else sits under it', sensitivity: 'internal', read: { everyone: true }, write: { profiles: OWNER } },
+  { key: 'company/knowledge', name: 'Knowledge base', purpose: 'How the company works: guides, processes, product knowledge', sensitivity: 'internal', read: { everyone: true }, write: { everyone: true } },
+  { key: 'company/policies', name: 'Policies and handbook', purpose: 'The employee handbook, policies and code of conduct', sensitivity: 'internal', read: { everyone: true }, write: { profiles: OWNER, leadsOf: ['HR'] } },
+  { key: 'company/legal', name: 'Legal and certificates', purpose: 'Registration, certificates, licences, legal agreements and board papers', sensitivity: 'restricted', read: { profiles: ['company_owner', 'auditor'] }, write: { profiles: OWNER } },
+  { key: 'departments/{department}', name: '{department}', purpose: "The department's own work", sensitivity: 'department', read: { departments: ['{department}'], profiles: OWNER }, write: { departments: ['{department}'] } },
+  { key: 'departments/{department}/shared', name: 'Shared with everyone', purpose: 'What the department publishes to the whole company', sensitivity: 'internal', read: { everyone: true }, write: { departments: ['{department}'] } },
+  { key: 'hr', name: 'People (HR)', purpose: 'People records; only HR leads and the company owner open it', sensitivity: 'restricted', read: { leadsOf: ['HR'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER } },
+  { key: 'hr/employees', name: 'Employee records', purpose: 'One folder per person', sensitivity: 'restricted', read: { leadsOf: ['HR'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER } },
+  { key: 'hr/employees/{employee}', name: '{employee}', purpose: "One person's records: offer, contract copy, reviews, documents; the person may read their own", sensitivity: 'personal', read: { self: true, leadsOf: ['HR'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER } },
+  { key: 'hr/onboarding', name: 'Onboarding', purpose: 'Checklists and welcome material for new people', sensitivity: 'internal', read: { everyone: true }, write: { leadsOf: ['HR'], profiles: OWNER }, files: [{ name: 'Onboarding checklist', type: 'sheet', what: 'One row per step, per new person' }] },
+  { key: 'hr/contracts', name: 'Contracts', purpose: 'Signed employment and contractor contracts', sensitivity: 'restricted', read: { leadsOf: ['HR'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER } },
+  { key: 'hr/timeclock', name: 'Timeclock', purpose: 'Hours worked, exported from OneCrew timesheets as a Sheet per week', sensitivity: 'restricted', read: { leadsOf: ['HR', 'Finance'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER }, files: [{ name: 'Timeclock {week}', type: 'sheet', what: 'Each person, day and project: in, out, minutes' }] },
+  { key: 'hr/leave', name: 'Leave', purpose: 'Leave taken and booked, exported from OneCrew', sensitivity: 'restricted', read: { leadsOf: ['HR'], profiles: OWNER }, write: { leadsOf: ['HR'], profiles: OWNER }, files: [{ name: 'Leave {year}', type: 'sheet', what: 'Each request: person, dates, kind, state' }] },
+  { key: 'finance', name: 'Finance', purpose: 'Budgets, invoices and reports', sensitivity: 'restricted', read: { departments: ['Finance'], profiles: ['company_owner', 'auditor'] }, write: { departments: ['Finance'], profiles: OWNER } },
+  { key: 'finance/payroll', name: 'Payroll', purpose: 'Pay runs, one Sheet per month', sensitivity: 'restricted', read: { leadsOf: ['Finance'], profiles: ['company_owner', 'auditor'] }, write: { leadsOf: ['Finance'], profiles: OWNER }, files: [{ name: 'Payroll {month}', type: 'sheet', what: 'Each person: hours from the timeclock, pay, deductions' }] },
+  { key: 'projects', name: 'Projects', purpose: 'One folder per project, for documents that live outside the repository', sensitivity: 'internal', read: { everyone: true }, write: { profiles: ['company_owner', 'project_owner', 'department_lead'] } },
+];
+
+export interface Expanded extends Entry { template: string }
+
+/** The layout for this company: per-department and per-person entries filled in from the registry. */
+export function expand(people: Pick<Employee, 'id' | 'department' | 'status'>[], departments: string[] = []): Expanded[] {
+  const depts = [...new Set([...DEFAULT_DEPARTMENTS, ...departments, ...people.map((p) => p.department).filter(Boolean)])];
+  const fill = (r: Rule, d: string): Rule => ({ ...r, ...(r.departments ? { departments: r.departments.map((x) => x.replace('{department}', d)) } : {}), ...(r.leadsOf ? { leadsOf: r.leadsOf.map((x) => x.replace('{department}', d)) } : {}) });
+  return LAYOUT.flatMap((e): Expanded[] => {
+    if (e.key.includes('{department}')) return depts.map((d) => ({ ...e, template: e.key, key: e.key.replace('{department}', slug(d)), name: e.name.replace('{department}', d), read: fill(e.read, d), write: fill(e.write, d) }));
+    if (e.key.includes('{employee}')) return people.filter((p) => p.status !== 'offboarded').map((p) => ({ ...e, template: e.key, key: e.key.replace('{employee}', p.id), name: e.name.replace('{employee}', p.id) }));
+    return [{ ...e, template: e.key }];
+  });
+}
+
+export const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const parentKey = (key: string): string | undefined => (key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : key === 'company' ? undefined : 'company');
+
+/** The company's own settings: which Drive, the folder id for each key, and group memberships Drive shares to. */
+export interface DriveConfig {
+  version: 1;
+  backend: 'stand-in' | 'google';
+  /** The top folder or Shared Drive the company gave OneCrew; nothing outside it is read. */
+  root?: string;
+  folders: Record<string, string>;
+  /** A Google group the Drive shares with, and the employee ids in it, so a share to the group counts for them. */
+  groups?: Record<string, string[]>;
+  departments?: string[];
+}
+
+export const configFile = (root: string): string => join(root, '.onecrew', 'drive.json');
+export const readConfig = (root: string): DriveConfig => readJson<DriveConfig>(configFile(root), { version: 1, backend: 'stand-in', folders: {} });
+export const writeConfig = (root: string, c: DriveConfig): void => writeJsonAtomic(configFile(root), c);

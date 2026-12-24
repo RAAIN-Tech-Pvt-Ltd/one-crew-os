@@ -1,0 +1,1686 @@
+/**
+ * The deck: one bordered panel per started service, redrawn as things change, with a prompt at the bottom. Everything
+ * shown comes from the engine, so the projects keep running when the screen is closed.
+ */
+import { hasScopes, scopeView } from '../core/company/scopes.ts';
+import { GIT_SECTIONS, QUALITY_SECTIONS, ROLE_SECTIONS, SETTINGS_SECTIONS, VERDICT, WORK_SECTIONS, reportRows, verdictRows, overviewRows as sectionOverview, type Answer } from './reportview.ts';
+import { chipStrip, underline } from './strip.ts';
+import { appendFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { dataHome } from '../core/paths.ts';
+import { isSetUp } from '../core/workspace.ts';
+import { BRANCH_RECHECK_MS, rulesFile } from '../core/agentpane/rules.ts';
+import { ruleViews } from '../core/agentpane/rules-cli.ts';
+import { contextRows } from './contextview.ts';
+import { levelColor } from './loglevel.ts';
+import { accountLoads, changedFiles, type AccountLoad } from '../core/agentpane/loaded.ts';
+import type { ReportRow } from './reportview.ts';
+import { emitKeypressEvents } from 'node:readline';
+import type { Client } from '../core/daemon/client.ts';
+import type { EntryView, ProjectView, StatusView } from '../core/protocol.ts';
+import { displayWidth, paint } from './ansi.ts';
+import type { Color } from './ansi.ts';
+import { age, cell, colorOf, stateText } from './format.ts';
+import { frameDiff, LineEditor } from './editor.ts';
+import { findInView, moveView, openView, showView, type LogView, shiftView } from './logview.ts';
+import { expandLine, setWrapping, wrapTail, wrapWords, wrapping, plain } from './wrap.ts';
+import { completePath } from './paths.ts';
+import { homeRows, type HomeView, type InboxLine, type Overview } from './home.ts';
+import { inbox as openItems, RoleStore } from '../core/roles/store.ts';
+import { headerRows, labelAt, themeLabel, webLinkAt } from './header.ts';
+import { discoverServices, type ServiceDef } from '../core/services/discover.ts';
+import { tabsLine } from '../core/services/bar.ts';
+import { servicePanel, tabAt, type ServicePanel } from '../core/services/panel.ts';
+import { linesOf } from '../core/services/streams.ts';
+import { PROJECT_SIDE, projectSide, services, servicesInside, SIDE_FROM, type Inside, type SideRow } from './project-side.ts';
+import { fileMenu } from '../core/agentpane/files.ts';
+import { ACTIVATION_NOTE, injectedInterrupt, isActivation } from './activation.ts';
+import { nextTheme, readTheme, saveTheme, themeOff, themeOn, THEMES } from './theme.ts';
+import { ensureShellDeps, loadShellDeps, ShellPane } from '../core/shell/pty.ts';
+import { AgentPane, accountLines, accountName, accountStrip, CONTEXT, connectCommand, HISTORY, INPUT_ROWS, inputBox, inputFrame, menuRows, pickAccount, preferred, type InputBox, openVendorWindow, lockedChip, OVERVIEW, SIDE, slashMenu, VALUED, type SideAction, type Account, type Strip } from '../core/agentpane/pane.ts';
+import { overviewRows, type OverviewRow } from '../core/agentpane/overview.ts';
+import { addChoices, choiceLines, connectedAccounts, foundSignIns, HERE_LINES, openSignIn, pickChoice } from '../core/agentpane/connect.ts';
+import { identify, withKnown } from '../core/agentpane/identity.ts';
+import { listOutside } from '../core/agentpane/external.ts';
+import { commandRows, countUse, lastOffset, readUsage, type HelpScope } from './commands-tab.ts';
+import { commandList } from './commands.ts';
+import type { PaneProvider } from '../core/agentpane/adapters.ts';
+import { askGraphics, graphicsOnce, PAGE_COLUMNS, pageMark, pickImage, replyFilter } from './sixel.ts';
+import { SIXELS } from './brand-data.ts';
+import { around, selectedText, span, type Point } from './select.ts';
+import { copySelection } from './clipboard.ts';
+import { suggestCommands, type Suggestion } from '../core/toolchain.ts';
+import { planLabel } from './brand.ts';
+import { enableWindowsMouse } from './winmouse.ts';
+import { fixLine, hintsFor } from './hints.ts';
+import { footerLine } from './footer.ts';
+import { arrange, moved, readOrder, saveOrder, type Place, type TabOrder } from './tab-order.ts';
+import { inputGuard, layoutBar, MORE_TAB, MOUSE_OFF, MOUSE_ON, mouseReader, mouseStart, tabKey, type Bar, type Tab } from './tabs.ts';
+import { bare, insideText } from './commands.ts';
+import { ago, findChats, type Chat } from '../core/agentpane/history.ts';
+import { gitRows, gitSectionRows, type GitSection } from './gitview.ts';
+import { workViewRows, type WorkLine } from './workview.ts';
+import { jobsViewRows, runsViewRows, templatesViewRows } from './jobsview.ts';
+import { shouldFollow } from './runs-follow.ts';
+import { kpiOf, overview as automationOverview, type JobsKpi } from '../core/schedule/overview.ts';
+import { summary, type Hit } from './table.ts';
+import type { GitData } from './gitview.ts';
+import type { BranchInfo, GitStatus } from '../core/git/git.ts';
+import { agentSummary } from '../core/agentops/summary.ts';
+import { AgentOpsStore } from '../core/agentops/store.ts';
+import { ollamaHost, ollamaState, type OllamaState } from '../core/agents/ollama.ts';
+
+type Seg = { t: string; c: Color; ansi?: string };
+type Row = Seg[];
+
+export interface DashIO {
+  /** Command names, for Tab completion. */
+  commands?: string[];
+  /** The prompt of the session, which names the active project. */
+  prompt?: () => string;
+  /** The agents to show tabs for. Found on this computer unless a test gives them. */
+  agents?: { id: string; provider: string }[];
+  /** The local Ollama server, read once per agents look; a test gives it. */
+  ollama?: () => Promise<OllamaState | null>;
+  /** Called once the first screen is about to be drawn, so a loading screen can get out of the way. */
+  ready?: () => void;
+  /** Told which project's tab is open, or null for all. */
+  onFocus?: (project: string | null) => void;
+  /** The project the session acts on, so that `use web` typed here opens web's tab. */
+  active?: () => string | null;
+  /** Runs a command line; output lines land in the message area. `ask` lets the command ask a question. */
+  run: (line: string, out: (text: string) => void, ask: (q: string) => Promise<string>) => Promise<'quit' | void>;
+  /** Set by runDash: leaves the alternate screen, runs the body attached to the real terminal, then repaints. */
+  suspend?: (body: () => Promise<void>) => Promise<void>;
+}
+
+/** The Git tab's id. A project cannot be named this, so it never clashes with one. */
+export const GIT_TAB = '+git';
+/** The tab that groups the projects with something happening, and the searchable list of commands. */
+export const PROJECTS_TAB = '+projects';
+export const HELP_TAB = '+help';
+/** Settings' first screen: the workspace settings and the accounts, beside Help. */
+export const SETTINGS_TAB = '+settings';
+export const WORK_TAB = '+work';
+export const QUALITY_TAB = '+quality';
+export const ROLES_TAB = '+roles';
+
+/** The four areas of the bar, in order. Every screen of every area is on the bar, grouped by area. */
+export const AREAS = ['inbox', 'roles', 'work', 'settings'] as const;
+export type Area = (typeof AREAS)[number];
+
+/** What is typed to open a screen of the bar. */
+const typedFor = (id: string): string => (id.startsWith('$') ? `shell ${id.slice(1)}`.trim() : `tab ${id.replace('+', '') || 'inbox'}`);
+
+/** The sub-tabs after Overview of the tabs that have them; Projects and Agents draw their own. */
+/** Run when the Agents overview opens: the runs themselves, how they went, and what was approved. */
+const AGENT_REPORTS = ['runs', 'reliability', 'risk log', 'schedule history 5'];
+const REPORT_TITLE: Record<string, string> = { runs: 'Agent runs: what is running and what state each is in; runs show <run> reads one in full', reliability: 'Reliability of agent runs', 'risk log': 'Approvals and refusals', 'schedule history 5': 'Automations: the latest runs (schedule history --show <n> for one in full)' };
+
+/** The Git sub-tabs drawn from the repository itself rather than from a command's printed answer. */
+const GIT_VIEWS: Record<string, GitSection> = { 'git diff': 'changes', 'git log 30': 'history', 'git branches': 'branches', 'pr list': 'pulls' };
+
+const sectionsOf = (tab: string | null) => (tab === WORK_TAB ? WORK_SECTIONS : tab === GIT_TAB ? GIT_SECTIONS : tab === QUALITY_TAB ? QUALITY_SECTIONS : tab === ROLES_TAB ? ROLE_SECTIONS : tab === SETTINGS_TAB ? SETTINGS_SECTIONS : null);
+
+interface Said { line: string; lines: string[]; state: 'running' | 'finished' | 'failed'; since: number }
+
+export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'leave' | 'relaunch'> {
+  const stdin = process.stdin;
+  const openedAt = Date.now();
+  let theme = readTheme();
+  const stdout = process.stdout;
+  // A command that needs the real terminal (an attached agent, `open`) leaves the deck, runs, and comes back.
+  io.suspend = async (body) => {
+    // The program gets the keyboard and the screen to itself: the deck neither reads keys nor paints until it ends.
+    suspended = true;
+    stdin.off('keypress', keys.take);
+    keys.flush();
+    if (stdin.isTTY) stdin.setRawMode(false);
+    stdin.pause();
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
+    try { await body(); }
+    finally {
+      if (stdin.isTTY) stdin.setRawMode(true);
+      stdin.resume();
+      stdin.on('keypress', keys.take);
+      suspended = false;
+      stdout.write('\u001b[?1049h\u001b[?7l' + themeOn(theme) + '\u001b[2J');
+      startMouse();
+      painted = null;
+      dirty = true;
+    }
+  };
+  let suspended = false;
+  let bar: Bar = { segments: [], hits: [], rest: [] };
+  /** The screen row of the tab bar, 1 based, as a mouse click reports it. */
+  let barRow = 1;
+  let webLink: ReturnType<typeof webLinkAt> = null;
+  let themeLink: ReturnType<typeof webLinkAt> = null;
+  let wantMouse = process.env.ONECREW_MOUSE !== '0';
+  const plan = planLabel();
+  let logo: { image: string; columns: number } | null = null;
+  const swallowReply = replyFilter();
+  /** The screen as plain text, for selecting from; and the selection being dragged. */
+  let plainRows: string[] = [];
+  /** Which project each Home screen row (1 based) belongs to, as drawn last. */
+  let rowProjects = new Map<number, string>();
+  let nextWork: { id: string; title: string } | null = null;
+  let overview: Overview = {};
+  let gitData: GitData | null | undefined;
+  /** The project the Git tab is scoped to; empty is the workspace repository. */
+  let gitScope = '';
+  /** The Git scope chips on screen, for clicks. */
+  let gitScopeHits: { id: string; from: number; to: number }[] = [];
+  let section: HomeView = 'overview';
+  /** The sub-tabs on show under Projects, Audit or Reports. */
+  let subHits: { id: string; from: number; to: number }[] = [];
+  /** The sub-tab open on Audit and on Reports; empty is the overview. */
+  const picked_ = new Map<string, string>();
+  let anchor: Point | null = null;
+  let presses = { count: 0, x: 0, y: 0, at: 0 };
+  let head: Point | null = null;
+  /** Coding agents signed in on this computer, registered or found. Read only: nothing is recorded by looking. */
+  let accounts: Account[] = [];
+  /** The local Ollama server, read once per agents look: its models belong on the agent surfaces. */
+  let local: OllamaState | null = null;
+  const pane = new AgentPane(client.root ?? '.');
+  /** The account the Agents tab shows; until one is opened, the default, the one used last, or the first. */
+  let agentAccount: string | null = null;
+  /** Whether the Agents tab shows what was tracked for all accounts, in place of one account's sessions. */
+  let usageView = false;
+  /** Whether it shows the shared context of the repository. */
+  let contextView = false;
+  /** Whether it lists every chat, whatever the account. */
+  let historyView = false;
+  let historyAt = 0;
+  let historyClicks = new Map<number, Chat>();
+  const ops = new AgentOpsStore();
+  const mainAccount = (): Account | undefined => preferred(accounts, ops.settings().defaultAccount, pane.lastAccount);
+  /** The account open on the Agents tab, or the one it would open. */
+  const openAccount = (): Account | undefined => accounts.find((a) => a.id === agentAccount) ?? mainAccount();
+  let contextClicks = new Map<number, string>();
+  /** What the Context tab shows, gathered by refresh: drawing only lays it out. */
+  let contextData: { loads: AccountLoad[]; changes: string } | null = null;
+  let contextDrawn: { key: string; rows: ReturnType<typeof contextRows> } | null = null;
+  let usageRows: OverviewRow[] | null = null;
+  const agentTab = (): { provider: PaneProvider; account: string } | null => {
+    if (focus !== 'agents' || usageView || contextView || historyView) return null;
+    const a = openAccount();
+    return a ? { provider: a.provider as PaneProvider, account: a.id } : null;
+  };
+  let paneRows = new Map<number, { session?: string; sub?: number; action?: SideAction }>();
+  /** The command chosen in the / menu. */
+  let menuAt = 0;
+  /** How many lines the open conversation is scrolled back from its end. */
+  let paneBack = 0;
+  let inputColumn = 5;
+  let accountHits: { id: string; from: number; to: number }[] = [];
+  const showAccount = (id: string) => { usageView = id === OVERVIEW; contextView = id === CONTEXT; historyView = id === HISTORY; historyAt = 0; if (!lockedChip(id)) { agentAccount = id; pane.useAccount(id); } if (usageView) usageRows = null; contextDrawn = null; painted = null; dirty = true; if (contextView) void refresh(); if (usageView) { void refresh(); for (const c of AGENT_REPORTS) void runSection(c); } };
+  const switchAccount = (by: number) => { if (!accounts.length) return; const ids = agentRow(); const at = ids.indexOf(usageView ? OVERVIEW : contextView ? CONTEXT : historyView ? HISTORY : openAccount()!.id); showAccount(ids[(at + by + ids.length) % ids.length]!); };
+  if (process.env.ONECREW_AGENTS !== 'none' && !io.agents) pane.finder = listOutside;
+  let order: TabOrder = {};
+  let orderProblem = '';
+  try { order = readOrder(); } catch (err) { orderProblem = `the saved tab order could not be read: ${(err as Error).message}`; }
+  /** A tab held with the button down: where it was pressed, and which tab of its row is under a point. */
+  let dragging: { row: string; id: string; x: number; y: number; at: (x: number, y: number) => string | undefined } | null = null;
+  const agentRow = (): string[] => accountStrip(accounts, OVERVIEW, 0, false, order.agents).hits.map((h) => h.id).filter((id) => id !== '+add');
+  const sectionRow = (tab: string) => arrange(sectionsOf(tab)!, (x) => x.command, order[tab]);
+  /** The tabs of a row that can be moved, in the order they are shown. */
+  const movable = (row: string): string[] => {
+    if (row === 'top') return areaTabs().work.map((t) => t.id);
+    if (row === 'projects') return projectTabs().map((t) => t.id);
+    if (row === 'agents') return agentRow().filter((id) => !lockedChip(id));
+    if (row.startsWith('services:')) return defsOf(row.slice(9)).map((d) => d.name);
+    return sectionRow(row).map((x) => x.command);
+  };
+  const keepOrder = (next: TabOrder, said: string[] = []) => {
+    order = next;
+    message = said;
+    try { saveOrder(order); } catch (err) { message = [`the tab order could not be saved: ${(err as Error).message}`]; }
+    painted = null;
+    dirty = true;
+  };
+  const reorder = (row: string, id: string, to: Place): boolean => {
+    const next = moved(movable(row), id, to, order[row]);
+    if (next) keepOrder({ ...order, [row]: next });
+    return Boolean(next);
+  };
+  /** Dropped on a locked tab at the start of a row it goes first; on a button at the end, last. */
+  const drop = (held: NonNullable<typeof dragging>, x: number, y: number) => {
+    if (x === held.x && y === held.y) return;
+    const over = held.at(x, y);
+    if (over === undefined || over === held.id) return;
+    const at = movable(held.row).indexOf(over);
+    reorder(held.row, held.id, at >= 0 ? at + 1 : over === '' || over === OVERVIEW || over === CONTEXT || over === HISTORY ? 'first' : 'last');
+  };
+  /** `tab move <name> <place>`: the name is looked for on the rows under the tabs first, then on the top bar. */
+  const moveTab = (words: string[]) => {
+    const where = words.at(-1)?.toLowerCase() ?? '';
+    const wanted = words.slice(0, -1).join(' ').toLowerCase();
+    const place: Place | null = where === 'left' || where === 'right' || where === 'first' || where === 'last' ? where : /^[1-9]\d*$/.test(where) ? Number(where) : null;
+    if (!wanted || place === null) { message = ['usage: tab move <name> left|right|first|last|<position>']; return; }
+    const rows = [
+      ...(focus === 'agents' ? ['agents'] : focus && sectionsOf(focus) ? [focus] : []),
+      ...(isProject(focus) || (!focus && section === 'projects') ? ['projects'] : []),
+      ...(isProject(focus) ? [`services:${focus}`] : []),
+      'top',
+    ];
+    const names = (row: string, id: string): string[] => {
+      if (row === 'top') return [areaTabs().work.find((t) => t.id === id)!.title];
+      if (row === 'agents') return [id];
+      const found = sectionsOf(row)?.find((x) => x.command === id);
+      return found ? [found.short, id] : [id];
+    };
+    for (const row of rows) {
+      const id = movable(row).find((x) => names(row, x).some((n) => n.toLowerCase() === wanted));
+      if (id === undefined) continue;
+      message = [];
+      if (!reorder(row, id, place)) message = [`${wanted} is already there`];
+      return;
+    }
+    message = [['home', 'inbox', 'roles', 'quality', 'settings', 'help', 'overview', 'context', 'history', 'all'].includes(wanted) ? `${wanted} is locked in place` : `no tab '${wanted}' on show`];
+  };
+  const lookForAgents = async () => {
+    if (io.agents) { accounts = io.agents; dirty = true; return; }
+    // `none` leaves the agents of this computer out: for a screen that should not show them, and for tests.
+    if (process.env.ONECREW_AGENTS === 'none') return;
+    const found = connectedAccounts(ops);
+    accounts = withKnown(found);
+    dirty = true;
+    // Who each is signed in as takes its program a moment to say.
+    accounts = await identify(found);
+    dirty = true;
+    // The local model server is looked for at the same time; nothing is recorded by looking.
+    local = await (io.ollama?.() ?? ollamaState(fetch, ollamaHost(process.env, client.root ?? null)));
+    dirty = true;
+  };
+  /** The account tabs as two rows: the open one filled in, with the heavy part of the line under it. */
+  /** When a sub-tab has more rows than fit, the line under its tabs says which are on show, at its right end. */
+  const showWhere = (s: Strip, total: number, rows: number, width: number): void => {
+    if (total <= rows) return;
+    const at = ` ${viewTop + 1}–${Math.min(total, viewTop + rows)} of ${total} · ↑↓ PgUp PgDn `;
+    const from = width - at.length - 1;
+    if (from > s.active.to) s.under = `${s.under.slice(0, from)}${at}${s.under.slice(from + at.length)}`;
+  };
+  const stripRows = (s: Strip): Row[] => {
+    // The same look as the top bar: only the open tab's name is in green.
+    const [a, b] = [s.active.from - 1, s.active.to];
+    const text: Row = b <= a ? [{ t: s.text, c: 'gray' }] : [{ t: s.text.slice(0, a), c: 'gray' }, { t: s.text.slice(a, b), c: 'green' }, { t: s.text.slice(b), c: 'gray' }];
+    return [text, [{ t: s.under, c: 'darkgray' }]];
+  };
+  const select = (click: { button: number; x: number; y: number; release: boolean }) => {
+    // The brand and the tab bar are not text to select: a selection stays below them.
+    const at = { x: click.x, y: Math.max(barRow + 2, click.y) };
+    if (!click.release && click.button === 0) {
+      if (click.y <= barRow + 1) return;
+      const again = presses.x === at.x && presses.y === at.y && Date.now() - presses.at < 500;
+      presses = { count: again ? presses.count + 1 : 1, x: at.x, y: at.y, at: Date.now() };
+      const picked = presses.count > 1 ? around(plainRows, at, presses.count === 2 ? 'word' : 'line') : null;
+      anchor = picked ? picked[0] : at;
+      head = picked ? picked[1] : null;
+      dirty = true;
+      return;
+    }
+    if (!click.release && click.button === 32 && anchor) { head = at; dirty = true; return; }
+    if (!click.release || !anchor) return;
+    const end = head ?? at;
+    const text = end.x !== anchor.x || end.y !== anchor.y ? selectedText(plainRows, anchor, end) : '';
+    // A word or a line stays marked until Esc or the next click, so it can be seen.
+    if (presses.count < 2) { anchor = null; head = null; }
+    dirty = true;
+    // A click that did not drag, on a project's line on Home, opens that project.
+    const project = !text && !focus ? rowProjects.get(at.y) : undefined;
+    if (project) { show(project === '+work' ? WORK_TAB : project); return; }
+    if (!text) return;
+    copySelection(text, (sequence) => stdout.write(sequence)).then(() => { message = [`copied ${text.length} character(s) to the clipboard`]; }, (err: Error) => { message = [err.message]; }).finally(() => { painted = null; dirty = true; });
+  };
+  let gone = false;
+  /** Starts mouse reporting, where the terminal can deliver it. Only then is its own text selection given up. */
+  const startMouse = () => {
+    if (!wantMouse) return;
+    if (process.platform !== 'win32') { stdout.write(mouseStart()); return; }
+    if (!stdin.isTTY) return;
+    void enableWindowsMouse().then((ok) => {
+      if (gone || suspended || !wantMouse) return;
+      if (ok) stdout.write(MOUSE_ON);
+      else { message = ['clicking is not available in this terminal; use <project> or tab <name>']; dirty = true; }
+    });
+  };
+  const mouse = mouseReader();
+  // Whatever ends the process, the terminal must not be left reporting the mouse.
+  const restore = () => { stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?25h\u001b[?1049l'); };
+  /** Interactive shells by tab id (`$` and the project, or `$` alone for the workspace). */
+  const consoles = new Map<string, ShellPane>();
+  const consoleSize = (): [number, number] => [Math.max(40, (stdout.columns ?? 100) - 1), Math.max(4, Math.max(12, (stdout.rows ?? 30) - 1) - barRow - 2)];
+  const openShell = async (name: string | undefined) => {
+    const project = name ? status?.projects.find((p) => p.name === name) : status?.projects.find((p) => p.name === focus);
+    if (name && !project) { message = [`no project '${name}'`]; dirty = true; return; }
+    const id = `$${project?.name ?? ''}`;
+    if (!consoles.has(id)) {
+      const deps = await ensureShellDeps((line) => { message = [...message, line].slice(-9); dirty = true; });
+      if (!deps) return;
+      consoles.set(id, new ShellPane(deps, project?.dir ?? client.root ?? process.cwd(), ...consoleSize(), () => { dirty = true; }));
+    }
+    message = [];
+    show(id);
+  };
+
+  /** Changes the colours now and remembers the choice. */
+  const switchTheme = (word?: string) => {
+    const wanted = nextTheme(theme, word);
+    if (!wanted) { message = [`theme is one of: ${THEMES.join(', ')}`]; dirty = true; return; }
+    stdout.write(themeOff(theme) + themeOn(wanted));
+    theme = wanted;
+    saveTheme(theme);
+    message = [`theme: ${theme}${theme === 'system' ? " (the terminal's own colours)" : ''}`];
+    painted = null;
+    dirty = true;
+  };
+
+  /** The screens of each area, in order. Only Work's can be moved: Inbox, Roles and Settings keep theirs. */
+  const areaTabs = (): Record<Area, Tab[]> => {
+    const open = inboxItems.length;
+    const inbox: Tab[] = [{ id: '', title: 'Inbox', badge: inboxError ? '!' : open ? String(open) : '' }];
+    const all = status;
+    const roles: Tab[] = [{ id: ROLES_TAB, title: 'Roles' }, { id: QUALITY_TAB, title: 'Quality' }];
+    const settings: Tab[] = [{ id: SETTINGS_TAB, title: 'Settings' }, { id: HELP_TAB, title: 'Help' }];
+    if (!all) return { inbox, roles, work: [], settings };
+    // One Agents tab for every connected account, whatever its provider; a dot while any of its sessions is answering.
+    const answering = all.entries.some((e) => e.state === 'running' && e.name.startsWith('agent:'));
+    // Always there: with no account added it opens on its Overview, with Context and + Add account beside it.
+    const agentTabs: Tab[] = [{ id: 'agents', title: 'Agents', badge: pane.waiting() ? '?' : answering ? '●' : '' }];
+    // The Git tab is there whenever the workspace is a repository.
+    const gitTab: Tab[] = all.git ? [{ id: GIT_TAB, title: 'Git', badge: all.git.total ? String(all.git.total) : '' }] : [];
+    const live = projectTabs();
+    const opened: Tab[] = [...consoles.keys()].map((id) => ({ id, title: id.length > 1 ? `shell ${id.slice(1)}` : 'shell' }));
+    const running = live.filter((t) => t.badge === '●').length;
+    const broken = live.filter((t) => t.badge === '✗').length;
+    const projects: Tab[] = [{ id: PROJECTS_TAB, title: 'Projects', badge: [running ? `● ${running}` : '', broken ? `✗ ${broken}` : ''].filter(Boolean).join(' ') }];
+    // A shell's tab comes last until it is moved, so opening one changes nothing else's place.
+    const work = arrange([...projects, ...agentTabs, { id: WORK_TAB, title: 'Work map', short: 'Map' }, ...gitTab, ...opened], (t) => t.id, order.top);
+    return { inbox, roles, work, settings };
+  };
+  /** The first screen of each area, which Alt+1 to Alt+4 open. */
+  const areaFirst = (): Tab[] => { const by = areaTabs(); return AREAS.flatMap((a) => by[a].slice(0, 1)); };
+  /** The bar: every screen, always, in its area's group, so opening one never hides or moves another. */
+  const tabs = (): Tab[] => { const by = areaTabs(); return AREAS.flatMap((a) => by[a].map((t) => ({ ...t, group: a }))); };
+  const startedAt = (name: string): number => status?.entries.find((x) => x.name === name)?.startedAt ?? Number.MAX_SAFE_INTEGER;
+  /** The tabs nested under Projects: running, failed, used with `!`, or open; as started, until they are moved. */
+  const projectTabs = (): Tab[] => arrange([...(status?.projects ?? [])].sort((a, b) => startedAt(a.name) - startedAt(b.name)).flatMap((p) => {
+    const e = status!.entries.find((x) => x.name === p.name);
+    const failed = e?.state === 'lost' || (e?.state === 'exited' && e.exitCode !== 0);
+    const used = status!.entries.some((x) => x.name === `${p.name}:sh`);
+    // Once started, a project keeps its tab however the run ended, so what happened stays readable.
+    if (!e && !used && p.name !== focus) return [];
+    return [{ id: p.name, title: p.name, badge: e?.state === 'running' ? '●' : failed ? '✗' : '' }];
+  }), (t) => t.id, order.projects);
+  const isProject = (id: string | null): boolean => Boolean(id && status?.projects.some((p) => p.name === id));
+  let helpScope: HelpScope = 'all';
+  let helpTop = 0;
+  const known = commandList();
+  /** `help` opens the Help tab, narrowed to the tab it was typed in. */
+  const showHelp = (wanted?: string) => {
+    helpScope = wanted === 'all' ? 'all' : focus === GIT_TAB ? 'git' : focus === 'agents' ? 'agents' : focus === WORK_TAB ? 'work' : focus === QUALITY_TAB || focus === ROLES_TAB ? 'quality' : isProject(focus) || section === 'projects' ? 'project' : 'all';
+    helpTop = 0;
+    show(HELP_TAB);
+  };
+  let scrolled: LogView | null = null;
+  /** The log rows of the open project's panel, as last drawn; a page of scrolling is that many. */
+  let panelRows = 0;
+  /** Output being scrolled back through stays in its project's panel; an answer or an expanded line takes the room. */
+  const inPanel = (): boolean => Boolean(scrolled && !scrolled.answer && scrolled.name === focus);
+  const headRows = () => headerRows(status, Math.max(40, (stdout.columns ?? 100) - 1), Math.max(12, (stdout.rows ?? 30) - 1)).length;
+  const logRows = () => (focus && panelRows && (!scrolled || inPanel()) ? panelRows : Math.max(1, Math.max(12, (stdout.rows ?? 30) - 1) - headRows() - 9 - (isProject(focus) ? 2 : 0)));
+  const scroll = async (by: number | 'oldest' | 'follow') => {
+    if (by === 'follow') { scrolled = null; }
+    else if (!scrolled && !focus) { message = ['open a project tab first, then PageUp scrolls its output']; }
+    else if (!scrolled) {
+      if (focus && (by === 'oldest' || by < 0)) {
+        const name = focus;
+        const names = defsOf(name).map((d) => d.name);
+        const lines = linesOf(await client.call<string[]>('logs', { name, n: 100_000 }), wanted.get(name), names);
+        if (focus !== name) return;
+        scrolled = openView(name, lines, logRows());
+        if (by === 'oldest') scrolled.top = 0;
+      }
+    } else if (by === 'oldest') { scrolled = { ...scrolled, top: 0 }; }
+    else { scrolled = moveView(scrolled, by, logRows()); }
+    // Scrolling rewrites only the rows that differ: a full repaint redraws the logo too, which is seen as flicker.
+    dirty = true;
+  };
+  let sought = '';
+  const find = async (text: string, direction: -1 | 1) => {
+    if (!focus) { message = ['open a project tab first, then find <text> searches its output']; dirty = true; return; }
+    if (!text) { message = ['usage: find <text>']; dirty = true; return; }
+    if (text !== sought && scrolled) scrolled = { ...scrolled, match: undefined };
+    sought = text;
+    if (!scrolled) await scroll(-1);
+    const at = scrolled as LogView | null;
+    if (!at) return;
+    const found = findInView(at, text, direction, logRows());
+    message = found ? [] : [`no ${direction < 0 ? 'older' : 'newer'} line holds '${text}'`];
+    if (found) scrolled = found;
+    painted = null;
+    dirty = true;
+  };
+  /** The line the search stopped on, else the first one in view, else the newest: shown whole, as plain rows that copy cleanly. */
+  const expand = async () => {
+    if (!focus || focus.startsWith('@')) { message = ['open a project tab first, then expand shows one of its lines in full']; dirty = true; return; }
+    const name = focus;
+    const lines = scrolled && scrolled.name === name ? scrolled.lines : await client.call<string[]>('logs', { name, n: 100_000 });
+    if (!lines.length) { message = [`${name} has printed nothing yet`]; dirty = true; return; }
+    const at = scrolled && scrolled.name === name ? (scrolled.match ?? scrolled.top) : lines.length - 1;
+    const text = plain(lines[at] ?? '').trim();
+    const later = lines.slice(at + 1).filter((l) => plain(l).trim() === text).length;
+    // A service from before this version does not know when lines arrived.
+    const arrived = await client.call<number | null>('logTime', { name, text, later }).catch(() => undefined);
+    scrolled = { name: `${name} (expanded)`, lines: expandLine(lines, at, Math.max(20, (stdout.columns ?? 100) - 2), arrived), top: 0, newer: 0 };
+    message = ['Esc closes this line; PageUp and PageDown move through it'];
+    painted = null;
+    dirty = true;
+  };
+  /** The command run with `!` in the open tab, while it runs. */
+  const runningShell = () => (focus ? status?.entries.find((e) => e.name === `${focus}:sh` && e.state === 'running') : undefined);
+  /** The last command typed on each tab: what it was, how it stands and what it said. It is shown on that tab only. */
+  const asked = new Map<string, Said>();
+  const where = (): string => focus ?? (section === 'projects' ? PROJECTS_TAB : '');
+  const heading = (r: Said): string => `$ ${r.line.length > 30 ? `${r.line.slice(0, 29)}…` : r.line} · ${r.state === 'running' ? `running ${Math.round((Date.now() - r.since) / 1000)}s` : r.state}`;
+  /** Draws the open tab's command. A long answer, or a diff, is opened in full. */
+  const present = (r: Said) => {
+    if (r.lines.length > (focus === 'agents' ? 1 : 9) || (r.lines.length && /^git (diff|show)[ ]?/.test(r.line))) {
+      scrolled = { name: r.line, lines: [...r.lines], top: 0, newer: 0, answer: true };
+      message = [`${heading(r)} · Esc closes this answer`];
+      painted = null;
+    } else message = [heading(r), ...r.lines];
+    dirty = true;
+  };
+  const show = (target: string) => {
+    const was = where();
+    // Projects opens the first project with something happening; with none, Home's list of every project.
+    let id = target;
+    // The projects overview is drawn without a focused project.
+    if (id === PROJECTS_TAB) { section = 'projects'; id = ''; }
+    else if (!id) section = 'overview';
+    openTab(id);
+    if (id === 'agents' && !accounts.length && !contextView && !historyView) showAccount(OVERVIEW);
+    // A question that belongs to the tab it was asked on (adding an account) ends when the person goes elsewhere, so it
+    // cannot stay behind and swallow the next click as typed text.
+    if (pendingAsk?.cancelOnLeave && where() !== was) { const a = pendingAsk; pendingAsk = null; a.resolve('0'); }
+    // A finished command has been seen once its tab is left; a running one, or one that ended elsewhere, waits.
+    if (where() !== was && asked.get(was)?.state !== 'running') asked.delete(was);
+    const mine = asked.get(where());
+    if (mine) present(mine);
+  };
+  const openTab = (id: string) => { paneBack = 0; scrolled = null; focus = id || null; editor.buffer = ''; io.onFocus?.(isProject(focus) ? focus : null); message = []; painted = null; dirty = true; if (id === GIT_TAB) { void refresh(); void readPulls(); } if (id === 'agents') void lookForAgents().catch(() => undefined); viewTop = 0; void openSections(id); };
+  /** The last answer of each command the Audit and Reports tabs show. */
+  const answers = new Map<string, Answer>();
+  let viewTop = 0;
+  /** The furthest a sub-tab can be scrolled: its rows less the rows on screen, as last drawn. */
+  let viewMost = 0;
+  let viewRows = new Map<number, string>();
+  const runSection = async (command: string) => {
+    if (answers.get(command)?.running) return;
+    const lines: string[] = [];
+    answers.set(command, { lines, running: true });
+    dirty = true;
+    const out = (text: string) => { lines.push(...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')); dirty = true; };
+    // A question would have nowhere to be answered, so it is declined.
+    try { await io.run(command, out, async () => 'n'); } catch (err) { out(`failed: ${(err as Error).message}`); }
+    answers.set(command, { lines, running: false, at: Date.now() });
+    dirty = true;
+  };
+  /** Opens a sub-tab of Audit or Reports; one never run is run, except a slow one, which waits to be asked. */
+  const openSection = (command: string) => {
+    picked_.set(focus!, command);
+    viewTop = 0;
+    painted = null;
+    dirty = true;
+    const found = sectionsOf(focus)?.find((x) => x.command === command);
+    if (found?.auto && !answers.get(command)?.at) void runSection(command);
+  };
+  /** The quick sections are read again each time the tab opens, one after another. */
+  const openSections = async (tab: string) => {
+    if (tab === QUALITY_TAB) await runSection(VERDICT);
+    for (const x of sectionsOf(tab) ?? []) if (x.auto) await runSection(x.command);
+  };
+  /** Read when the Git tab opens, not every second: it asks GitHub. */
+  let pulls: GitData['pulls'];
+  let issues: GitData['issues'];
+  let updates: GitData['updates'];
+  let updatesFirst = false;
+  const readPulls = async () => {
+    pulls = await client.call<GitData['pulls']>('pr.list', { state: 'open' }).then((r) => (Array.isArray(r) ? r : null)).catch(() => null);
+    dirty = true;
+    if (pulls === null) return;
+    // Peek: the deck shows what is new without marking it seen; the tab's Mark seen button runs `pr updates`.
+    const [mine, news] = await Promise.all([
+      client.call<GitData['issues']>('issue.list', { state: 'open', who: 'assigned' }).then((r) => (Array.isArray(r) ? r : null)).catch(() => null),
+      client.call<{ updates?: GitData['updates']; first?: boolean }>('pr.updates', { peek: true }).catch(() => null),
+    ]);
+    issues = mine;
+    updates = Array.isArray(news?.updates) ? news.updates : null;
+    updatesFirst = news?.first === true;
+    dirty = true;
+  };
+  /** The Git tab's data for the open scope. Status and history follow the scope; branches and pull requests stay repository-wide. */
+  const readGit = async () => {
+    const params: { project?: string } = gitScope ? { project: gitScope } : {};
+    const [st, br, commits] = await Promise.all([
+      client.call<GitStatus>('git.status', params).catch(() => null),
+      client.call<BranchInfo[]>('git.branches').then((r) => (Array.isArray(r) ? r : []), (): BranchInfo[] => []),
+      client.call<GitData['commits']>('git.log', { n: 100, ...params }).then((r) => (Array.isArray(r) ? r : []), (): GitData['commits'] => []),
+    ]);
+    gitData = st && Array.isArray(st.staged) && Array.isArray(st.unstaged) && Array.isArray(st.untracked) && Array.isArray(st.conflicted)
+      ? { status: st, branches: br, commits } : null;
+    dirty = true;
+  };
+  /** Scope the Git tab to the workspace repository or a project, and read it again. */
+  const scopeGit = (project: string) => {
+    if (gitScope === project) return;
+    gitScope = project;
+    gitData = undefined;
+    painted = null;
+    dirty = true;
+    void readGit();
+  };
+  /** The work map's open items, the next one first. */
+  const workItems = (): WorkLine[] => {
+    const all: WorkLine[] = overview.tasks ?? [];
+    return [...(nextWork ? [all.find((t) => t.id === nextWork!.id) ?? { ...nextWork, status: 'next' }] : []), ...all.filter((t) => t.id !== nextWork?.id)];
+  };
+  /** The automation sub-tabs: jobs with their state and actions, the latest runs, and the templates; the commands are in Help. */
+  const automationRows = (which: string, w: number): ReportRow[] => {
+    try {
+      const o = automationOverview(client.root ?? '.', undefined, Date.now());
+      return which === 'schedule list' ? jobsViewRows(o, w) : which === 'schedule history 20' ? runsViewRows(o, w) : templatesViewRows(o, w, templateGroup);
+    } catch (err) { return [{ text: `automations could not be read: ${(err as Error).message}`, color: 'red' }]; }
+  };
+  /** The automations' numbers for the brand bar and Home, read at most every few seconds. */
+  let templateGroup = '';
+  let kpiAt = 0;
+  let kpiNow: JobsKpi | undefined;
+  // The scope in the header, read at most every 5 seconds: it shows only once the company has more than one project.
+  let scopeAt = 0; let scopeNow = '';
+  const scopeLabel = (): string => {
+    if (Date.now() - scopeAt < 5000) return scopeNow;
+    scopeAt = Date.now();
+    try { const root = client.root ?? '.'; scopeNow = hasScopes(root) ? scopeView(root).scope : ''; } catch { scopeNow = ''; }
+    return scopeNow;
+  };
+  // Whether the repository was ever set up, read at most every 5 seconds, so `setup` in another terminal shows here.
+  let setUpAt = 0; let setUpNow = true;
+  const notSetUp = (): boolean => {
+    if (Date.now() - setUpAt < 5000) return !setUpNow;
+    setUpAt = Date.now();
+    try { setUpNow = !client.root || isSetUp(client.root); } catch { setUpNow = true; }
+    return !setUpNow;
+  };
+  const automationKpi = (): JobsKpi | undefined => {
+    if (Date.now() - kpiAt < 5000) return kpiNow;
+    kpiAt = Date.now();
+    try { kpiNow = kpiOf(automationOverview(client.root ?? '.', undefined, Date.now())); } catch { kpiNow = undefined; }
+    return kpiNow;
+  };
+  let gitClicks = new Map<number, string>();
+  /** The buttons and row actions on screen, by screen row. */
+  let hitRows = new Map<number, Hit[]>();
+  /** Sessions waiting for an answer, as Home says them. */
+  const waitingLines = (): string[] => pane.waitingFor().map(({ session, tool }) => `${session.id} (${session.provider} · ${session.account}) asks to use ${tool}: open Agents, then type yes, no or always`);
+  const activeTab = (): string => (focus ? (isProject(focus) ? PROJECTS_TAB : focus) : section === 'projects' ? PROJECTS_TAB : '');
+  const editor = new LineEditor();
+  let painted: string[] | null = null;
+  let ticked = 0;
+  let placed = '';
+  let focus: string | null = null;
+  const up = new Map<string, boolean>();
+  /** The addresses each running project has printed, by its process: they stay when later output pushes them away. */
+  const printedBy = new Map<string, { pid: number | null; links: string[] }>();
+  let probing = false;
+  let message: string[] = [];
+  if (orderProblem) message = [orderProblem];
+  let status: StatusView | null = null;
+  /** The open Inbox items, read with the status; why they could not be read is shown instead of an empty Inbox. */
+  let inboxItems: InboxLine[] = [];
+  let inboxError: string | undefined;
+  const readInbox = () => {
+    try { inboxItems = openItems(new RoleStore(client.root ?? '.')); inboxError = undefined; }
+    catch (err) { inboxItems = []; inboxError = (err as Error).message; }
+  };
+  let busy = false;
+  let pendingAsk: { q: string; resolve: (a: string) => void; cancelOnLeave?: boolean } | null = null;
+  /** The open command palette: the project's toolchain commands and which one is marked. */
+  let palette: { items: Suggestion[]; at: number } | null = null;
+  const drawPalette = () => {
+    if (!palette) return;
+    const first = Math.max(0, Math.min(palette.at - 3, palette.items.length - 7));
+    message = ['Commands for this project   ↑↓ choose · Enter puts it in the input · Esc closes',
+      ...palette.items.slice(first, first + 7).map((x, i) => `${first + i === palette!.at ? '>' : ' '} ${x.command.padEnd(32)} ${x.description}`)];
+    dirty = true;
+  };
+  const tasks = new Map<string, string[]>();
+  const links = new Map<string, { key: string; links: string[] }>();
+  /** The services each project declares (Compose file or Procfile), read once per folder, and the tab open for each project. */
+  const declared = new Map<string, ServiceDef[]>();
+  const wanted = new Map<string, string>();
+  const defsOf = (name: string): ServiceDef[] => {
+    const dir = status?.projects.find((x) => x.name === name)?.dir;
+    if (!dir || name.includes(':')) return [];
+    if (!declared.has(dir)) declared.set(dir, discoverServices(dir));
+    return arrange(declared.get(dir)!, (d) => d.name, order[`services:${name}`]);
+  };
+  const svc = (name: string) => { const defs = defsOf(name); return defs.length ? { defs, want: wanted.get(name), probe: (port: number) => up.get(`http://localhost:${port}`) } : undefined; };
+  /** The open project's service tab line as last drawn: its screen row and the names on it. */
+  let serviceTabs: { row: number; names: string[]; active: string | undefined } | null = null;
+  /** The services inside each project's folder, read once. */
+  const inside = new Map<string, Inside[]>();
+  /** The command each row of a project's side column stands for, by screen row. */
+  let sideRows = new Map<number, SideRow>();
+  let dirty = true;
+  let agents: string | undefined;
+  let done: (r: 'quit' | 'leave' | 'relaunch') => void = () => undefined;
+  const finished = new Promise<'quit' | 'leave' | 'relaunch'>((r) => { done = r; });
+
+  let heavyAt = 0;
+  let refreshing = false;
+  /** `heavy` also reads the work map, git and the usage ledger, which change slowly and cost far more than the status. */
+  const refresh = async (heavy = true) => {
+    try {
+      status = await client.call<StatusView>('status');
+      for (const p of status.projects) {
+        if (!tasks.has(p.name)) {
+          tasks.set(p.name, []);
+          client.call<{ tasks: string[] }>('describe', { project: p.name }).then((d) => { tasks.set(p.name, d.tasks); dirty = true; }).catch(() => undefined);
+        }
+        const e = status.entries.find((x) => x.name === p.name);
+        if (e?.state === 'running') {
+          const before = printedBy.get(p.name)?.pid === e.pid ? printedBy.get(p.name)!.links : [];
+          printedBy.set(p.name, { pid: e.pid, links: services(before, e.tail).map((s) => `${s.label} ${s.url}`) });
+          const key = `${e.pid}`;
+          if (links.get(p.name)?.key !== key) {
+            links.set(p.name, { key, links: [] });
+            client.call<{ label: string; url: string }[]>('links', { project: p.name })
+              .then((l) => { links.set(p.name, { key, links: l.map((x) => `${x.label} ${x.url}`) }); dirty = true; })
+              .catch(() => undefined);
+          }
+        }
+      }
+      try { agents = agentSummary(new AgentOpsStore(), Date.now()); } catch { agents = undefined; }
+      readInbox();
+      dirty = true;
+      if (!heavy) return;
+      heavyAt = Date.now();
+      if (focus === 'agents' && contextView) {
+        const root = client.root ?? '.';
+        const [loads, changes] = await Promise.all([accountLoads(root, accounts, pane.store), changedFiles(root)]);
+        contextData = { loads, changes };
+        contextDrawn = null;
+      }
+      // A workspace without a work map has no next item to show.
+      nextWork = await client.call<{ item?: { id: string; title: string } | null }>('work.next').then((r) => r?.item ?? null).catch(() => null);
+      // A folder without a work map or a repository simply has no such section.
+      const list = <T>(method: string, params?: unknown) => client.call<T[]>(method, params).then((r) => (Array.isArray(r) ? r : [])).catch((): T[] => []);
+      overview = { tasks: await list('work.list'), commits: await list('git.log', { n: 100 }) };
+      if (focus === 'agents' && usageView) usageRows = await overviewRows(client.root ?? '.', accounts, status.entries.filter((e) => e.state === 'running').map((e) => e.name)).catch((err: Error): OverviewRow[] => [{ text: `usage could not be read: ${err.message}`, color: 'red' }]);
+      if (focus === GIT_TAB) await readGit();
+      dirty = true;
+    } catch {
+      /* the next tick tries again */
+    }
+  };
+
+  const urlOf = (link: string) => link.slice(link.lastIndexOf(' ') + 1);
+
+  /** A running process is not a ready service: ask each link whether it answers. */
+  const probe = async () => {
+    if (probing) return;
+    probing = true;
+    const printed = (status?.entries ?? []).filter((e) => e.kind === 'service' && e.state === 'running').flatMap((e) => services(printedBy.get(e.name)?.links ?? [], e.tail).map((s) => s.url));
+    const ports = isProject(focus) ? defsOf(focus!).flatMap((d) => (d.port ? [`http://localhost:${d.port}`] : [])) : [];
+    const urls = [...new Set([...[...links.values()].flatMap((l) => l.links.map(urlOf)), ...printed, ...ports])].filter((u) => /^https?:/i.test(u));
+    await Promise.all(urls.map(async (url) => {
+      let ok = false;
+      try { ok = (await fetch(url, { signal: AbortSignal.timeout(1500), redirect: 'manual' })).status < 500; } catch { ok = false; }
+      if (up.get(url) !== ok) { up.set(url, ok); dirty = true; }
+    }));
+    probing = false;
+  };
+
+  /** The input as it stands: what Enter does on this tab, or the question that waits for an answer. */
+  const inputFor = (): InputBox => {
+    const s_ = status!;
+    const active = /^onecrew:(\S+)/.exec(io.prompt?.() ?? '')?.[1] ?? '';
+    if (pendingAsk) return { title: 'answer', hint: 'Type your answer', below: pendingAsk.q, notice: true };
+    const below = footerLine(s_, { open: focus, parts: sectionsOf(focus) !== null, git: focus === GIT_TAB });
+    if (focus === HELP_TAB) return { title: 'command', hint: 'search commands here…', right: active, below: 'Type to search  |  PageUp and PageDown move  |  Enter runs the line  |  Esc goes back' };
+    if (focus === 'agents' && historyView) return { title: 'search', hint: 'search every chat by its title or first request…', below: '↑↓ choose  |  Enter or a click opens it  |  Alt+←→ accounts  |  Esc goes back' };
+    if (focus === 'agents' && contextView) return { title: 'command', hint: 'Type a command, or note <text> to tell every agent something', below: 'Click a session to carry it on, or a rule to turn it on or off  |  note <text> tells every agent  |  rules add <text>' };
+    if (focus === 'agents') return { title: 'command', hint: 'Type a command', below: 'Click an account or Alt+←→ to go to its sessions  |  usage commands run here' };
+    const main = mainAccount();
+    return { title: 'command', hint: main ? `Type a command, or ask <text> to ask ${accountName(main)}` : 'Type a command', right: active, below };
+  };
+  /** The rows between the bar and the input, which a tab fills. */
+  const bodyRoom = (frame: Row[]): number => frame.length - barRow - 1 - INPUT_ROWS;
+
+  const notice = (frame: Row[]) => {
+    const shown = message.length > 11 ? [message[0]!, ...message.slice(-10)] : message;
+    shown.forEach((t, i) => { frame[frame.length - INPUT_ROWS - shown.length + i] = [{ t, c: 'yellow' }]; });
+  };
+
+  const draw = () => {
+    if (!status || suspended) return;
+    const w = Math.max(40, (stdout.columns ?? 100) - 1);
+    const h = Math.max(12, (stdout.rows ?? 30) - 1);
+    const marked = new Map([...links].map(([name, l]) => [name, { key: l.key, links: l.links.map((x) => {
+      const ready = up.get(urlOf(x));
+      return ready === undefined ? x : `${ready ? '[up]' : '[down]'} ${x}`;
+    }) }]));
+    const view = focus ? { ...status, projects: status.projects.filter((p) => p.name === focus) } : status;
+    const sub = isProject(focus);
+    bar = layoutBar(tabs(), activeTab(), w);
+    const projectsShown = sub || (!focus && section === 'projects');
+    const projectStrip = projectsShown ? chipStrip([{ id: '', label: 'Overview' }, ...projectTabs().map((t) => ({ id: t.id, label: `${t.badge || '○'} ${t.title}` }))], focus ?? '', w) : null;
+    subHits = projectStrip?.hits ?? [];
+    const top: Row = bar.segments.map((x) => ({ t: x.text, c: x.active ? 'green' : 'gray' }));
+    const brand = headerRows(status, w, h, plan, logo?.columns ?? 0, automationKpi(), scopeLabel(), theme);
+    barRow = brand.length + 2;
+    webLink = webLinkAt(brand);
+    themeLink = labelAt(brand, themeLabel(theme));
+    const rule: Row = [{ t: '─'.repeat(w), c: 'darkgray' }];
+    // The tabs sit between two rules, under the brand; the lower one joins the dividers, as under a sub-tab.
+    const ruleUnder: Row = [{ t: underline(w, bar.hits), c: 'darkgray' }];
+    // An open project has its services and tests beside its output, where the screen is wide enough.
+    let side: SideRow[] = [];
+    const shown = sub ? view.projects[0] : undefined;
+    if (shown && w >= SIDE_FROM) {
+      if (!inside.has(shown.dir)) inside.set(shown.dir, servicesInside(shown.dir));
+      side = projectSide({ project: shown.name, entry: status.entries.find((e) => e.name === shown.name), entries: status.entries, tasks: tasks.get(shown.name) ?? [], links: [...(links.get(shown.name)?.links ?? []), ...(status.entries.some((e) => e.name === shown.name && e.state === 'running') ? printedBy.get(shown.name)?.links ?? [] : [])], up, inside: inside.get(shown.dir)! }, h - brand.length - 7);
+    }
+    const frame = [...brand, rule, top, ruleUnder, ...buildFrame(view, w, h - brand.length - 3 - (projectStrip ? 2 : 0), editor.buffer, message, inputFor(), tasks, marked, agents, focus, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, side, inPanel() ? { name: scrolled!.name, show: (rows, inner) => { panelRows = rows; return showView(scrolled!, rows, wrapping() ? inner : undefined); } } : undefined, (rows) => { panelRows = rows; }, waitingLines(), svc)];
+    sideRows = new Map(scrolled && !inPanel() ? [] : side.flatMap((r, i): [number, SideRow][] => (r.fill ? [[barRow + 4 + (agents ? 1 : 0) + i, r]] : [])));
+    if (scrolled && !inPanel()) {
+      const view = showView(scrolled, logRows(), wrapping() ? w : undefined);
+      const diff = /^git (diff|show)[ ]?/.test(scrolled.name);
+      const body: Row[] = view.lines.map((t) => [{ t, c: !diff ? (levelColor(t) === 'darkgray' ? 'gray' : levelColor(t)) : t.startsWith('@@') ? 'cyan' : t.startsWith('+') ? 'green' : t.startsWith('-') ? 'red' : 'gray' }]);
+      // The answer fills exactly the rows it replaces, so the frame never grows past the screen and shows the prompt twice.
+      const replaced = bodyRoom(frame);
+      const answerRows: Row[] = [[{ t: answerHeading(message.at(-1), view.status, w - 1), c: 'yellow' as const }] as Row, ...body].slice(0, Math.max(1, replaced));
+      while (answerRows.length < replaced) answerRows.push([]);
+      frame.splice(barRow + 1, replaced, ...answerRows);
+    }
+    if (projectStrip) frame.splice(barRow + 1, 0, ...stripRows(projectStrip));
+    serviceTabs = null;
+    const sv = isProject(focus) ? svc(focus!) : undefined;
+    if (sv) {
+      const names = sv.defs.map((d) => d.name);
+      const active = sv.want && names.includes(sv.want) ? sv.want : undefined;
+      const text = tabsLine(names, active, 1000);
+      const at = frame.findIndex((r) => r.length === 3 && r[1]!.c === 'green' && r[1]!.t.trimEnd() === text);
+      // Screen rows count from 1.
+      if (at >= 0) serviceTabs = { row: at + 1, names, active };
+    }
+    if (focus === HELP_TAB) {
+      const room = bodyRoom(frame);
+      const body: Row[] = commandRows(known, readUsage(), helpScope, editor.buffer, room, helpTop, w).map((r) => [{ t: r.text, c: r.color }]);
+      frame.splice(barRow + 1, room, ...body.slice(0, room), ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
+    }
+    plainRows = [];
+    const homeShown = focus ? [] : homeRows(view, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, waitingLines(), w, local);
+    rowProjects = new Map(homeShown.flatMap((r, i): [number, string][] => (r.project ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.project]] : [])));
+    const tab = scrolled ? null : agentTab();
+    paneRows = new Map();
+    gitClicks = new Map();
+    hitRows = new Map(homeShown.flatMap((r, i): [number, Hit[]][] => (r.hits?.length ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.hits]] : [])));
+    const sections = !scrolled && sectionsOf(focus) ? sectionRow(focus!) : null;
+    viewRows = new Map();
+    if (sections) {
+      const room = bodyRoom(frame);
+      const open = picked_.get(focus!) ?? '';
+      const chips = chipStrip([{ id: '', label: 'Overview' }, ...sections.map((x) => ({ id: x.command, label: x.short }))], open, w);
+      subHits = chips.hits;
+      // The Git tab names the repository it shows: the workspace repository, or one project's scope of it.
+      const scopes = focus === GIT_TAB && status.projects.length
+        ? chipStrip([{ id: '', label: 'Workspace' }, ...status.projects.map((p) => ({ id: p.name, label: p.name }))], gitScope, w) : null;
+      gitScopeHits = scopes?.hits ?? [];
+      const one = sections.filter((x) => x.command === open);
+      // Each tab's overview is its own summary; a sub-tab shows its command's answer.
+      const first = (): ReportRow[] => {
+        if (focus === GIT_TAB) return gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitRows(gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w, room - 2);
+        if (focus === WORK_TAB) return workViewRows(workItems(), w, 15);
+        if (focus === ROLES_TAB || focus === SETTINGS_TAB) return sectionOverview(sections, answers, w);
+        return [...verdictRows(answers.get(VERDICT), w), ...sectionOverview(sections, answers, w)];
+      };
+      const view_ = focus === GIT_TAB ? GIT_VIEWS[open] : undefined;
+      const text = (): ReportRow[] => [...(one[0] && !one[0].auto ? summary(one[0].short, 'cyan', [{ label: 'Run', command: one[0].command, run: true }], w) : []), ...reportRows(one, answers, w)];
+      const all: (ReportRow & { segs?: Row; hits?: Hit[] })[] = view_ ? (gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows(view_, gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w))
+        : open === 'work list' ? workViewRows(workItems(), w)
+          : focus === WORK_TAB && (open === 'schedule list' || open === 'schedule history 20' || open === 'schedule template list') ? automationRows(open, w)
+          : one.length ? text() : first();
+      // The scope strip takes two rows the view gives back.
+      const roomRows = room - 2 - (scopes ? 2 : 0);
+      viewMost = Math.max(0, all.length - roomRows);
+      viewTop = Math.min(viewTop, viewMost);
+      const shownRows = all.slice(viewTop, viewTop + roomRows);
+      showWhere(chips, all.length, roomRows, w);
+      shownRows.forEach((r, i) => {
+        if (r.hits?.length) hitRows.set(barRow + 4 + (scopes ? 2 : 0) + i, r.hits);
+        // A row of a table fills the input with its command; a section's heading opens or runs the section.
+        if (r.command) (focus === GIT_TAB && (view_ || !one.length) ? gitClicks : viewRows).set(barRow + 4 + (scopes ? 2 : 0) + i, r.command);
+      });
+      const body: Row[] = [...stripRows(chips), ...(scopes ? stripRows(scopes) : []), ...shownRows.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }])];
+      frame.splice(barRow + 1, room, ...body, ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
+      notice(frame);
+    }
+    if (focus === 'agents' && usageView && !scrolled) {
+      const strip = accountStrip(accounts, OVERVIEW, w, false, order.agents);
+      accountHits = strip.hits;
+      const room = bodyRoom(frame);
+      const reports = AGENT_REPORTS.flatMap((c): Row[] => [[], [{ t: REPORT_TITLE[c] ?? c, c: 'cyan' }], ...(answers.get(c)?.lines ?? ['reading…']).filter((l) => l.trim()).map((l): Row => [{ t: `  ${l}`, c: 'gray' }])]);
+      const body: Row[] = [...stripRows(strip), ...(usageRows ?? [{ text: 'Reading what was recorded...', color: 'darkgray' as const }]).map((r): Row => [{ t: r.text, c: r.color }]), ...reports];
+      frame.splice(barRow + 1, room, ...body.slice(0, room), ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
+      notice(frame);
+    }
+    contextClicks = new Map();
+    if (focus === 'agents' && contextView && !scrolled) {
+      const strip = accountStrip(accounts, CONTEXT, w, false, order.agents);
+      accountHits = strip.hits;
+      const room = bodyRoom(frame);
+      const answering = status.entries.filter((e) => e.state === 'running').map((e) => e.name);
+      const into = openAccount()?.id;
+      const rulesAt = (() => { try { return statSync(rulesFile(dataHome())).mtimeMs; } catch { return 0; } })();
+      const key = `${w} ${into} ${answering.join()} ${rulesAt} ${Math.floor(Date.now() / BRANCH_RECHECK_MS)}`;
+      // Laid out again only when something it shows changed: reading every session on each redraw held up the keys.
+      if (contextDrawn?.key !== key) contextDrawn = { key, rows: contextRows(pane.store, w, answering, into, { ...(contextData ?? { changes: '' }), rules: ruleViews(dataHome()) }) };
+      const rows = contextDrawn.rows;
+      viewMost = Math.max(0, rows.length - (room - 2));
+      viewTop = Math.min(viewTop, viewMost);
+      const shown = rows.slice(viewTop, viewTop + room - 2);
+      showWhere(strip, rows.length, room - 2, w);
+      shown.forEach((r, i) => { if (r.command) contextClicks.set(barRow + 4 + i, r.command); if (r.hits?.length) hitRows.set(barRow + 4 + i, r.hits); });
+      const body: Row[] = [...stripRows(strip), ...shown.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }])];
+      frame.splice(barRow + 1, room, ...body, ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
+      notice(frame);
+    }
+    historyClicks = new Map();
+    if (focus === 'agents' && historyView && !scrolled) {
+      const strip = accountStrip(accounts, HISTORY, w, false, order.agents);
+      accountHits = strip.hits;
+      const room = bodyRoom(frame);
+      const rows = room - 3;
+      const all = pane.chats(accounts);
+      const found = findChats(all, editor.buffer);
+      historyAt = Math.max(0, Math.min(historyAt, found.length - 1));
+      const top = Math.max(0, Math.min(historyAt - Math.floor(rows / 2), found.length - rows));
+      const line = (c: Chat, i: number): Row => {
+        const who = accounts.find((a) => a.id === c.account);
+        const text = `${i === historyAt ? '›' : ' '} ${ago(c.at, Date.now()).padEnd(11)} ${cell(accountName(who ?? { id: c.account, provider: c.provider }), 24)} ${cell(c.project, 18)} ${c.title}`;
+        return [{ t: text, c: i === historyAt ? 'cyan' : 'gray' }];
+      };
+      const shown = found.slice(top, top + rows);
+      shown.forEach((c, i) => historyClicks.set(barRow + 5 + i, c));
+      const empty = all.length ? `No chat's title or first request holds "${editor.buffer.trim()}".` : accounts.length ? 'No chats yet. Ask an account something and it is listed here.' : 'No chats yet: add an account first, with + Add account.';
+      const body: Row[] = [...stripRows(strip), [{ t: `  ${'WHEN'.padEnd(11)} ${'ACCOUNT'.padEnd(24)} ${'PROJECT'.padEnd(18)} CHAT   ${found.length === all.length ? `(${all.length})` : `(${found.length} of ${all.length})`}`, c: 'darkgray' }], ...(shown.length ? shown.map((c, i) => line(c, top + i)) : [[{ t: `  ${empty}`, c: 'gray' as const }]])];
+      frame.splice(barRow + 1, room, ...body, ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
+      notice(frame);
+    }
+    if (tab) {
+      const height = frame.length - barRow - 7;
+      const running = status.entries.filter((e) => e.state === 'running').map((e) => e.name);
+      const strip = accountStrip(accounts, tab.account, w, !pane.sessionsOpen, order.agents);
+      accountHits = strip.hits;
+      pane.accounts = accounts;
+      const lines = pane.rows(tab.account, tab.provider, w, height, running, paneBack);
+      // Scrolled past the first line, the count comes back to it, so the way down is as long as the way up.
+      paneBack = Math.min(paneBack, pane.mostBack);
+      lines.forEach((l, i) => { if (l.session || l.action) paneRows.set(barRow + 4 + i, { session: l.session, sub: l.sub, action: l.action }); });
+      const tint = (l: string) => (l.startsWith('❯') ? 'green' as const : l.startsWith('●') ? 'cyan' as const : l.startsWith('!') ? 'red' as const : l.startsWith('  ') ? 'darkgray' as const : 'gray' as const);
+      const open = pane.sessionsOpen;
+      const wide = Math.max(20, w - (open ? SIDE + 3 : 1));
+      const said = (l: typeof lines[number]): Row => (l.spans
+        ? [...l.spans.map((s) => ({ t: s.t, c: s.c, ...(s.bold && paint(s.t, s.c) !== s.t ? { ansi: `\u001b[1m${paint(s.t, s.c)}` } : {}) })), { t: ' '.repeat(Math.max(0, wide - l.left.length)), c: 'gray' as const }]
+        : [{ t: l.left.padEnd(wide), c: tint(l.left) }]);
+      const beside = (l: typeof lines[number]): Row => {
+        if (!open) return [];
+        const t = l.right.padEnd(SIDE);
+        const c: Color = l.active || l.heading ? 'cyan' : 'darkgray';
+        return [{ t: ' │ ', c: 'darkgray' }, { t, c, ...(l.heading && paint(t, c) !== t ? { ansi: `\u001b[1m${paint(t, c)}` } : {}) }];
+      };
+      const body: Row[] = [...stripRows(strip), ...lines.map((l): Row => [...said(l), ...beside(l)])];
+      // While a command is typed, the ones that fit are listed over the foot of the conversation.
+      const menu = [...slashMenu(tab.provider, editor.buffer, pane.reported(tab.account)), ...fileMenu(client.root ?? '.', editor.buffer)];
+      if (menu.length) {
+        menuAt = Math.min(menuAt, menu.length - 1);
+        const list = menuRows(menu, menuAt, Math.max(20, w - (open ? SIDE + 3 : 1))).slice(0, lines.length);
+        list.forEach((r, i) => { const at = body.length - list.length + i; body[at] = [{ t: r.text.padEnd(wide), c: r.chosen ? 'cyan' : 'darkgray' }, ...beside(lines[at - 2]!)]; });
+      }
+      // What a question offers is read over the foot of the conversation, as the commands are.
+      if (pendingAsk && message.length) message.slice(-lines.length).forEach((m, i, all) => { const at = body.length - all.length + i; body[at] = [{ t: m.slice(0, wide).padEnd(wide), c: 'yellow' }, ...beside(lines[at - 2]!)]; });
+      const current = pane.current(tab.account, tab.provider);
+      const box = inputBox(editor.buffer, w, tab.account, { ...current, activeModel: pane.modelName(tab.account, current) }, running.includes(`agent:${current.id}`), pendingAsk?.q ?? message.at(-1), pane.detailsShown, Boolean(pendingAsk));
+      inputColumn = box.column;
+      frame.splice(barRow + 1, frame.length, ...body, ...box.rows.map((r): Row => [{ t: r.text, c: r.color }]));
+    }
+    let shellCursor = '';
+    // On Windows, node-pty's helper writes an error over the screen when it gives back a terminal whose program has ended.
+    for (const [id, pane_] of consoles) if (pane_.ended) { pane_.close(); if (process.platform === 'win32') setTimeout(() => { if (!gone) onResize(); }, 700).unref(); consoles.delete(id); if (focus === id) { show(''); return; } }
+    const console_ = !scrolled && focus?.startsWith('$') ? consoles.get(focus) : undefined;
+    if (console_) {
+      console_.resize(...consoleSize());
+      const view = console_.view();
+      const body: Row[] = view.lines.map((t) => [{ t, c: 'gray' }]);
+      frame.splice(barRow + 1, frame.length, ...body, [{ t: 'Ctrl+] goes to the Inbox and keeps the shell; type exit to close it', c: 'darkgray' }]);
+      shellCursor = `\u001b[${barRow + 2 + view.y};${view.x + 1}H`;
+    }
+    const rows = frame.map((row, index) => {
+      let text = '';
+      let used = 0;
+      const plain = row.map((x) => x.t).join('').slice(0, w).padEnd(w);
+      plainRows.push(plain);
+      const marked = anchor && head ? span(index + 1, anchor, head, plain.length) : null;
+      if (marked) return `${plain.slice(0, marked[0])}\u001b[7m${plain.slice(marked[0], marked[1])}\u001b[0m${plain.slice(marked[1])}`;
+      for (const seg of row) {
+        const t = seg.t.slice(0, Math.max(0, w - used));
+        // Cells with colours of their own are used whole; cut short, they fall back to the plain colour.
+        text += seg.ansi && t.length === seg.t.length ? seg.ansi : paint(t, seg.c);
+        used += t.length;
+      }
+      return text + ' '.repeat(Math.max(0, w - used));
+    });
+    let changed = frameDiff(painted, rows);
+    // The image sits over the brand rows, so it is drawn again whenever one of them was rewritten.
+    if (logo && brand.length === 3 && ((graphics.page && changed) || brand.some((_, i) => !painted || painted.length !== rows.length || painted[i] !== rows[i]))) changed += `\u001b[1;2H${logo.image}`;
+    painted = rows;
+    // The cursor sits inside the input box, above its closing edge and the line under it.
+    if (!tab) inputColumn = inputFrame(editor.buffer, w, inputFor()).column;
+    const cursor = shellCursor ? shellCursor : `\u001b[${h - 2};${inputColumn}H`;
+    // Nothing new is not written at all, so a selection the person is making is left alone.
+    // Cursor hidden while rows are rewritten, so it does not jump around.
+    if (changed || cursor !== placed) stdout.write(`\u001b[?2026h\u001b[?25l${changed}${cursor}\u001b[?25h\u001b[?2026l`);
+    placed = cursor;
+    dirty = false;
+  };
+
+  /** Empties the message area and repaints from scratch; nothing running is touched. */
+  const clearView = () => { message = []; painted = null; stdout.write('\u001b[2J'); dirty = true; };
+
+  let timer: NodeJS.Timeout | undefined;
+  let painter: NodeJS.Timeout | undefined;
+  let prober: NodeJS.Timeout | undefined;
+
+  const leave = (r: 'quit' | 'leave' | 'relaunch') => {
+    gone = true;
+    for (const shell of consoles.values()) shell.close();
+    clearInterval(timer);
+    clearInterval(painter);
+    clearInterval(prober);
+    stdout.off('resize', onResize);
+    unsubscribe();
+    stdin.off('keypress', keys.take);
+    keys.flush();
+    if (stdin.isTTY) stdin.setRawMode(false);
+    process.off('exit', restore);
+    process.off('uncaughtExceptionMonitor', crashed);
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
+    done(r);
+  };
+
+  /** Moves whatever is on show by this many lines: an answer, the list of commands, a conversation or a project's output. */
+  const wheel = (by: number) => {
+    // A sub-tab stops at its last row: the furthest is measured when it is drawn.
+    if (!scrolled && ((focus === 'agents' && contextView) || sectionsOf(focus))) { viewTop = Math.max(0, Math.min(viewMost, viewTop + by)); dirty = true; return; }
+    if (!scrolled && focus === HELP_TAB) helpTop = Math.max(0, Math.min(lastOffset(known, helpScope, editor.buffer, logRows() + 2, stdout.columns ?? 100), helpTop + by));
+    else if (!scrolled && agentTab()) paneBack = Math.max(0, Math.min(pane.mostBack, paneBack - by));
+    else { scroll(by).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+    dirty = true;
+  };
+
+  /** A fault while handling one key or click is said on screen instead of ending the program. */
+  const onKey = (...args: Parameters<typeof handleKey>) => {
+    try { handleKey(...args); } catch (err) { message = [`that did not work: ${(err as Error).message}`]; painted = null; dirty = true; }
+  };
+  // A scroll or click whose escape arrived apart from the rest is put back together here, not typed into the input.
+  const keys = inputGuard(onKey);
+  const crashed = (err: Error) => { appendFileSync(join(dataHome(), 'crash.log'), `${new Date().toISOString()} ${err.stack ?? String(err)}\n`); };
+
+  /** Runs `account add` and `account login`, and shows the account's tab where the sign-in runs. */
+  const connect = (line: string): boolean => {
+    const connected = connectCommand(line, accounts, (account) => pane.signIn(account.id, account.provider as PaneProvider, client.root), ops);
+    if (!connected) return false;
+    if (connected.choose) { offerLogin(connected.choose); return true; }
+    if (connected.account) { if (!accounts.some((a) => a.id === connected.account!.id)) accounts = [...accounts, connected.account]; showAccount(connected.account.id); show('agents'); }
+    message = [connected.message];
+    // The list is read again, so what was added and what was already there are both shown.
+    void lookForAgents().catch(() => undefined);
+    return true;
+  };
+
+  /** Asks something in the message area; leaving the tab, or Esc, drops the question. */
+  const askHere = (q: string, shown: string[]) => new Promise<string>((resolve) => { message = shown; pendingAsk = { q, resolve, cancelOnLeave: true }; dirty = true; });
+  /** Why a question cannot be asked now, or null. A click that cannot be served says so; it is never dropped silently. */
+  const cannotAsk = (what: string): string | null => {
+    if (pendingAsk) return `answer the open question first, or press Esc to drop it; then ${what}`;
+    if (busy) return `${[...asked.values()].find((r) => r.state === 'running')?.line ?? 'the last command'} is still running: wait for it to finish, then ${what}`;
+    return null;
+  };
+
+  /** Says why, under what an open question shows, so its choices stay in view. */
+  const notNow = (why: string) => { message = pendingAsk ? [...message.filter((m) => m !== why), why] : [why]; painted = null; dirty = true; };
+
+  /** Adding an account: which provider, then whether to use a sign-in already on this computer, then a name. */
+  const offerAccount = (wanted?: string) => {
+    const wait = cannotAsk('add the account');
+    if (wait) { notNow(wait); return; }
+    // On the agents tab the question is asked where the accounts are; anywhere else it starts on the Inbox.
+    if (focus !== 'agents') { show(''); section = 'overview'; }
+    const choices = addChoices();
+    void (async () => {
+      const picked = pickChoice(wanted ?? await askHere('provider number or name (Esc cancels)', choiceLines(choices)), choices);
+      if (!picked) { message = ['no account added']; return; }
+      if (!picked.adds) {
+        const yes = /^y(es)?$/i.test((await askHere('open its sign-in in a new window? y opens it, Enter cancels', [picked.note])).trim());
+        message = [yes ? await openSignIn(picked.id) : 'no window opened'];
+        return;
+      }
+      const provider = picked.id as PaneProvider;
+      if ((await foundSignIns({ store: ops })).includes(provider)) {
+        const who = (await identify([{ id: provider, provider, own: true }]))[0]?.name;
+        const which_ = (await askHere('1 or 2 (Esc cancels)', HERE_LINES(provider, who))).trim();
+        if (which_ === '1') { connect(`account add ${provider} --here`); return; }
+        if (which_ !== '2') { message = ['no account added']; return; }
+      }
+      const name = (await askHere('account name (Enter picks one, Esc cancels)', [`${picked.name}: name the new account, such as work. Its sign-in opens on its own tab.`])).trim();
+      if (name === '0') { message = ['no account added']; return; }
+      connect(`account add ${picked.id} ${name.replace(/\s+/g, '-')}`);
+    })().catch((err: Error) => { message = [err.message]; }).finally(() => { dirty = true; });
+  };
+
+  /** A sign-in that did not say which account: they are listed, and nothing starts until one is chosen. */
+  const offerLogin = (list: readonly Account[]) => {
+    const wait = cannotAsk('sign in');
+    if (wait) { notNow(wait); return; }
+    void askHere('account number or name (Esc cancels)', ['Sign in to which account?', ...accountLines(list)]).then((typed) => {
+      const picked = typed.trim() === '0' ? undefined : pickAccount(typed, list);
+      if (picked) connect(`account login ${picked.id}`); else message = ['no sign-in started'];
+    }).catch((err: Error) => { message = [err.message]; }).finally(() => { dirty = true; });
+  };
+
+  const openChat = (chat: Chat) => {
+    if (!accounts.some((a) => a.id === chat.account)) { message = [`that chat was held with ${chat.account}, which is not one of your accounts now. Add it, or carry the chat on in another: continue ${chat.session ?? ''}`.trim()]; dirty = true; return; }
+    const said = pane.openChat(chat);
+    showAccount(chat.account);
+    message = [said];
+  };
+
+  /** `ask <text>` from any tab: the request goes to the main account, and its tab opens on the answer. */
+  const askAgent = (request: string) => {
+    const to = mainAccount();
+    if (!request) { message = [to ? `usage: ask <text>. It goes to ${accountName(to)}; account default <name> chooses another` : 'usage: ask <text>']; return; }
+    if (!to) { message = ['no coding agent account yet: account add']; return; }
+    showAccount(to.id);
+    show('agents');
+    pane.ask(request, to.id, to.provider as PaneProvider, client).then((said) => { if (said) message = [said]; }).catch((err: Error) => { message = [err.message]; }).finally(() => { paneBack = 0; painted = null; dirty = true; void refresh(); });
+  };
+
+  const handleKey = (str: string | undefined, key: { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string } | undefined) => {
+    if (swallowReply(str, key?.sequence)) return;
+    if (palette) {
+      if (key?.name === 'up' || key?.name === 'down') { palette.at = (palette.at + (key.name === 'up' ? palette.items.length - 1 : 1)) % palette.items.length; drawPalette(); return; }
+      const chosen = palette.items[palette.at]!;
+      palette = null;
+      message = [];
+      dirty = true;
+      if (key?.name === 'return' || key?.name === 'enter') { editor.buffer = `!${chosen.command}`; return; }
+      if (key?.name === 'escape') return;
+    }
+    const click = mouse.take(str, key?.sequence);
+    if (click !== 'no') {
+      if (click && click !== 'more' && !click.release && (click.button === 64 || click.button === 65)) { wheel(click.button === 64 ? -3 : 3); return; }
+      if (!click || click === 'more') return;
+      if (dragging) {
+        if (!click.release && click.button === 32) return;
+        const held = dragging;
+        dragging = null;
+        if (click.release) { drop(held, click.x, click.y); return; }
+      }
+      const grab = (row: string, id: string, at: (x: number, y: number) => string | undefined) => { if (movable(row).includes(id)) dragging = { row, id, x: click.x, y: click.y, at }; };
+      const under = (hits: () => Bar['hits'], rows: number[]) => (x: number, y: number) => (rows.includes(y) ? hits().find((h) => x >= h.from && x <= h.to)?.id : undefined);
+      if (themeLink && click.y === themeLink.y && click.x >= themeLink.from && click.x <= themeLink.to) {
+        if (click.button === 0 && !click.release) switchTheme();
+        return;
+      }
+      if (webLink && click.y === webLink.y && click.x >= webLink.from && click.x <= webLink.to) {
+        if (click.button === 0 && !click.release) {
+          const say = (text: string) => { message = [...message, ...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')].slice(-9); dirty = true; };
+          message = [];
+          io.run('ui open', say, async () => '0').catch((err: Error) => say(err.message));
+        }
+        return;
+      }
+      // The rules above and below the tabs count as the tabs: a near miss on a one line target still switches.
+      if (Math.abs(click.y - barRow) <= 1) {
+        const hit = bar.hits.find((x) => click.x >= x.from && click.x <= x.to);
+        if (hit?.id === MORE_TAB) { if (click.button === 0 && !click.release) { message = [`more tabs: ${bar.rest.map((t) => `${t.title} (${typedFor(t.id)})`).join(', ')}`]; dirty = true; } return; }
+        if (hit && click.button === 0 && !click.release) { anchor = null; head = null; grab('top', hit.id, under(() => bar.hits, [barRow - 1, barRow, barRow + 1])); show(hit.id); }
+        return;
+      }
+      const subHit = !scrolled && (click.y === barRow + 2 || click.y === barRow + 3) ? subHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
+      if (subHit && click.button === 0 && !click.release) {
+        grab(sectionsOf(focus) ? focus! : 'projects', subHit.id, under(() => subHits, [barRow + 2, barRow + 3]));
+        if (sectionsOf(focus)) openSection(subHit.id); else show(subHit.id || PROJECTS_TAB);
+        return;
+      }
+      // The Git tab's scope strip sits under the section chips: Workspace or one project.
+      const scopeHit = !scrolled && focus === GIT_TAB && click.y === barRow + 4 ? gitScopeHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
+      if (scopeHit && click.button === 0 && !click.release) {
+        scopeGit(scopeHit.id);
+        return;
+      }
+      if (serviceTabs && click.y === serviceTabs.row && isProject(focus) && click.button === 0 && !click.release) {
+        const hit = tabAt(serviceTabs.names, serviceTabs.active, click.x - 3);
+        if (hit !== undefined) {
+          grab(`services:${focus}`, hit, (x, y) => (serviceTabs && y === serviceTabs.row ? tabAt(serviceTabs.names, serviceTabs.active, x - 3) : undefined));
+          if (hit) wanted.set(focus!, hit); else wanted.delete(focus!);
+          scrolled = null; painted = null; dirty = true;
+          return;
+        }
+      }
+      const chip = focus === 'agents' && (click.y === barRow + 2 || click.y === barRow + 3) ? accountHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
+      if (chip?.id === '+add' && click.button === 0 && !click.release) { offerAccount(); return; }
+      if (chip?.id === '+sessions' && click.button === 0 && !click.release) { pane.setSessions(true); painted = null; dirty = true; return; }
+      if (chip && click.button === 0 && !click.release) { grab('agents', chip.id, under(() => accountHits, [barRow + 2, barRow + 3])); showAccount(chip.id); const now = agentTab(); if (now) pane.step(now.account, now.provider, 0); return; }
+      const beside = isProject(focus) && click.x > (stdout.columns ?? 100) - PROJECT_SIDE - 2 ? sideRows.get(click.y) : undefined;
+      if (beside && click.button === 0 && !click.release) {
+        const direct = beside.run && !editor.buffer && !pendingAsk;
+        editor.buffer = beside.fill!;
+        if (direct) onKey('\r', { name: 'return' }); else { message = ['press Enter to run it, or edit it first']; dirty = true; }
+        return;
+      }
+      const picked = click.x > (stdout.columns ?? 100) - SIDE - 2 ? paneRows.get(click.y) : undefined;
+      if (picked && click.button === 0 && !click.release) {
+        const here = agentTab()!;
+        if (picked.action === 'hide') pane.setSessions(false);
+        else if (picked.action === 'new') pane.fresh(here.account, here.provider);
+        else if (picked.action === 'keep') message = [pane.keepSession()];
+        else if (picked.action === 'delete') void pane.remove(pane.current(here.account, here.provider).id, here.account, client).then((t) => { message = [t]; painted = null; dirty = true; }).catch((err: Error) => { message = [err.message]; dirty = true; });
+        else if (picked.action?.startsWith('outside:')) message = [pane.adopt(here.account, here.provider, picked.action.slice(8))];
+        else if (picked.action) pane.fold(picked.action === 'fold-subs' ? 'subs' : picked.action === 'fold-outside' ? 'outside' : picked.action === 'fold-elsewhere' ? 'elsewhere' : 'sessions');
+        else pane.pick(pane.store.list().find((x) => x.id === picked.session)!, picked.sub);
+        paneBack = 0;
+        painted = null;
+        dirty = true;
+        return;
+      }
+      // A button or a row's action: it runs at once, or waits in the input where it changes or removes something.
+      const button = !scrolled ? hitRows.get(click.y)?.find((h) => click.x >= h.from && click.x <= h.to) : undefined;
+      if (button && click.button === 0 && !click.release) {
+        const direct = button.run && !editor.buffer && !pendingAsk;
+        editor.buffer = button.command;
+        if (direct) onKey('\r', { name: 'return' }); else { message = ['press Enter to run it, or edit it first']; dirty = true; }
+        return;
+      }
+      const onHistory = focus === 'agents' && historyView && !scrolled ? historyClicks.get(click.y) : undefined;
+      if (onHistory && click.button === 0 && !click.release) { openChat(onHistory); return; }
+      const onContext = focus === 'agents' && contextView && !scrolled ? contextClicks.get(click.y) : undefined;
+      if (onContext && click.button === 0 && !click.release) { editor.buffer = onContext; message = ['press Enter to carry it on in this account, or edit it first']; dirty = true; return; }
+      const onGit = focus === GIT_TAB && !scrolled ? gitClicks.get(click.y) : undefined;
+      if (onGit && click.button === 0 && !click.release) { editor.buffer = onGit; message = ['press Enter to run it, or edit it first']; dirty = true; return; }
+      const section_ = !scrolled && sectionsOf(focus) ? viewRows.get(click.y) : undefined;
+      if (section_ && click.button === 0 && !click.release) {
+        // From the overview a click opens the section; inside it, a click runs it again.
+        if (picked_.get(focus!)) void runSection(section_); else openSection(section_);
+        return;
+      }
+      select(click);
+      return;
+    }
+    const typingInto = !scrolled && !pendingAsk && focus?.startsWith('$') ? consoles.get(focus) : undefined;
+    if (typingInto) {
+      const data = key?.sequence ?? str ?? '';
+      if (data === '\u001d') show('');
+      else typingInto.write(data);
+      return;
+    }
+    // While an answer or a list is on show and nothing is typed, the arrows move it instead of recalling history.
+    const arrow = key?.name === 'up' ? -1 : key?.name === 'down' ? 1 : 0;
+    // In the history the arrows move the marked chat, and Enter opens it.
+    if (focus === 'agents' && historyView && !scrolled && !pendingAsk) {
+      if (arrow && !key?.meta) { historyAt += arrow; dirty = true; return; }
+      if (key?.name === 'return' || key?.name === 'enter') {
+        const chosen = findChats(pane.chats(accounts), editor.buffer)[historyAt];
+        if (chosen && !/^(tab|home|help|history|ask|quit|account)\b/.test(editor.buffer.trim())) { editor.buffer = ''; openChat(chosen); return; }
+      }
+    }
+    // An answer that is open is moved by the arrows whatever is typed below it; Esc closes it.
+    if (arrow && !key?.meta && !pendingAsk && (scrolled?.answer || focus === HELP_TAB || sectionsOf(focus) !== null || (!editor.buffer && (scrolled || (agentTab() && paneBack > 0))))) { wheel(arrow); return; }
+    // With wrap off, Shift+Left and Shift+Right move a project's output sideways.
+    if (key?.shift && !key.ctrl && !key.meta && (key.name === 'left' || key.name === 'right') && !wrapping() && isProject(focus)) {
+      const by = key.name === 'right' ? 20 : -20;
+      void (async () => { if (!scrolled) await scroll(-1); if (scrolled) scrolled = shiftView(scrolled, by); dirty = true; })().catch((err: Error) => { message = [err.message]; dirty = true; });
+      return;
+    }
+    const here = scrolled ? null : agentTab();
+    if (here && (key?.name === 'pageup' || key?.name === 'pagedown' || key?.name === 'end')) {
+      paneBack = key.name === 'end' ? 0 : Math.max(0, Math.min(pane.mostBack, paneBack + (key.name === 'pageup' ? logRows() : -logRows())));
+      painted = null;
+      dirty = true;
+      return;
+    }
+    // In an account tab the arrows walk what was asked in the open session, as in the program's own terminal.
+    if (here && arrow && !key?.meta) editor.load(pane.asked(pane.current(here.account, here.provider).id));
+    const offered = here && !editor.recalling ? [...slashMenu(here.provider, editor.buffer, pane.reported(here.account)), ...fileMenu(client.root ?? '.', editor.buffer)] : [];
+    if (offered.length && !key?.meta && (key?.name === 'up' || key?.name === 'down')) { menuAt = (menuAt + (key.name === 'up' ? offered.length - 1 : 1)) % offered.length; dirty = true; return; }
+    if (offered.length && key?.name === 'tab') { editor.buffer = `${offered[Math.min(menuAt, offered.length - 1)]!.name} `; menuAt = 0; dirty = true; return; }
+    // Enter on a half typed command completes it first; a finished one runs.
+    if (offered.length && (key?.name === 'return' || key?.name === 'enter') && !offered.some((c) => c.name === editor.buffer)) { const chosen = offered[Math.min(menuAt, offered.length - 1)]!.name; editor.buffer = VALUED.includes(chosen) ? `${chosen} ` : chosen; menuAt = 0; dirty = true; return; }
+    if (here && key?.meta && key.name === 's') { pane.setSessions(!pane.sessionsOpen); painted = null; dirty = true; return; }
+    if (here && key?.meta && (key.name === 'up' || key.name === 'down')) { pane.step(here.account, here.provider, key.name === 'up' ? -1 : 1); painted = null; dirty = true; return; }
+    if (focus === 'agents' && key?.meta && (key.name === 'left' || key.name === 'right')) { switchAccount(key.name === 'right' ? 1 : -1); return; }
+    // On a screen with sub-tabs, Alt+Left and Alt+Right step through them, Overview first, as a click on them would.
+    if (sectionsOf(focus) && !scrolled && key?.meta && (key.name === 'left' || key.name === 'right')) {
+      const ids = ['', ...sectionRow(focus!).map((x) => x.command)];
+      openSection(ids[(Math.max(0, ids.indexOf(picked_.get(focus!) ?? '')) + (key.name === 'right' ? 1 : ids.length - 1)) % ids.length]!);
+      return;
+    }
+    if (isProject(focus) && key?.meta && (key.name === 'left' || key.name === 'right')) {
+      const ids = projectTabs().map((t) => t.id);
+      show(ids[(ids.indexOf(focus!) + (key.name === 'right' ? 1 : ids.length - 1)) % ids.length]!);
+      return;
+    }
+    if ((focus === HELP_TAB || sectionsOf(focus)) && !scrolled && (key?.name === 'pageup' || key?.name === 'pagedown')) { wheel(key.name === 'pageup' ? -logRows() : logRows()); return; }
+    // Alt+1 to Alt+4 open the first screen of an area; Ctrl+Left and Ctrl+Right move along the bar.
+    const next = tabKey((key?.meta ? areaFirst() : tabs()).map((t) => t.id), activeTab(), key);
+    if (next !== null) { show(next); return; }
+    const paged = key?.name === 'pageup' ? -logRows() : key?.name === 'pagedown' ? logRows() : key?.name === 'home' ? 'oldest' as const : key?.name === 'end' || (key?.name === 'escape' && scrolled) ? 'follow' as const : null;
+    if (paged !== null) { scroll(paged).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+    if (key?.name === 'escape' && anchor) { anchor = null; head = null; painted = null; dirty = true; return; }
+    // Ctrl+L draws the whole screen again, as terminals expect; the web asks for it when a page reconnects.
+    if (key?.ctrl && key.name === 'l') { onResize(); return; }
+    // Escape closes the nearest thing first: an open command or file list in an agent tab, before the tab itself.
+    if (key?.name === 'escape' && !pendingAsk && agentTab() && editor.buffer && /^[/@]/.test(editor.buffer)) { editor.buffer = ''; menuAt = 0; dirty = true; return; }
+    if (key?.name === 'escape') {
+      if (pendingAsk) { const a = pendingAsk; pendingAsk = null; a.resolve('0'); }
+      else if (focus || section !== 'overview') show('');
+      else if (!busy) leave('leave');
+      return;
+    }
+    if (key?.ctrl && key.name === 'c') {
+      if (!editor.buffer && injectedInterrupt(openedAt)) return;
+      const job = runningShell();
+      if (editor.buffer) editor.buffer = '';
+      else if (job) client.call('stop', { names: [job.name] }).then(() => { message = [`stopped ${job.name}`]; return refresh(); }).catch((err: Error) => { message = [err.message]; dirty = true; });
+      else if (!busy) leave('leave');
+      dirty = true;
+      return;
+    }
+    if (key?.ctrl && key.name === 'l') { clearView(); return; }
+    if (key?.name === 'f3') { find(sought, key.shift ? 1 : -1).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+    if (key?.name === 'return' || key?.name === 'enter') {
+      const typed = pendingAsk ? editor.buffer : editor.submit();
+      const line = pendingAsk ? typed : bare(typed);
+      editor.buffer = '';
+      dirty = true;
+      // Neither an answer, a command nor a message to an agent.
+      if (isActivation(typed)) { message = [ACTIVATION_NOTE]; return; }
+      if (pendingAsk) { const a = pendingAsk; pendingAsk = null; a.resolve(line); return; }
+      if (!line.trim()) return;
+      // Moving between tabs is always possible; anything else waits its turn and stays typed, so it is not lost.
+      if (busy && !/^(tab|home|focus|help)\b/.test(line.trim())) { editor.buffer = typed; message = [`not sent yet: ${[...asked.values()].find((r) => r.state === 'running')?.line ?? 'the last command'} is still running; press Enter again when it finishes`]; return; }
+      if (!pendingAsk && ['clear', 'cls'].includes(line.trim())) { clearView(); return; }
+      const [verb, name] = line.trim().split(/\s+/);
+      countUse(line, known);
+      // `help keys` answers with the keys, like outside the deck; the other forms open the Help screen.
+      if ((verb === 'help' || verb === '?') && name !== 'keys' && name !== 'tabs') { showHelp(name); return; }
+      if (verb === 'tab' && name === 'move') { moveTab(line.trim().split(/\s+/).slice(2)); return; }
+      if (verb === 'tab' && name === 'reset' && !isProject('reset')) { keepOrder({}, ['tabs are back in their usual order']); return; }
+      if ((verb === 'tab' || verb === 'focus') && name === 'projects') { show(PROJECTS_TAB); return; }
+      if (verb === 'ask') { askAgent(line.trim().slice(3).trim()); return; }
+      if (verb === 'history') { show('agents'); showAccount(HISTORY); editor.buffer = line.trim().slice(7).trim(); return; }
+      const adding = /^account\s+add(?:\s+(\S+))?$/.exec(line.trim());
+      if (adding && (!adding[1] || pickChoice(adding[1], addChoices())?.adds === false)) { offerAccount(adding[1]); return; }
+      try {
+        if (connect(line)) return;
+      } catch (err) { message = [(err as Error).message]; return; }
+      if (verb === 'shell') { openShell(name).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+      if (verb === 'theme') { switchTheme(name); return; }
+      if (verb === 'wrap') {
+        setWrapping(name !== 'off' && (name === 'on' || !wrapping()));
+        message = [wrapping() ? 'wrap on: a long line continues on the next rows (wrap off cuts it with an ellipsis)' : 'wrap off: a long line is cut with an ellipsis (Shift+Left and Shift+Right move sideways; expand shows one in full)'];
+        painted = null;
+        dirty = true;
+        return;
+      }
+      if (verb === 'service') {
+        const arg = line.trim().slice(7).trim();
+        const name = focus && isProject(focus) ? focus : undefined;
+        const names = name ? defsOf(name).map((d) => d.name) : [];
+        if (!name) message = ['open a project tab first, then service <name> shows one of its services'];
+        else if (!names.length) message = [`${name} declares no services (no Compose file or Procfile)`];
+        else if (!arg || arg === 'all') { wanted.delete(name); message = []; }
+        else if (names.includes(arg)) { wanted.set(name, arg); message = []; }
+        else message = [`${name} has no service '${arg}'; it runs: ${names.join(', ')}`];
+        scrolled = null; painted = null; dirty = true;
+        return;
+      }
+      if (verb === 'expand') { expand().catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+      if (verb === 'find') { find(line.trim().slice(4).trim(), -1).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
+      if (verb === 'mouse') {
+        wantMouse = name !== 'off';
+        if (wantMouse) startMouse(); else stdout.write(MOUSE_OFF);
+        message = [wantMouse ? 'mouse on: click a tab; drag over text to copy it' : 'mouse off: your terminal selects text; switch tabs with use <project> or tab <name>'];
+        return;
+      }
+      // `reload` alone restarts the product; with a project, or on the tab of one that can, it reloads that project.
+      if (verb === 'reload' && !name && !status?.projects.find((p) => p.name === focus)?.reload) { leave('relaunch'); return; }
+      // `account list` and the like are the product's own commands; `account <name>` shows that account.
+      if (verb === 'account' && name && !['list', 'discover', 'remove', 'enable', 'disable', 'default', 'verify'].includes(name)) {
+        const found = pickAccount(name, accounts);
+        if (!found) { message = [`no coding agent account '${name ?? ''}'. Connected: ${accounts.map((a) => a.id).join(', ') || 'none'}   (onecrew account list shows all accounts)`]; return; }
+        showAccount(found.id);
+        show('agents');
+        return;
+      }
+      const slug = line.trim().split(/\s+/)[2];
+      if (verb === 'tab' && name === 'templates' && slug) { templateGroup = slug; show(WORK_TAB); openSection('schedule template list'); return; }
+      if ((verb === 'tab' || verb === 'focus') && name === 'agents') { show('agents'); return; }
+      if ((verb === 'tab' || verb === 'focus') && name === 'git') {
+        if (!status?.git) { message = ['this workspace is not a git repository']; return; }
+        // `tab git <project>` scopes the view to one project's folder; `tab git` shows the workspace repository.
+        if (slug && !status.projects.some((p) => p.name === slug)) {
+          message = [`no project '${slug}' to scope the Git tab   projects: ${status.projects.map((p) => p.name).join(', ') || 'none'}`];
+          return;
+        }
+        show(GIT_TAB);
+        scopeGit(slug ?? '');
+        return;
+      }
+      if ((verb === 'tab' || verb === 'focus') && (name === 'work' || name === 'quality' || name === 'help')) { show(name === 'work' ? WORK_TAB : name === 'quality' ? QUALITY_TAB : HELP_TAB); return; }
+      if ((verb === 'tab' || verb === 'focus') && (name === 'roles' || name === 'settings')) { show(name === 'roles' ? ROLES_TAB : SETTINGS_TAB); return; }
+      if ((verb === 'tab' || verb === 'focus') && (name === 'context' || name === 'history')) { show('agents'); showAccount(name === 'context' ? CONTEXT : HISTORY); return; }
+      // On its own tab a section's command fills its section.
+      const own = sectionsOf(focus)?.find((x) => x.command === line.trim());
+      if (own) { openSection(own.command); void runSection(own.command); return; }
+      // Projects and commands are top tabs; their old section names still lead there.
+      if (verb === 'home') { show(''); return; }
+      if (verb === 'focus' || verb === 'tab') {
+        // `tab web`, `focus web`; a position on the bar works too.
+        const wanted = !name || name === 'home' || name === 'inbox' ? '' : /^\d$/.test(name) ? areaFirst()[Number(name) - 1]?.id : status?.projects.find((p) => p.name === name)?.name;
+        if (wanted === undefined) message = [`no tab or project '${name}'   projects: ${status?.projects.map((p) => p.name).join(', ') ?? ''}`];
+        else show(wanted);
+        return;
+      }
+      busy = true;
+      let origin = where();
+      const mine: Said = { line: line.trim(), lines: [], state: 'running', since: Date.now() };
+      asked.set(origin, mine);
+      present(mine);
+      // Colour codes would show as stray characters here. What is said belongs to the tab the command was typed on.
+      const out = (text: string) => {
+        mine.lines.push(...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n'));
+        if (where() === origin) present(mine);
+        dirty = true;
+      };
+      const finish = () => { if (mine.state === 'running') mine.state = 'finished'; busy = false; if (where() === origin) present(mine); void refresh(); };
+      const ask = (q: string) => new Promise<string>((resolve) => { pendingAsk = { q, resolve }; dirty = true; });
+      if (focus === 'agents' && contextView && /^(note|continue)\s/.test(line.trim())) {
+        const a = openAccount();
+        if (!a) { asked.delete(origin); message = ['connect a coding agent first: account add']; busy = false; return; }
+        pane.handle(line, a.id, a.provider as PaneProvider, client, openVendorWindow)
+          .then((answer) => { out(answer ?? ''); if (/^continue/.test(line.trim()) && /carries on|opened it/.test(answer ?? '')) showAccount(a.id); })
+          .catch((err: Error) => { mine.state = 'failed'; out(err.message); })
+          .finally(finish);
+        return;
+      }
+      // `stop web` typed in an agent's tab is a command for the project, not a message for the agent.
+      const [lead = '', named = ''] = line.trim().split(/\s+/);
+      const aboutProject = /^(start|stop|restart|rebuild|logs|free|debug)$/.test(lead) && (named === 'all' || isProject(named));
+      const inAgent = aboutProject ? null : agentTab();
+      if (inAgent) {
+        // The conversation records what is asked here, so no separate heading is kept.
+        asked.delete(origin);
+        message = [`$ ${line.trim()} · sent`];
+        // Everything a command says on this tab stays on it: a line as a notice, more as part of the conversation.
+        let held: string[] = [];
+        let recorded = false;
+        const keep = () => {
+          if (held.length > 1) { pane.record(inAgent.account, inAgent.provider, line.trim(), held, !recorded); recorded = true; held = []; message = []; paneBack = 0; }
+          dirty = true;
+        };
+        const here = (text: string) => { held.push(...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')); if (where() === origin) message = held.slice(-1); dirty = true; };
+        const asking = (q: string) => { keep(); return ask(q); };
+        pane.handle(line, inAgent.account, inAgent.provider, client, openVendorWindow).then(async (answer) => {
+          if (answer === null) { const r = await io.run(line, here, asking); if (r === 'quit') leave('quit'); return; }
+          if (where() === origin) { show('agents'); message = []; }
+          // A setting answered on the spot is written into the conversation, so it is seen to have happened.
+          if (answer && /^\/(model|thinking|effort|status|permissions)\b/.test(line.trim())) { pane.record(inAgent.account, inAgent.provider, line.trim(), answer.split('\n')); paneBack = 0; }
+          else if (answer) here(answer);
+        }).catch((err: Error) => here(err.message)).finally(() => { keep(); busy = false; void refresh(); });
+        return;
+      }
+      const before = io.active?.();
+      io.run(line, out, ask)
+        .then((r) => {
+          if (r === 'quit') { leave('quit'); return; }
+          const now = io.active?.();
+          // The tab follows the project only when the command chose one; any other command leaves the person where they are.
+          if (now !== undefined && (now !== before || verb === 'use') && !focus?.startsWith('@') && (now ?? '') !== (focus ?? '')) { asked.delete(origin); show(now ?? ''); origin = where(); asked.set(origin, mine); present(mine); }
+        })
+        .catch((err: Error) => { mine.state = 'failed'; out(err.message); })
+        .finally(finish);
+      return;
+    }
+    if (key?.name === 'backspace') { editor.backspace(); helpTop = 0; dirty = true; return; }
+    if (key?.name === 'up') { editor.up(); dirty = true; return; }
+    if (key?.name === 'down') { editor.down(); dirty = true; return; }
+    if (key?.name === 'tab') {
+      const here = status?.projects.find((p) => p.name === focus);
+      // On a project with nothing typed, Tab opens the palette of what its toolchain offers. Nothing runs from it.
+      if (here && !editor.buffer) {
+        try {
+          const items = suggestCommands(here.dir);
+          if (items.length) { palette = { items, at: 0 }; drawPalette(); return; }
+          message = ['no toolchain found here; add your own commands in .onecrew/commands.json'];
+        } catch (err) { message = [(err as Error).message]; }
+        dirty = true;
+        return;
+      }
+      if (here && editor.buffer.startsWith('!') && editor.buffer.includes(' ')) {
+        const done = completePath(editor.buffer, here.dir);
+        editor.buffer = done.line;
+        if (done.hits.length > 1) message = [done.hits.join('  ')];
+        dirty = true;
+        return;
+      }
+      const names = [...(status?.projects.map((p) => p.name) ?? []), 'all'];
+      const hits = editor.complete([...(io.commands ?? []), 'focus', 'tab', 'home', 'mouse', 'reload'], names);
+      if (hits.length) message = [hits.join('  ')];
+      dirty = true;
+      return;
+    }
+    if (str && str >= ' ' && !key?.ctrl) { editor.type(str); helpTop = 0; dirty = true; }
+  };
+
+  const onResize = () => { painted = null; stdout.write('\u001b[2J'); dirty = true; };
+  const unsubscribe = client.onEvent((e) => {
+    if (scrolled && e.event === 'log' && e.name === scrolled.name) scrolled.newer += e.lines.length;
+    if (e.event === 'state' || e.event === 'log') dirty = true;
+  });
+  // A lone Esc is told from the start of a key sequence by waiting; the default half second reads as a hung screen.
+  emitKeypressEvents(stdin, { escapeCodeTimeout: 50 } as never);
+  if (stdin.isTTY) stdin.setRawMode(true);
+  stdin.resume();
+  const graphics = stdin.isTTY ? await graphicsOnce() : await askGraphics();
+  if (stdin.isTTY) stdin.setRawMode(true);
+  stdin.resume();
+  if (graphics.page) logo = { columns: PAGE_COLUMNS, image: pageMark(1, 2) };
+  else if (graphics.sixel) logo = pickImage(SIXELS, graphics.cell);
+  stdin.on('keypress', keys.take);
+  process.once('exit', restore);
+  process.on('uncaughtExceptionMonitor', crashed);
+  void lookForAgents().catch(() => undefined);
+  try {
+    await refresh(false);
+    io.ready?.();
+    stdout.write('\u001b]0;OneCrew OS\u0007');
+    stdout.write('\u001b[?1049h\u001b[?7l' + themeOn(theme) + '\u001b[2J');
+    startMouse();
+    draw();
+    void refresh();
+    if (stdin.isTTY) void loadShellDeps().then((found) => (typeof found === 'string' ? ensureShellDeps((line) => { message = [...message, line].slice(-9); dirty = true; }) : null));
+  } catch (err) {
+    io.ready?.();
+    leave('leave');
+    throw err;
+  }
+  // A tick is skipped while the last is still reading, so a slow disk or repository cannot pile them up.
+  timer = setInterval(() => {
+    // A shown runs list with a run still going is read again, so the run is followed as it moves.
+    const runsShown = (focus === 'agents' && usageView) || (focus === WORK_TAB && picked_.get(WORK_TAB) === 'runs');
+    if (runsShown && shouldFollow(answers.get('runs'), Date.now())) void runSection('runs');
+    if (refreshing) return;
+    refreshing = true;
+    void refresh(Date.now() - heavyAt >= 5000).finally(() => { refreshing = false; });
+  }, 1000);
+  // A screen that cannot be drawn says why and stays, instead of ending the program under the person.
+  painter = setInterval(() => {
+    // A reply in progress is drawn as it goes, with its time counting.
+    const answering = agentTab();
+    if (answering && Date.now() - ticked > 150 && pane.busy(pane.current(answering.account, answering.provider).id, status?.entries.filter((e) => e.state === 'running').map((e) => e.name) ?? [])) { ticked = Date.now(); dirty = true; }
+    const going = asked.get(where());
+    if (going?.state === 'running' && message[0]?.startsWith(heading(going).slice(0, heading(going).lastIndexOf(' running '))) && !scrolled && message[0] !== heading(going)) { message = [heading(going), ...message.slice(1)]; dirty = true; }
+    if (!dirty) return; try { draw(); } catch (err) { dirty = false; message = [`the screen could not be drawn: ${(err as Error).message}`]; stdout.write(`\u001b[1;1H\u001b[2K${message[0]}  (type home, or reload)`); } }, 50);
+  // The background service going away (restarted, upgraded) starts the product fresh rather than leaving a dead screen.
+  client.onClose?.(() => { if (!gone) leave('relaunch'); });
+  prober = setInterval(() => void probe(), 1500);
+  stdout.on('resize', onResize);
+  return finished;
+}
+
+/**
+ * The line over an open answer: the command and how it ended, then where the view is. On a narrow screen the key hints
+ * in brackets go first, then the rest is cut with an ellipsis, so the line never runs past the edge.
+ */
+export function answerHeading(said: string | undefined, status: string, width: number): string {
+  const join = (where: string) => (said ? `${said}   |   ${where}` : where);
+  const full = join(status);
+  if (displayWidth(full) <= width) return full;
+  const short = join(status.replace(/\s*\([^)]*\)\s*$/, ''));
+  return displayWidth(short) <= width ? short : cell(short, width).trimEnd();
+}
+
+function buildFrame(
+  s: StatusView, w: number, h: number, buffer: string, message: string[], input: InputBox,
+  tasks: Map<string, string[]>, links: Map<string, { key: string; links: string[] }>, agents?: string, open: string | null = null, accounts: { id: string; provider: string }[] = [], nextWork: { id: string; title: string } | null = null, overview: Overview = {}, section: HomeView = 'overview', side: SideRow[] = [], back?: Back, drawn?: (rows: number) => void, waiting: string[] = [], svcOf?: SvcOf,
+): Row[] {
+  const frame: Row[] = [];
+  if (agents) frame.push([{ t: agents, c: 'gray' }]);
+  const footer: Row[] = [];
+  // A long notice or error wraps between words instead of running off the right edge; the newest nine rows show.
+  for (const m of message.flatMap((one) => wrapWords(`> ${one}`, Math.max(10, w - 1), '  ')).slice(-9)) footer.push([{ t: m, c: 'yellow' }]);
+  footer.push(...inputFrame(buffer, w, input).rows.map((r): Row => [{ t: r.text, c: r.color }]));
+
+  const agentTasks = s.entries.filter((e) => e.kind === 'job' && e.name.startsWith('agent:') && e.state === 'running');
+  // An agent task gets a panel like a project does, so its output and its questions are in view.
+  // The open tab also shows what was run in it with `!`, with its state and exit code.
+  const shells = open ? s.entries.filter((e) => e.name === `${open}:sh`) : [];
+  const asProjects = [...agentTasks, ...shells].map((e) => ({ name: e.name, kind: 'scripts', dir: e.name, gitChanged: 0, reload: false }) as unknown as ProjectView);
+  // Only projects the daemon says are running get a panel; stopped ones drop to the notes line, so the deck
+  // never keeps real estate for something the user stopped.
+  // The open project always has its panel, running or not, so its state and actions are in view.
+  const started = open ? [...s.projects, ...asProjects] : asProjects;
+  const idle: ProjectView[] = [];
+  const jobs = s.entries.filter((e) => e.kind === 'job' && !agentTasks.includes(e) && !shells.includes(e));
+  const space = h - frame.length - footer.length - (idle.length || jobs.length ? 1 : 0);
+  const wide = side.length ? w - PROJECT_SIDE - 3 : w;
+  const cols = wide >= 110 && started.length >= 2 ? 2 : 1;
+  const rows = Math.max(1, Math.ceil(started.length / cols));
+  const ph = Math.floor(space / rows);
+
+  if (!open) {
+    frame.length = 0;
+    for (const r of homeRows(s, accounts, nextWork, overview, section, waiting, w)) frame.push(r.segs ?? [{ t: r.rule ? '─'.repeat(w) : r.text, c: r.color }]);
+    if (agents) frame.push([{ t: agents, c: 'gray' }]);
+  } else {
+    const pw = cols === 2 ? Math.floor((wide - 1) / 2) : wide;
+    const first = frame.length;
+    for (let i = 0; i < started.length; i += cols) {
+      const mine = (x: ProjectView) => x.name === open;
+      const of = (x: ProjectView) => panel(s, x, pw, ph, tasks, links, back && back.name === x.name ? back : undefined, mine(x) ? drawn : undefined, mine(x) ? svcOf : undefined);
+      const left = of(started[i] as ProjectView);
+      const right = cols === 2 && started[i + 1] ? of(started[i + 1] as ProjectView) : null;
+      for (let r = 0; r < ph; r++) frame.push(right ? [...(left[r] ?? []), { t: ' ', c: 'gray' }, ...(right[r] ?? [])] : left[r] ?? []);
+    }
+    side.forEach((s, i) => {
+      const row = frame[first + i] ?? (frame[first + i] = []);
+      const used = row.reduce((n, x) => n + x.t.length, 0);
+      row.push({ t: `${' '.repeat(Math.max(0, wide - used))} │ `, c: 'darkgray' }, { t: s.text, c: s.color });
+    });
+  }
+  const notes = [
+    ...idle.map((p) => `${p.name}: start ${p.name}`),
+    ...jobs.map((j) => `${j.name}: ${j.state === 'running' ? `running ${age(j.startedAt)}` : stateText(j).toLowerCase()}`),
+  ];
+  if (open && notes.length) frame.push([{ t: 'not running / jobs: ' + notes.join('   '), c: 'darkgray' }]);
+  while (frame.length > h - footer.length) frame.pop();
+  while (frame.length < h - footer.length) frame.push([]);
+  return [...frame, ...footer];
+}
+
+type SvcOf = (name: string) => { defs: ServiceDef[]; want: string | undefined; probe: (port: number) => boolean | undefined } | undefined;
+
+/** A scrolled-back view of one project's output, drawn in the rows its panel has. */
+interface Back { name: string; show: (rows: number, inner: number) => { status: string; lines: string[] } }
+
+function panel(s: StatusView, p: ProjectView, w: number, h: number, tasks: Map<string, string[]>, links: Map<string, { key: string; links: string[] }>, back?: Back, drawn?: (rows: number) => void, svcOf?: SvcOf): Row[] {
+  const inner = w - 4;
+  const e = s.entries.find((x) => x.name === p.name) ?? ({ state: 'stopped', answers: [], tail: [], exitCode: null } as unknown as EntryView);
+  const color = colorOf(s, p.name);
+  const runningNow = e.state === 'running';
+  const answers = e.answers.length ? `  ${e.answers.join(' ')}` : '';
+  const title = `┌─ ${p.name}  ${stateText(e)}${answers}  git ${p.gitChanged} changed `;
+  const top = (title.length > w - 1 ? title.slice(0, w - 1) : title.padEnd(w - 1, '─')) + '┐';
+  const fixed: Row[] = [];
+  if (runningNow) for (const l of (links.get(p.name)?.links ?? []).slice(0, 2)) fixed.push(line(l, inner, 'cyan'));
+  const agent = p.name.startsWith('agent:');
+  const manage = p.name.endsWith(':sh') ? (runningNow ? `Ctrl+C stops it | logs ${p.name}` : `logs ${p.name}`) : agent ? `stop ${p.name} | logs ${p.name} | send ${p.name} <number> (answers its question)` : runningNow ? `stop | restart | rebuild | logs${p.reload ? ' | reload' : ''}` : 'start | rebuild | logs';
+  // A project with declared services shows a tab per service and a bar that every tab keeps.
+  const sv = runningNowOrNot(p.name) ? svcOf?.(p.name) : undefined;
+  const sp: ServicePanel | undefined = sv ? servicePanel(sv.defs, runningNow, sv.probe, e.tail, sv.want, inner, e.state === 'exited' && e.exitCode ? `exit ${e.exitCode}` : undefined) : undefined;
+  if (sp) fixed.push(line(sp.tabs, inner, 'green'), ...sp.bar.map((b) => line(b, inner, b.startsWith('!') ? 'yellow' : 'gray')));
+  const tail: Row[] = [line(manage, inner, 'gray')];
+  const t = tasks.get(p.name) ?? [];
+  if (t.length) tail.push(line(`tasks: ${t.join(' ')}   (task ${p.name} <name>)`, inner, 'darkgray'));
+  const fix = hintsFor(e);
+  const hints = fix.length ? [line(`fix:  ${fixLine(fix)}`, inner, 'yellow')] : [];
+  tail.unshift(...(e.note ? [line(e.note, inner, 'yellow')] : []), ...hints);
+  while (h - 2 - fixed.length - tail.length < 1 && tail.length > 1) tail.pop();
+  while (h - 2 - fixed.length - tail.length < 1 && fixed.length) fixed.pop();
+  const logRows = Math.max(0, h - 2 - fixed.length - tail.length);
+  // Scrolled back, one row says where the view is; the output itself stays in the panel.
+  const room = back ? Math.max(0, logRows - 1) : logRows;
+  drawn?.(room || 1);
+  const view = back?.show(room, inner);
+  const own = sp ? sp.lines : e.tail;
+  const shown = view ? view.lines.slice(0, room) : wrapping() ? wrapTail(own, inner, logRows) : own.slice(-logRows);
+  const out: Row[] = [[{ t: top, c: color }], ...fixed];
+  if (view) out.push(line(view.status, inner, 'yellow'));
+  else {
+    // An empty box says why it is empty and what fills it, instead of a frame with nothing in it.
+    const hint = !shown.length && logRows >= 3 && !agent && !p.name.endsWith(':sh')
+      ? (runningNow ? 'Running; nothing printed yet.' : e.state === 'stopped' ? `Not running. Type start (or click it below) and its output appears here.` : '')
+      : '';
+    for (let i = shown.length; i < logRows; i++) out.push(line(hint && i === Math.floor(logRows / 2) ? centre(hint, inner) : '', inner, 'darkgray'));
+  }
+  for (const l of shown) out.push(line(l, inner, levelColor(l)));
+  if (view) for (let i = shown.length; i < room; i++) out.push(line('', inner, 'darkgray'));
+  out.push(...tail, [{ t: '└' + '─'.repeat(w - 2) + '┘', c: color }]);
+  return out;
+}
+
+/** Only a project the user runs has services; an agent task or a shell tab is one stream. */
+const runningNowOrNot = (name: string): boolean => !name.includes(':');
+
+/** Text set in the middle of a row of the given width. */
+const centre = (text: string, width: number): string => ' '.repeat(Math.max(0, Math.floor((width - text.length) / 2))) + text;
+
+function line(text: string, inner: number, c: Color): Row {
+  return [{ t: '│ ', c: 'darkgray' }, { t: cell(text, inner), c }, { t: ' │', c: 'darkgray' }];
+}

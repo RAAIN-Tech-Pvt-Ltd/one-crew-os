@@ -1,0 +1,5 @@
+{
+  "engineering team": { "findings": 10, "precision": 1, "recall": 1, "personShare": 0.2, "personAccuracy": 1, "wordsPerPersonItem": 12, "pathLength": 2.2 },
+  "product team": { "findings": 10, "precision": 1, "recall": 1, "personShare": 0.2, "personAccuracy": 1, "wordsPerPersonItem": 9, "pathLength": 2 },
+  "whole company": { "findings": 12, "precision": 1, "recall": 1, "personShare": 0.167, "personAccuracy": 1, "wordsPerPersonItem": 9, "pathLength": 1.583 }
+}

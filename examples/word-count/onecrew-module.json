@@ -1,0 +1,10 @@
+{
+  "id": "word-count",
+  "version": "1.0.0",
+  "engine": ">=0.1.0",
+  "main": "main.mjs",
+  "description": "Count the words in a repository's Markdown files",
+  "commands": { "count": "words in every Markdown file, most first" },
+  "permissions": { "files": ["the current repository's .md files (read)"], "network": [], "processes": false },
+  "files": {}
+}

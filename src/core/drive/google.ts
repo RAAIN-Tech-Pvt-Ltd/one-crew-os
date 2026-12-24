@@ -1,0 +1,120 @@
+/**
+ * The Google Drive adapter (issue 171). The company connects once: it makes a Google service account, shares only the
+ * chosen folders or Shared Drive with that account's address, and gives OneCrew the account's key file through the
+ * ONECREW_DRIVE_KEY environment variable (a path; the key itself never goes into the repository or a OneCrew file). No
+ * domain-wide delegation: the account sees what was shared with it and nothing else. People never connect their own
+ * Drive; access.ts decides what each person may open through it.
+ *
+ * Only the calls on the port exist here. Requests are GET, POST (create) and PATCH of a file's content; a PATCH never
+ * carries addParents or removeParents, and no DELETE is ever sent.
+ */
+import { createSign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
+import { DOC, FOLDER, SHEET } from './api.ts';
+
+const API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+/** The Drive scope; what it reaches is only what the company shared with the service account. */
+export const SCOPE = 'https://www.googleapis.com/auth/drive';
+const FIELDS = 'id,name,mimeType,parents,modifiedTime,webViewLink,owners(emailAddress)';
+const ALL = 'supportsAllDrives=true';
+
+export interface ServiceKey { client_email: string; private_key: string; token_uri?: string }
+type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+
+const b64 = (s: string | Buffer): string => Buffer.from(s).toString('base64url');
+
+/** A signed request for an access token, as Google's OAuth for service accounts asks. */
+export function assertion(key: ServiceKey, now = Date.now()): string {
+  const iat = Math.floor(now / 1000);
+  const head = b64(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = b64(JSON.stringify({ iss: key.client_email, scope: SCOPE, aud: key.token_uri ?? 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 }));
+  const sig = createSign('RSA-SHA256').update(`${head}.${claims}`).sign(key.private_key);
+  return `${head}.${claims}.${b64(sig)}`;
+}
+
+const quoted = (v: string): string => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+export class GoogleDrive implements DriveApi {
+  readonly kind = 'google' as const;
+  private token: { value: string; until: number } | undefined;
+  private readonly key: ServiceKey;
+  private readonly fetcher: Fetch;
+  constructor(key: ServiceKey, fetcher: Fetch = fetch as unknown as Fetch) { this.key = key; this.fetcher = fetcher; }
+
+  /** The key file named by ONECREW_DRIVE_KEY, or nothing when the company has not connected its Drive. */
+  static fromEnv(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetch): GoogleDrive | undefined {
+    const path = env.ONECREW_DRIVE_KEY;
+    if (!path) return undefined;
+    const key = JSON.parse(readFileSync(path, 'utf8')) as ServiceKey;
+    if (!key.client_email || !key.private_key) throw new Error(`${path} is not a service account key (client_email and private_key are missing)`);
+    return new GoogleDrive(key, fetcher);
+  }
+
+  get account(): string { return this.key.client_email; }
+
+  private async bearer(): Promise<string> {
+    if (this.token && this.token.until > Date.now() + 60_000) return this.token.value;
+    const r = await this.fetcher(this.key.token_uri ?? 'https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(this.key) }).toString() });
+    const body = JSON.parse(await r.text()) as { access_token?: string; expires_in?: number; error_description?: string };
+    if (!r.ok || !body.access_token) throw new Error(`Google refused the Drive sign-in: ${body.error_description ?? r.status}`);
+    this.token = { value: body.access_token, until: Date.now() + (body.expires_in ?? 3600) * 1000 };
+    return this.token.value;
+  }
+
+  private async call(url: string, init: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string } = {}): Promise<string> {
+    const r = await this.fetcher(url, { ...init, headers: { authorization: `Bearer ${await this.bearer()}`, ...(init.headers ?? {}) } });
+    const text = await r.text();
+    if (r.status === 404) throw Object.assign(new Error('not found'), { status: 404 });
+    if (!r.ok) throw new Error(`Google Drive answered ${r.status}: ${text.slice(0, 200)}`);
+    return text;
+  }
+
+  children(folderId: string): Promise<DriveFile[]> { return this.search(`${quoted(folderId)} in parents and trashed = false`); }
+  sharedWith(email: string): Promise<DriveFile[]> { return this.search(`(${['owners', 'writers', 'readers'].map((r) => `${quoted(email)} in ${r}`).join(' or ')}) and trashed = false`); }
+  async unshare(fileId: string, permissionId: string): Promise<void> {
+    await this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(permissionId)}?${ALL}`, { method: 'DELETE' });
+  }
+
+  private async search(query: string): Promise<DriveFile[]> {
+    const out: DriveFile[] = [], q = encodeURIComponent(query);
+    let page = '';
+    do {
+      const r = JSON.parse(await this.call(`${API}/files?q=${q}&fields=nextPageToken,files(${FIELDS})&pageSize=1000&${ALL}&includeItemsFromAllDrives=true${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`)) as { files: DriveFile[]; nextPageToken?: string };
+      out.push(...r.files.map((f) => ({ ...f, parents: f.parents ?? [] })));
+      page = r.nextPageToken ?? '';
+    } while (page);
+    return out;
+  }
+
+  async file(fileId: string): Promise<DriveFile | undefined> {
+    try { const f = JSON.parse(await this.call(`${API}/files/${encodeURIComponent(fileId)}?fields=${FIELDS}&${ALL}`)) as DriveFile; return { ...f, parents: f.parents ?? [] }; } catch (e) { if ((e as { status?: number }).status === 404) return undefined; throw e; }
+  }
+
+  async permissions(fileId: string): Promise<DrivePermission[]> {
+    const r = JSON.parse(await this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions?fields=permissions(id,type,role,emailAddress,domain)&${ALL}`)) as { permissions: DrivePermission[] };
+    return r.permissions;
+  }
+
+  async content(fileId: string): Promise<string> {
+    const f = await this.file(fileId);
+    if (!f) return '';
+    if (f.mimeType === SHEET) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/csv`);
+    if (f.mimeType === DOC) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`);
+    return this.call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&${ALL}`);
+  }
+
+  async create(parentId: string, name: string, mimeType: string, body?: { text: string; type: string }): Promise<DriveFile> {
+    const meta = { name, parents: [parentId], mimeType };
+    if (!body || mimeType === FOLDER) return JSON.parse(await this.call(`${API}/files?fields=${FIELDS}&${ALL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(meta) })) as DriveFile;
+    // One request with the metadata and the content; uploading CSV with a Sheet's type makes Google convert it.
+    const edge = 'onecrew' + Date.now().toString(36);
+    const multipart = `--${edge}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${edge}\r\ncontent-type: ${body.type}\r\n\r\n${body.text}\r\n--${edge}--`;
+    return JSON.parse(await this.call(`${UPLOAD}/files?uploadType=multipart&fields=${FIELDS}&${ALL}`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${edge}` }, body: multipart })) as DriveFile;
+  }
+
+  async update(fileId: string, body: { text: string; type: string }): Promise<DriveFile> {
+    return JSON.parse(await this.call(`${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=${FIELDS}&${ALL}`, { method: 'PATCH', headers: { 'content-type': body.type }, body: body.text })) as DriveFile;
+  }
+}

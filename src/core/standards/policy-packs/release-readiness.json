@@ -1,0 +1,13 @@
+{
+  "id": "release-readiness",
+  "title": "Release readiness",
+  "summary": "What a project needs before strangers depend on it.",
+  "rules": [
+    { "id": "license", "severity": "error", "type": "exists", "files": "LICENSE|LICENSE.md|LICENSE.txt|COPYING", "why": "Without a license nobody may legally use the code.", "fix": "Add a LICENSE file." },
+    { "id": "readme", "severity": "error", "type": "exists", "files": "README.md|README|README.rst", "why": "The first thing every user and reviewer reads.", "fix": "Write README.md: what it is, install, use, support." },
+    { "id": "security-policy", "severity": "warn", "type": "exists", "files": "SECURITY.md|.github/SECURITY.md", "why": "Researchers need a private way to report a vulnerability.", "fix": "Add SECURITY.md with a contact and response times." },
+    { "id": "changelog", "severity": "warn", "type": "exists", "files": "CHANGELOG.md|CHANGES.md|HISTORY.md", "why": "Users need to know what changed before they upgrade.", "fix": "Keep CHANGELOG.md (onecrew changelog drafts one)." },
+    { "id": "ci", "severity": "warn", "type": "exists", "files": ".github/workflows/*.yml|.github/workflows/*.yaml|.gitlab-ci.yml|.circleci/config.yml|azure-pipelines.yml", "why": "Without CI, every merge is a guess.", "fix": "Add a workflow that runs the checks on every push." },
+    { "id": "no-todo-fixme-in-release", "severity": "info", "type": "forbid", "files": "src/**", "pattern": "\\b(FIXME|XXX)\\b", "why": "FIXME markers are known defects.", "fix": "Fix them or move them to the work map." }
+  ]
+}

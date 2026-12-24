@@ -1,0 +1,10 @@
+{$ONECREW_DOMAIN} {
+	# The certificate between the two containers is the server's own, made on its first start.
+	reverse_proxy https://onecrew:8443 {
+		# The terminal and the live pages are streams: send each piece as it comes.
+		flush_interval -1
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}

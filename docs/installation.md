@@ -1,0 +1,167 @@
+# Installation
+
+Requirements, installing from source today, and the npm package (named, built, not yet published).
+
+## Requirements
+
+| Need | Version | Why |
+| --- | --- | --- |
+| Node.js | 24 or newer | onecrew is TypeScript run directly by Node; there is no build step |
+| git | any recent | branch and change status, the git layer |
+| PowerShell (Windows) or bash (macOS, Linux) | any | the launcher scripts projects use |
+| Docker | optional | only for projects that run in containers |
+| `gh` (GitHub CLI) | optional | importing issues and, soon, pull requests; uses your own login |
+| a coding agent (Claude Code, Codex, Gemini CLI, ...) | optional | opened with `onecrew agent start`; see [Using any coding agent](agent-tools.md) |
+
+## Install in one line
+
+| System | Paste into a terminal |
+| --- | --- |
+| Windows (PowerShell) | `irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.ps1 | iex` |
+| macOS and Linux | `curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.sh | sh` |
+
+It clones the public repository (into your local app data on Windows, `~/.local/share/onecrew` elsewhere), then walks
+through five steps: check the computer, install the `onecrew` command (npm install, npm link and, on Windows, a Windows
+Terminal profile with the product's logo), choose your project folder (Windows offers a folder window), answer the
+[setup questions](setup.md), then open the [workspace terminal](workspace-terminal.md). Node.js 24 and git must
+already be installed; it tells you if one is missing. Run it again to update. `ONECREW_VERSION` picks a released
+version, `ONECREW_DIR` the folder, and `ONECREW_REPO` a mirror.
+
+> Unverified: The clone, update and hand-over steps were tried against a local repository on Windows and Linux. macOS
+> has not been tried.
+
+## Install from source
+
+onecrew is not published to a package registry yet, so you install it from its repository:
+
+```
+git clone <the one-crew-os repository>
+cd one-crew-os
+npm install --omit=dev
+npm link
+onecrew --version
+```
+
+The install adds four packages, for the shell tab and the terminal in your browser. Everything else runs without any, and
+the tools that build and test the product are left out (`--omit=dev`). `npm link` puts a `onecrew` command on your PATH. Run `onecrew setup` in your own repository afterwards.
+
+> Unverified: The automated suite, including the tests that run real projects through the daemon, passes on Windows 11 (the Codex and Gemini drift checks skip where those tools are absent). macOS has not been run yet; the CI workflow runs the suite on Windows, macOS and Linux for every pull request, and the [Status](https://onecrewos.com/docs/status.html) page shows the latest result for each.
+
+## Use it in this repository or another project
+
+Run `npm link` once, in your clone of onecrew. The `onecrew` command then works everywhere and runs from that clone, so
+pulling updates it.
+
+Then look in the project's root folder for `.onecrew/standards.json`, and follow the matching part below.
+
+### The project is not set up yet (no `.onecrew/standards.json`)
+
+Open a terminal in the project's root folder.
+
+**1. Tell onecrew about it.** This is enough to run and watch the project, and writes nothing into it:
+
+```
+onecrew init --no-business --no-visuals --no-website
+onecrew status
+onecrew deck
+```
+
+Leave out the `--no-...` options if you have business, visuals or website folders for it.
+
+**2. Add rules, hooks and checks, if you want them.** This writes into the project:
+
+```
+onecrew standards detect
+onecrew standards install
+```
+
+`detect` only shows what the project already has. `install` lists what it would write and asks before writing
+(`--yes` confirms without asking). It keeps the files you already have. It creates `.onecrew/`, `.claude/`, `.docs/`,
+`.changes/`, `CLAUDE.md`, `GEMINI.md` and `AGENTS.md`; commit them if your team should share them.
+
+**3. Start a work map, if you want one:**
+
+```
+onecrew work add "the first thing to do"
+onecrew next
+```
+
+Prefer to be asked about each choice? Run `onecrew setup` instead of these three parts: see [Guided setup](setup.md).
+
+### The project is already set up (it has `.onecrew/standards.json`)
+
+Someone has run the install. On a new machine, tell onecrew about the project once, then carry on:
+
+```
+onecrew init --no-business --no-visuals --no-website
+onecrew next
+onecrew deck
+```
+
+## Where onecrew keeps its data
+
+onecrew writes its own settings, logs and process records **outside your repositories**: `%LOCALAPPDATA%\onecrew` on Windows, `~/.local/state/onecrew` elsewhere. Your repositories only receive files you chose during setup (rules, docs, hooks), and those belong to you.
+
+## Update and remove
+
+- Update: see [Updating](updating.md). One double-click or `onecrew upgrade`.
+- Stop everything onecrew started: `onecrew down`. Remove its data: delete the data folder above. Files written into your
+  projects stay until you delete them; `onecrew files` lists them.
+
+## Package: name decided, not published yet
+
+Installing from source is the only way today. The npm package's name is decided and the release pipeline builds it, but **it has not been published yet**. This page will say so the day it is.
+
+| Channel | Package | Global install | In a project or monorepo |
+| --- | --- | --- | --- |
+| npm | `@raaintech/onecrewos-cli` | `npm install -g @raaintech/onecrewos-cli` | `npm install -D @raaintech/onecrewos-cli` at the repository root; `npx onecrew` in CI |
+
+The package installs the command `onecrew` and needs **Node.js 24 or newer** on the machine. npm is the only package channel: the PyPI and NuGet packages and the editor extension were removed on 2026-12-04, so the product has two interfaces, the terminal and the local web.
+
+> Warning: The package is not called `onecrew`, because "onecrew" is close to CrewAI, an established agent framework, and `onecrew` is already taken on npm and PyPI by unrelated projects. Do not install a package called `onecrew` or `one-crew` expecting this product: it is not ours.
+
+## Install a given version
+
+Every release is a tag in the public repository, and its release page carries the npm package, both install scripts
+and `SHA256SUMS`. Set `ONECREW_VERSION` and fetch the script of that same release:
+
+```
+$env:ONECREW_VERSION = '0.1.0'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.0/install.ps1 | iex     # Windows
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.0/install.sh | ONECREW_VERSION=0.1.0 sh            # macOS, Linux
+```
+
+Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest
+release. A version that was never released is refused and your copy is left as it was. The public `main` branch holds
+only releases, so the plain one-line install above is always the newest release. What each release changed is in its
+`CHANGELOG.md`.
+
+> Unverified: No release is published yet, so the version URLs work from the first release on. Moving between
+> versions was tried against a local repository on Windows.
+
+Why a clone also works: onecrew has no run-time dependencies and Node runs its TypeScript directly, so the source is
+the program. Tools that ship only an installer compile theirs first, and some publish no source at all.
+
+### Planned beyond the npm package
+
+| Channel | Status |
+| --- | --- |
+| Self-contained binary per operating system and processor, so Node is not needed | planned |
+| Homebrew, winget, Scoop | planned |
+| Container image for CI jobs | planned |
+| Pinning a onecrew version per project in `.onecrew/config` | planned |
+
+### Globally, per project, or per monorepo
+
+- **Globally:** install once and `onecrew` works in every repository. The simplest choice for one person with many projects.
+- **In one project:** add the package as a dev dependency with the package manager the project already uses, so every clone and your CI get the same version.
+- **In a monorepo:** install onecrew once at the root and keep a single `.onecrew/` folder there. Projects are found up to three folders deep (`apps/web`, `services/billing/api`), whatever their language, and every folder of the repository gives the same answer. A project can add its own rules, steps and response style: see [Monorepos](customizing.md#monorepos-and-project-settings).
+
+## Releases and the public repository
+
+OneCrew OS is licensed under Apache-2.0 and is published at `RAAIN-Tech-Pvt-Ltd/one-crew-os`. That repository exists and stays **empty until the first release**.
+
+What is built: each release runs the test suite on Windows, macOS and Linux, builds the npm package, and syncs the open-source files to the public repository as one commit and tag, so `main` there always is the newest release. The sync publishes only an explicit allowlist of paths and refuses to run if any closed code (the onecrew platform's server code) or a private key would be included. The release page then carries the notes from `CHANGELOG.md`, the commands that install exactly that version, the package, both install scripts and `SHA256SUMS`. The same steps can run from a maintainer's machine when CI is unavailable. Package publishing stays switched off until the registry accounts exist.
+
+Contributions: open a pull request in the public repository with every commit signed off (`git commit -s`). CI checks the tests and the sign-off. A maintainer imports it into the development repository, where the full test suite runs on it, and labels it `imported`. It ships in the next release with your name kept and credited in the notes, and the pull request is then closed with a link to that release, because the snapshot carries it rather than a merge. Issue forms cover bug reports, capability feedback, suggestions and improvements; security problems are reported privately.
+
+Planned: signed binaries, a software bill of materials and build provenance on each release.

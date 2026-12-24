@@ -1,0 +1,90 @@
+/**
+ * The Git and Work map pages' data and actions. Each is one call into the repository API (`repoApi`), the service the
+ * `git` and `work` commands call, so a change made on a page is the change the terminal makes. Options the terminal
+ * keeps for itself (amend, skipping checks, committing or pushing to the base branch, a forced push) are not offered.
+ */
+import { callRepo } from '../core/repo/api.ts';
+import type { WebAction } from './server.ts';
+
+/**
+ * Who the web is in the work map. The web serves one trusted team (web app plan, 2026-12-13), so an item claimed on a
+ * page is held by the web, as one held in a terminal is held by that terminal's session.
+ */
+export const WEB_ACTOR = { session: 'web', agent: 'web' } as const;
+
+type Call = (method: string, params?: object) => Promise<unknown>;
+
+/**
+ * GitHub's part of the Git page (issue 80): the open pull requests with their checks and review, the issues assigned to
+ * the person, and what changed since they last looked, read without marking it seen. A part GitHub did not answer is
+ * null with the reason, so the page shows the rest.
+ */
+async function github(call: Call): Promise<Record<string, unknown>> {
+  const read = async (method: string, params: object): Promise<unknown> => {
+    try { return await call(method, params); } catch (err) { return { error: (err as Error).message.split('\n')[0] }; }
+  };
+  const pulls = await read('pr.list', { state: 'open' });
+  if (!Array.isArray(pulls)) return { pulls: null, issues: null, updates: null, error: (pulls as { error?: string }).error ?? 'GitHub did not answer' };
+  const [issues, news] = await Promise.all([read('issue.list', { state: 'open', who: 'assigned' }), read('pr.updates', { peek: true })]);
+  const n = news as { updates?: unknown; first?: unknown };
+  return {
+    pulls,
+    issues: Array.isArray(issues) ? issues : null,
+    updates: Array.isArray(n?.updates) ? n.updates : null,
+    first: n?.first === true,
+  };
+}
+
+export function repoPagesApi(root: string, call: Call = (method, params = {}) => callRepo(root, method, params)): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction> } {
+  const ref = (v: unknown): string => { const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.replace(/^#/, '') : ''; if (!/^\d+$/.test(s)) throw new Error('a number is required'); return s; };
+  const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is required`); return v; };
+  const who = WEB_ACTOR;
+  return {
+    endpoints: {
+      git: async () => ({ status: await call('git.status'), log: await call('git.log', { n: 10 }) }),
+      work: async () => ({ items: await call('work.list'), next: await call('work.next', { who }) }),
+      github: () => github(call),
+    },
+    actions: {
+      'git-commit': { run: (b) => call('git.commit', { message: text(b.message, 'a message'), all: b.all === true }) },
+      'git-pull': { run: () => call('git.pull') },
+      // The terminal asks before a push; the page sends that answer as confirm.
+      'git-push': { confirm: true, run: () => call('git.push') },
+      // GitHub writes speak as the person, through their gh login, so each one is confirmed on the page, as the
+      // terminal asks before it sends.
+      'pr-updates-seen': { run: () => call('pr.updates', { peek: false }) },
+      'pr-comment': { confirm: true, run: (b) => call('pr.comment', { ref: ref(b.number), text: text(b.text, 'a comment'), yes: true }) },
+      'pr-review': {
+        confirm: true,
+        run: (b) => {
+          const verdict = b.verdict === 'approve' || b.verdict === 'changes' || b.verdict === 'comment' ? b.verdict : null;
+          if (!verdict) throw new Error('verdict is approve, changes or comment');
+          return call('pr.review', { ref: ref(b.number), verdict, text: typeof b.text === 'string' ? b.text : '', yes: true });
+        },
+      },
+      'issue-comment': { confirm: true, run: (b) => call('issue.comment', { ref: ref(b.number), text: text(b.text, 'a comment'), yes: true }) },
+      'issue-close': {
+        confirm: true,
+        run: (b) => call('issue.state', { ref: ref(b.number), to: b.reason === 'not planned' ? 'not planned' : 'completed', yes: true }),
+      },
+      'work-add': {
+        run: async (b) => {
+          const priority = b.priority === undefined || b.priority === '' ? undefined : Number(b.priority);
+          if (priority !== undefined && (!Number.isInteger(priority) || priority < 0 || priority > 3)) throw new Error('priority is 0 to 3');
+          const labels = typeof b.labels === 'string' ? b.labels.split(',').map((l) => l.trim()).filter(Boolean) : [];
+          const it = await call('work.add', { who, title: text(b.title, 'a title').trim(), ...(priority !== undefined ? { priority } : {}), ...(labels.length ? { labels } : {}), ...(typeof b.due === 'string' && b.due.trim() ? { due: b.due.trim() } : {}) }) as { id: string };
+          return { said: `${it.id} is in the work map`, id: it.id };
+        },
+      },
+      'work-claim': {
+        run: (b) => {
+          // Taking over another session's item is explicit in the terminal (--take), so the page must confirm it.
+          if (b.take === true && b.confirm !== true) throw new Error('taking over an item another session holds needs confirm');
+          return call('work.start', { who, id: text(b.id, 'id'), take: b.take === true });
+        },
+      },
+      'work-note': { run: (b) => call('work.note', { who, id: text(b.id, 'id'), text: text(b.text, 'a note') }) },
+      'work-done': { run: (b) => call('work.done', { who, id: text(b.id, 'id'), ...(typeof b.force === 'string' && b.force.trim() ? { force: b.force } : {}) }) },
+    },
+  };
+}

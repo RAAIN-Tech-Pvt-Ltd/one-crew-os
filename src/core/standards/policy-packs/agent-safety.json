@@ -1,0 +1,12 @@
+{
+  "id": "agent-safety",
+  "title": "Agent safety",
+  "summary": "Rules and guard rails for AI coding agents working in the repository.",
+  "rules": [
+    { "id": "agent-instructions", "severity": "error", "type": "exists", "files": "CLAUDE.md|AGENTS.md|GEMINI.md|.claude/CLAUDE.md", "why": "Agents follow the project's rules only if the project writes them down.", "fix": "Run onecrew standards install, or write CLAUDE.md / AGENTS.md." },
+    { "id": "no-bypass-permissions", "severity": "error", "type": "forbid", "files": ".claude/settings.json", "pattern": "\"defaultMode\"\\s*:\\s*\"bypassPermissions\"", "why": "A committed bypass turns off every permission prompt for everyone who clones.", "fix": "Remove it from the shared settings; keep personal choices in settings.local.json." },
+    { "id": "no-dangerous-allow", "severity": "warn", "type": "forbid", "files": ".claude/settings.json", "pattern": "\"Bash\\((rm -rf|sudo|git push --force|curl)[^\"]*\\)\"", "why": "Pre-approving destructive commands removes the human check where it matters most.", "fix": "Leave these to a prompt." },
+    { "id": "local-settings-ignored", "severity": "warn", "type": "absent", "files": ".claude/settings.local.json", "why": "settings.local.json is personal and may hold machine paths or tokens.", "fix": "Add .claude/settings.local.json to .gitignore and remove it from git." },
+    { "id": "evidence-before-done", "severity": "warn", "type": "exists", "files": ".onecrew/verify/config.json|.onecrew/evidence/ledger.jsonl", "why": "Without gates and evidence an agent's \"done\" is only its word.", "fix": "Run onecrew verify gates add ... and onecrew verify run." }
+  ]
+}

@@ -1,0 +1,28 @@
+Manage external MCP servers for Codex
+
+Usage: codex mcp [OPTIONS] <COMMAND>
+
+Commands:
+  list    
+  get     
+  add     
+  remove  
+  login   
+  logout  
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -c, --config <key=value>
+          Deprecated. Override a legacy configuration key.
+          
+          Prefer a dedicated flag or set the key in `config.toml`. Use dotted paths for nested keys.
+          Values are parsed as TOML or, if parsing fails, as literal strings.
+
+      --enable <FEATURE>
+          Enable a feature (repeatable)
+
+      --disable <FEATURE>
+          Disable a feature (repeatable)
+
+  -h, --help
+          Print help (see a summary with '-h')

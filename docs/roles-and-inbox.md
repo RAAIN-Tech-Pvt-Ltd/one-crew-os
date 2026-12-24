@@ -1,0 +1,223 @@
+# Role assistants and the Inbox
+
+Role assistants such as the CTO, security and project manager assistants read your repositories and records in the background, and what they find waits in one Inbox for you to approve.
+
+A role is a job someone does for the company: the CTO watches the pipelines, security looks for leaked secrets, the
+project manager keeps the plan honest. In onecrew a role assistant, such as the CTO assistant, does the reading for that
+job: it reads what it is allowed to read, writes down what it found
+with the evidence, and puts it in your Inbox. Nothing leaves your computer until you approve it.
+
+## Start from a company profile
+
+`onecrew role setup` lists three profiles: a solo founder before revenue, a small team building one product, and a
+company with customers and more than one team. `onecrew role setup solo-founder --objective "Faster checkout"` switches
+on that profile's roles (for a solo founder: product manager, CPO, CTO, developer, QA and marketing), and names the
+[workflows](workflows.md#let-your-role-assistants-take-their-steps) they now take steps in. Every role it switches on only proposes outside the
+Inbox, may spend at most $10 a month until you raise its budget under `budgets` in `.onecrew/roles.json`, and tells
+you only when it found something. A role whose connections are missing stays off, and setup says what to connect.
+`onecrew role objectives "<objective>" ...` replaces the objectives later without running setup again.
+
+## Departments, products and projects
+
+With one repository you never see levels. When the company has more, `onecrew company scope import` proposes
+departments from the people you added and a project for each repository whose product it can tell, and asks you about
+the rest once (`onecrew company scope answer <repo> <product> --as <you>`). `onecrew company scope list` shows the
+tree. A spend limit or switch set on a level applies to everything under it, and a narrower level can only tighten it.
+
+`onecrew scope` shows which level you are looking at and lets you switch, for example `onecrew scope product:portal`;
+`onecrew scope ..` goes back. The web pages have the same switcher. If the level you chose does not include this
+repository, this repository's Inbox and run lists stay out of it and the page says why.
+
+To see your other repositories at a wider level, set your company hub once with `onecrew scope hub https://<address>`
+and sign in with `onecrew hub signin --hub <address>`. Each repository sends its summary with
+`onecrew hub report --to <address>`. The Inbox, briefings, role runs, spend and work list then add the other
+repositories in that level, marked with where they come from. You answer their items in their own repository or on
+your phone.
+
+## See the roles
+
+```
+onecrew role
+onecrew role show cto
+```
+
+Each line says where the role comes from (built in, your own, or this repository's), whether the engine reads for it
+or an agent does, when it runs, and whether it is on. A role that reads or writes something you have not connected says
+what it still needs.
+
+## Connect what the roles use, then switch one on
+
+```
+onecrew role connect ci
+onecrew role connect github-issue
+onecrew role on cto
+```
+
+GitHub is reached with your own sign-in (`gh auth login`). List the repositories the roles watch in
+`.onecrew/roles.json`:
+
+```json
+{ "connections": ["ci", "github-issue"], "enabled": ["cto"], "repositories": ["your-org/your-app"] }
+```
+
+## When roles run
+
+Switching a role on adds one job to `.onecrew/schedule.json` at the role's `cadence`, and the runner on this computer
+(`onecrew schedule install`) runs it from then on. A role that listens for `ci-failed`, `release-published` or
+`issue-labelled` also turns on the `role-events` job, which looks at the watched repositories every 15 minutes and starts
+each listening role once per new event. The first look only notes what is already there. Switching a role off removes
+its job and keeps its findings.
+
+```
+onecrew role watch        # look for new events now
+onecrew role runs         # when each role ran, and what started it
+```
+
+A role does not start when one more run could take it past its monthly `budget`. The run is logged as refused and the
+Inbox says so once for the month. An agent role's run counts what the agent says it cost, or its whole per-run budget
+when the agent does not say.
+`onecrew role spend` lists this month's spend per role against its budget, with how its runs ended; the Runs page
+shows the same for the roles that ran.
+
+### Roles that read through your coding agent
+
+The architect, QA, team lead and developer assistants run on your own [agent account](agent-accounts-and-usage.md), on
+their cadence like the others. For each run onecrew fetches what the role may read from the repositories named in
+`.onecrew/roles.json` with your GitHub sign-in: open issues, open and recently merged pull requests, pipeline runs and
+releases. The agent gets it as quoted text, is started read-only in this repository, and its answer is checked before
+anything reaches the Inbox. An answer that cannot be read, or an account at its limit, is a failed run with its reason
+in `onecrew role runs`. What is fetched goes to that agent's provider, as it does when you ask it yourself.
+
+## Run a role and read the Inbox
+
+```
+onecrew role run security
+onecrew inbox
+onecrew inbox show I-0002
+```
+
+The Inbox lists the most severe items first, then the newest. A role that finds the same thing again updates the item
+you already have instead of adding one.
+
+## Approve, reject or send back
+
+```
+onecrew inbox approve I-0002          # shows the issue it would file; writes nothing
+onecrew inbox approve I-0002 --yes    # files it once
+onecrew inbox reject I-0003 --reason "we accept this risk"
+onecrew inbox return I-0004 --reason "name the failing runs"
+```
+
+Approving files one GitHub issue, filled to the repository's issue form. If the issue already exists and is open, the
+role comments on it; if it was closed, you are told and nothing is reopened. A rejected finding does not come back unless
+it gets worse. Sending a matter back gives it to the assistant that wrote it with your reason, 200 characters at most;
+it comes back to you when that assistant finds it again.
+
+## Keep roles running while this computer is off
+
+Run the schedule on a computer or server you control with `onecrew schedule serve --runner office-box`, then say what
+that runner has connected and move a role there:
+
+```
+onecrew role connect ci --runner office-box
+onecrew role place cto office-box      # onecrew role place cto here brings it back
+```
+
+A role is not moved to a runner that lacks something it reads or writes. The runner keeps its own sign-ins.
+
+Its results reach your Inbox by themselves through a folder both machines reach, such as a shared drive:
+
+```
+onecrew schedule serve --runner office-box --relay /mnt/shared/onecrew   # on the runner
+onecrew role relay /mnt/shared/onecrew                                    # here, once
+```
+
+The runner writes its results there after each round that ran a job, and the daemon here reads every runner's file each
+minute; `onecrew role pull` reads it now. A finding you already have is updated, never added twice, and one you rejected
+stays rejected unless it got worse. A file that cannot be read is named and tried again next round. Without a shared
+folder, run `onecrew role export > results.json` on the runner and `onecrew role import results.json` here.
+
+## Documents
+
+A role that writes plans or reviews names a folder for them in its pack:
+
+```
+outputs: [inbox, repo-doc]
+autonomy:
+  repo-doc: propose
+folders:
+  repo-doc: .docs/plans
+```
+
+Connect it with `onecrew role connect repo-doc`. Approving such an item puts the document in that folder on a branch of
+its own and opens one draft pull request; approving the same finding again later updates that pull request. Nothing is
+merged for you. Drive documents (`drive-doc`) are refused for now, because Drive cannot be connected in this version.
+
+## In the browser
+
+`onecrew ui start` prints a sign-in link. It opens on the Inbox page, and the pages beside it are Briefings, Roles,
+Connections, Runs, [Posts](social-posts.md) and [QA](qa-runs.md). They work on a phone-sized screen and need no keyboard shortcuts. Each page reads and changes the
+same things the commands above do, so an item approved in the browser shows as done in the terminal and is never written
+twice. Approving in the browser shows what it would write and asks you to confirm first; rejecting asks why. Running,
+prompting and recording a role stay in the Terminal page.
+
+## Roles that ship
+
+| Role | Reads | What it brings you |
+| --- | --- | --- |
+| CTO | pipelines | A repository whose last ten pipeline runs all failed |
+| Security | the repository | A file that holds what looks like a secret (the value is never shown) |
+| Project manager | the work map | Work nobody holds, blocked work, work past its due date, claims gone quiet |
+| Product manager | open issues | Issues nobody touched for 60 days, and pairs of issues that look like the same request |
+| CPO | open issues, the objectives | An objective no open issue works toward, with a proposed epic |
+| Designer | the screens in the repository | A screen that labels one action two ways, or uses one label for two actions |
+| CEO | every role's findings, the objectives | The weekly company review: at most five decisions, once every weekly role has run |
+| CFO | a spending sheet in the repository | A month whose spending passed the monthly budget |
+| Chief of staff | the Inbox, company records, the objectives record | The daily digest: each open Inbox item once, then the chief of staff and decision analyst reports, including objectives that share a rank, are past due or have no owner |
+| Marketing and sales | the repository's documents | No launch plan, with a proposed launch checklist |
+| HR and people | commit history | One person wrote more than seven in ten of the last commits |
+| Project coordinator, knowledge curator, decision analyst, security reviewer | company records | The read-only company reports |
+| Architect, QA, team lead, developer | code, pull requests, issues | They read through your coding agent, on your account. QA says no-go when the default branch's tests fail; on its schedule the developer writes only to the Inbox; in a [workflow](workflows.md#let-your-role-assistants-take-their-steps) it builds the plan you approved. It never pushes |
+
+How well the roles that read without a model find what they should is measured on small fixture companies with
+planted problems, by precision (how many findings were right) and recall (how many planted problems were found). The
+test suite fails when either falls below the value they were released with. Agent roles, the CEO and the company report roles are
+not measured this way: the first need a model, the others write briefs rather than findings.
+
+The CEO writes the weekly review on Friday afternoon, after every switched-on weekly role has run that week, finished or
+failed; until then it says which roles it waits for. The same problem raised by two roles is one decision. Decisions are
+ranked by severity, then by how long they have been open, and each names its findings, so `onecrew inbox` shows the
+evidence.
+
+The CPO and CEO read `objectives`, and the CFO reads `finance`, both in `.onecrew/roles.json`:
+
+```json
+{ "objectives": ["Faster checkout", "Offline mode for field teams"],
+  "finance": { "file": "finance/spend.csv", "monthBudget": 1000 } }
+```
+
+The chief of staff reads a separate, ranked record with an owner and a due day for each objective:
+`onecrew company objective add "Launch the pilot" --rank 1 --owner dana --due 2027-03-31`. Two active objectives with
+the same rank are reported as conflicting priorities.
+
+The spending sheet is a CSV of `month` (YYYY-MM) and `amount` rows inside the repository; a file outside it is not read.
+
+## Your own roles
+
+A role is a `SKILL.md` file in the Agent Skills format. Put one in `.onecrew/roles/<name>/SKILL.md` to share it with
+the repository, or in the `roles` folder of onecrew's data folder for yourself. The front matter says what it reads
+(`sources`), what it may produce (`outputs`), when it runs (`cadence`, `events`), how far it may go for each output
+(`autonomy`: report, propose or act), what it may spend (`budget`: run and month, in dollars) and the model size
+(`model`: small, medium or large). The size means the matching model of the provider whose account runs the role: small
+is its light model, medium its standard model and large its heavy model in the model catalog, so editing `models.json`
+changes them. `onecrew role show <name>` names the model for each provider. A role can act only on the Inbox: every
+write elsewhere waits for you. `edits: workflow` lets a role change files, and then only in a workflow step after your
+approval; without it, a step that changes files is refused to the role.
+
+Text a role reads from issues, documents or messages is treated as untrusted: it reaches an agent only as quoted
+evidence, and a finding that rests only on an instruction found in that text is dropped.
+
+## Not built yet
+
+The Inbox on a phone is planned for the next phase. It needs a runner that keeps working while your computer is off,
+so it is not available yet.

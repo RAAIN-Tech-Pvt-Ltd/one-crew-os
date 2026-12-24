@@ -1,0 +1,56 @@
+name: Capability feedback
+description: Does a capability work for you, or not?
+labels: [capability-feedback, feedback]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste keys, tokens, passwords or private code. Reports that contain them are refused."
+  - type: input
+    id: capability
+    attributes:
+      label: Capability
+      description: The name as shown on the capabilities page.
+    validations: { required: true }
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Does not work
+    validations: { required: true }
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS 15
+        - macOS 14
+        - macOS 13 or older
+        - Linux (Debian or Ubuntu)
+        - Linux (Fedora or RHEL)
+        - Linux (other)
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: onecrew version
+      description: "Output of onecrew --version"
+  - type: textarea
+    id: message
+    attributes:
+      label: Message (optional)
+  - type: input
+    id: contact
+    attributes:
+      label: Contact (optional)
+      description: An email only if you want a reply. It is the only place an email may appear.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent
+      options:
+        - label: I agree this report may be published and counted in this public repository
+          required: true

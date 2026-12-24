@@ -1,0 +1,17 @@
+# Only what the company server needs goes into its image (see Dockerfile beside this file).
+*
+!package.json
+!package-lock.json
+!LICENSE
+!brand.json
+!brand-icon.png
+!bin/
+!src/
+!apps/
+apps/*
+!apps/onecrew-website/
+apps/onecrew-website/*
+!apps/onecrew-website/assets/
+**/node_modules
+**/.env*
+**/*.db

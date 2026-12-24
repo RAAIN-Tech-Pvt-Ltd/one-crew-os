@@ -1,0 +1,38 @@
+{
+  "cto": {
+    "precision": 1,
+    "recall": 1
+  },
+  "security": {
+    "precision": 1,
+    "recall": 1
+  },
+  "project-manager": {
+    "precision": 1,
+    "recall": 1
+  },
+  "product-manager": {
+    "precision": 1,
+    "recall": 1
+  },
+  "cpo": {
+    "precision": 1,
+    "recall": 1
+  },
+  "designer": {
+    "precision": 1,
+    "recall": 1
+  },
+  "cfo": {
+    "precision": 1,
+    "recall": 1
+  },
+  "marketing": {
+    "precision": 1,
+    "recall": 1
+  },
+  "hr": {
+    "precision": 1,
+    "recall": 1
+  }
+}

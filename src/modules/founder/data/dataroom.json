@@ -1,0 +1,18 @@
+{
+  "$comment": "Data-room readiness checklist. Each item is found when any pattern matches a file under the product folder (or the company folder for company items). Weights sum to 100.",
+  "items": [
+    { "area": "Company", "item": "Incorporation and cap table", "weight": 8, "scope": "company", "patterns": ["cap-table*", "*incorporation*", "*articles*", "legal/*"] },
+    { "area": "Company", "item": "Team and roles", "weight": 5, "scope": "company", "patterns": ["team*", "people/*", "founders*"] },
+    { "area": "Product", "item": "Product description", "weight": 8, "scope": "product", "patterns": ["product.md", "README.md"] },
+    { "area": "Product", "item": "Roadmap", "weight": 5, "scope": "product", "patterns": ["roadmap*", "plan*"] },
+    { "area": "Market", "item": "Market and competition research", "weight": 8, "scope": "product", "patterns": ["market*", "competition*", "research/*"] },
+    { "area": "Market", "item": "Pricing", "weight": 6, "scope": "product", "patterns": ["pricing*"] },
+    { "area": "Traction", "item": "Customer evidence (pilots, interviews, metrics)", "weight": 12, "scope": "product", "patterns": ["evidence/*", "pilots/*", "metrics*", "traction*"] },
+    { "area": "Finance", "item": "Financial model with sourced assumptions", "weight": 12, "scope": "product", "patterns": ["finance/*"] },
+    { "area": "Finance", "item": "Use of funds", "weight": 6, "scope": "product", "patterns": ["fundraising/use-of-funds*", "fundraising/*funds*"] },
+    { "area": "Fundraising", "item": "Pitch deck or memo", "weight": 10, "scope": "product", "patterns": ["fundraising/*deck*", "fundraising/*memo*", "fundraising/*pitch*", "packs/investor-*/*"] },
+    { "area": "Fundraising", "item": "Data-room index", "weight": 5, "scope": "product", "patterns": ["fundraising/data-room.md"] },
+    { "area": "Decisions", "item": "Decision log", "weight": 5, "scope": "product", "patterns": ["decisions/*"] },
+    { "area": "Legal", "item": "Terms, privacy and IP", "weight": 10, "scope": "any", "patterns": ["*terms*", "*privacy*", "*ip*", "legal/*", "*license*"] }
+  ]
+}
