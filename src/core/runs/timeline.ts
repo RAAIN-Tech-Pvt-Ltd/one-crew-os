@@ -82,6 +82,13 @@ export function timelineLines(run: RunRecord, events: readonly RunEvent[], now =
   return out;
 }
 
+/** The same call made again after it failed, in both directions. A call whose result is unknown is never called a retry. */
+function attempts(all: readonly ToolCall[], t: ToolCall): string[] {
+  const same = all.filter((x) => x.name === t.name && x.detail === t.detail && x.parent === t.parent);
+  const before = same.filter((x) => x.n < t.n && x.ok === false), after = t.ok === false ? same.find((x) => x.n > t.n) : undefined;
+  return [...(before.length ? [`retry: attempt ${before.length + 1}, after ${before.map((x) => `#${x.n}`).join(', ')} failed`] : []), ...(after ? [`tried again as #${after.n}`] : [])];
+}
+
 /** One tool call in full: what was recorded, and what was not. */
 export function toolLines(run: RunRecord, events: readonly RunEvent[], n: number): string[] | undefined {
   const all = timeline(run, events).flatMap((p) => p.tools);
@@ -93,12 +100,15 @@ export function toolLines(run: RunRecord, events: readonly RunEvent[], n: number
     `tool #${t.n}: ${t.name}`,
     `run ${run.id} · phase ${t.phase} · started ${clock(t.at)}`,
     `argument: ${t.detail || '(none recorded)'}`,
+    `environment: ${run.provider} on ${run.account}${run.model ? `, ${run.model}` : ''}`,
+    `working directory: ${run.dir ?? 'not recorded for this run'}`,
+    ...attempts(all, t),
     ...t.touched.map((x) => (x.type === 'file' ? `${x.write ? 'changed' : 'read'} file: ${x.text}` : `ran command: ${x.text}`)),
     `next recorded event: ${next ? `${next.type} at ${clock(next.at)}` : 'none yet'}`,
     t.endedAt === undefined ? 'result and duration: not recorded for this call (the provider sent none, or it has not finished)' : `result: ${t.ok ? 'succeeded' : 'FAILED'} · duration ${secs(t.endedAt - t.at)} · ended ${clock(t.endedAt)}`,
     ...(t.parent ? [`made by the sub-agent of tool #${t.parent}`] : t.parent === 0 ? ['made by a sub-agent whose starting call was not recorded'] : []),
     ...(subs.length ? [`its sub-agent's calls (${subs.length}):`, ...subs.map((x) => `  #${x.n} ${x.name}${x.detail ? `  ${x.detail.slice(0, 70)}` : ''}${x.endedAt === undefined ? '' : `  ${x.ok ? 'ok' : 'FAILED'}`}`)] : []),
     ...(t.output === undefined ? ['output: not recorded for this call'] : ['output (secrets removed, at most 2000 characters):', ...t.output.split('\n').map((l) => `  ${l}`)]),
-    'working directory, retries and artifacts: not recorded',
+    `made: ${t.touched.some((x) => x.type === 'file' && x.write) ? t.touched.filter((x) => x.type === 'file' && x.write).map((x) => x.text).join(', ') : 'no file recorded'}`,
   ];
 }

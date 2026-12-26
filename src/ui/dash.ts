@@ -3,9 +3,15 @@
  * shown comes from the engine, so the projects keep running when the screen is closed.
  */
 import { hasScopes, scopeView } from '../core/company/scopes.ts';
-import { GIT_SECTIONS, QUALITY_SECTIONS, ROLE_SECTIONS, SETTINGS_SECTIONS, VERDICT, WORK_SECTIONS, reportRows, verdictRows, overviewRows as sectionOverview, type Answer } from './reportview.ts';
-import { chipStrip, underline } from './strip.ts';
+import { COMPANY_SECTIONS, GIT_SECTIONS, QUALITY_SECTIONS, RELEASE_SECTIONS, ROLE_SECTIONS, SETTINGS_SECTIONS, VERDICT, WORK_SECTIONS, reportRows, verdictRows, overviewRows as sectionOverview, type Answer } from './reportview.ts';
+import { chipStrip } from './strip.ts';
+import { atScreen, PLACE_IDS, placeOf, PLACES, type Part, type Place as ProductPlace, type PlaceId } from '../core/places.ts';
+import { whereHere } from '../core/hub/where.ts';
+import { menuRows as placeRows, menuWidth, placeBar, type MenuBadge } from './menu.ts';
+import { finderRows, findItems, type Findable } from './finder.ts';
+import { execFile } from 'node:child_process';
 import { appendFileSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dataHome } from '../core/paths.ts';
 import { isSetUp } from '../core/workspace.ts';
@@ -27,7 +33,8 @@ import { expandLine, setWrapping, wrapTail, wrapWords, wrapping, plain } from '.
 import { completePath } from './paths.ts';
 import { homeRows, type HomeView, type InboxLine, type Overview } from './home.ts';
 import { inbox as openItems, RoleStore } from '../core/roles/store.ts';
-import { headerRows, labelAt, themeLabel, webLinkAt } from './header.ts';
+import { headerRow, HEADER_ROWS, labelAt, SEARCH_LABEL, themeLabel, updateLabel, webLinkAt, type HeaderRow } from './header.ts';
+import { newest } from '../core/update/releases.ts';
 import { discoverServices, type ServiceDef } from '../core/services/discover.ts';
 import { tabsLine } from '../core/services/bar.ts';
 import { servicePanel, tabAt, type ServicePanel } from '../core/services/panel.ts';
@@ -37,7 +44,15 @@ import { fileMenu } from '../core/agentpane/files.ts';
 import { ACTIVATION_NOTE, injectedInterrupt, isActivation } from './activation.ts';
 import { nextTheme, readTheme, saveTheme, themeOff, themeOn, THEMES } from './theme.ts';
 import { ensureShellDeps, loadShellDeps, ShellPane } from '../core/shell/pty.ts';
-import { AgentPane, accountLines, accountName, accountStrip, CONTEXT, connectCommand, HISTORY, INPUT_ROWS, inputBox, inputFrame, menuRows, pickAccount, preferred, type InputBox, openVendorWindow, lockedChip, OVERVIEW, SIDE, slashMenu, VALUED, type SideAction, type Account, type Strip } from '../core/agentpane/pane.ts';
+import type { ViewRow } from './table.ts';
+import { BESIDE_FROM, chosen as pickedOf, drawListing, found as foundIn, keysNow, type Choice, type KeyAction, type Listing } from './listing.ts';
+import { assistantsListing, changesListing, decisionsListing, jobsListing, peopleListing, projectsListing, pullsListing, settingsListing, spendingListing, tasksListing } from './listings.ts';
+import { employees } from '../core/company/people.ts';
+import { departments } from '../core/company/departments.ts';
+import { effective, list as decisionList } from '../core/company/decisions.ts';
+import { roleRows, roleRuns, roleSpend } from '../core/roles/service.ts';
+import { AgentPane, accountLines, accountName, accountStrip, CONTEXT, connectCommand, HISTORY, INPUT_ROWS, inputBox, inputFrame, menuRows, pickAccount, preferred, type InputBox, openVendorWindow, lockedChip, OVERVIEW, boxLine, slashMenu, VALUED, type Account, type PaneRow, type Strip } from '../core/agentpane/pane.ts';
+import { CARD_ANSWERS, type CardButton, type CardKey } from '../core/agentpane/card.ts';
 import { overviewRows, type OverviewRow } from '../core/agentpane/overview.ts';
 import { addChoices, choiceLines, connectedAccounts, foundSignIns, HERE_LINES, openSignIn, pickChoice } from '../core/agentpane/connect.ts';
 import { identify, withKnown } from '../core/agentpane/identity.ts';
@@ -45,25 +60,23 @@ import { listOutside } from '../core/agentpane/external.ts';
 import { commandRows, countUse, lastOffset, readUsage, type HelpScope } from './commands-tab.ts';
 import { commandList } from './commands.ts';
 import type { PaneProvider } from '../core/agentpane/adapters.ts';
-import { askGraphics, graphicsOnce, PAGE_COLUMNS, pageMark, pickImage, replyFilter } from './sixel.ts';
-import { SIXELS } from './brand-data.ts';
+import { replyFilter } from './sixel.ts';
 import { around, selectedText, span, type Point } from './select.ts';
 import { copySelection } from './clipboard.ts';
 import { suggestCommands, type Suggestion } from '../core/toolchain.ts';
-import { planLabel } from './brand.ts';
 import { enableWindowsMouse } from './winmouse.ts';
 import { fixLine, hintsFor } from './hints.ts';
 import { footerLine } from './footer.ts';
 import { arrange, moved, readOrder, saveOrder, type Place, type TabOrder } from './tab-order.ts';
-import { inputGuard, layoutBar, MORE_TAB, MOUSE_OFF, MOUSE_ON, mouseReader, mouseStart, tabKey, type Bar, type Tab } from './tabs.ts';
+import { inputGuard, MOUSE_OFF, MOUSE_ON, mouseReader, mouseStart, tabKey, type Tab } from './tabs.ts';
 import { bare, insideText } from './commands.ts';
 import { ago, findChats, type Chat } from '../core/agentpane/history.ts';
-import { gitRows, gitSectionRows, type GitSection } from './gitview.ts';
-import { workViewRows, type WorkLine } from './workview.ts';
+import { gitSectionRows, type GitSection } from './gitview.ts';
+import type { WorkLine } from './workview.ts';
 import { jobsViewRows, runsViewRows, templatesViewRows } from './jobsview.ts';
 import { shouldFollow } from './runs-follow.ts';
 import { kpiOf, overview as automationOverview, type JobsKpi } from '../core/schedule/overview.ts';
-import { summary, type Hit } from './table.ts';
+import { buttons, summary, type Hit } from './table.ts';
 import type { GitData } from './gitview.ts';
 import type { BranchInfo, GitStatus } from '../core/git/git.ts';
 import { agentSummary } from '../core/agentops/summary.ts';
@@ -104,13 +117,11 @@ export const SETTINGS_TAB = '+settings';
 export const WORK_TAB = '+work';
 export const QUALITY_TAB = '+quality';
 export const ROLES_TAB = '+roles';
+export const COMPANY_TAB = '+company';
+export const RELEASE_TAB = '+release';
 
-/** The four areas of the bar, in order. Every screen of every area is on the bar, grouped by area. */
-export const AREAS = ['inbox', 'roles', 'work', 'settings'] as const;
-export type Area = (typeof AREAS)[number];
-
-/** What is typed to open a screen of the bar. */
-const typedFor = (id: string): string => (id.startsWith('$') ? `shell ${id.slice(1)}`.trim() : `tab ${id.replace('+', '') || 'inbox'}`);
+/** The parts of Projects and Inbox and Agents are drawn by themselves; these screens show commands' answers. */
+const DRAWN = ['', PROJECTS_TAB, 'agents'];
 
 /** The sub-tabs after Overview of the tabs that have them; Projects and Agents draw their own. */
 /** Run when the Agents overview opens: the runs themselves, how they went, and what was approved. */
@@ -120,7 +131,7 @@ const REPORT_TITLE: Record<string, string> = { runs: 'Agent runs: what is runnin
 /** The Git sub-tabs drawn from the repository itself rather than from a command's printed answer. */
 const GIT_VIEWS: Record<string, GitSection> = { 'git diff': 'changes', 'git log 30': 'history', 'git branches': 'branches', 'pr list': 'pulls' };
 
-const sectionsOf = (tab: string | null) => (tab === WORK_TAB ? WORK_SECTIONS : tab === GIT_TAB ? GIT_SECTIONS : tab === QUALITY_TAB ? QUALITY_SECTIONS : tab === ROLES_TAB ? ROLE_SECTIONS : tab === SETTINGS_TAB ? SETTINGS_SECTIONS : null);
+const sectionsOf = (tab: string | null) => (tab === WORK_TAB ? WORK_SECTIONS : tab === GIT_TAB ? GIT_SECTIONS : tab === QUALITY_TAB ? QUALITY_SECTIONS : tab === ROLES_TAB ? ROLE_SECTIONS : tab === SETTINGS_TAB ? SETTINGS_SECTIONS : tab === COMPANY_TAB ? COMPANY_SECTIONS : tab === RELEASE_TAB ? RELEASE_SECTIONS : null);
 
 interface Said { line: string; lines: string[]; state: 'running' | 'finished' | 'failed'; since: number }
 
@@ -151,14 +162,28 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     }
   };
   let suspended = false;
-  let bar: Bar = { segments: [], hits: [], rest: [] };
-  /** The screen row of the tab bar, 1 based, as a mouse click reports it. */
-  let barRow = 1;
+  /** Shown inside a page of the web app, which has the menu and the header itself: only commands and their answers are drawn. */
+  const embedded = process.env.ONECREW_EMBEDDED === '1';
+  /** The screen row above the page, 1 based; the page starts on the row after the next. */
+  let barRow = embedded ? -1 : HEADER_ROWS - 1;
+  /** The columns the menu takes and those left to the page, as last drawn. */
+  let menuCols = 0;
+  let pageCols = 100;
+  const measure = () => { const all = Math.max(40, (stdout.columns ?? 100) - 1); menuCols = embedded ? 0 : menuWidth(all); pageCols = all - menuCols; if (!embedded) barRow = menuCols ? HEADER_ROWS - 1 : HEADER_ROWS; return all; };
+  measure();
+  /** The place each row of the menu stands for, by screen row. */
+  let menuHits = new Map<number, PlaceId>();
+  /** The places on the row above a narrow screen's page. */
+  let placeHits: { id: PlaceId; from: number; to: number }[] = [];
+  let searchLink: ReturnType<typeof webLinkAt> = null;
+  /** The open search: what it can find, what is typed and which match is chosen. */
+  let finder: { items: Findable[]; typed: string; at: number } | null = null;
+  let finderHits = new Map<number, number>();
   let webLink: ReturnType<typeof webLinkAt> = null;
   let themeLink: ReturnType<typeof webLinkAt> = null;
+  let updateLink: ReturnType<typeof webLinkAt> = null;
+  let updateTo: string | undefined;
   let wantMouse = process.env.ONECREW_MOUSE !== '0';
-  const plan = planLabel();
-  let logo: { image: string; columns: number } | null = null;
   const swallowReply = replyFilter();
   /** The screen as plain text, for selecting from; and the selection being dragged. */
   let plainRows: string[] = [];
@@ -176,9 +201,13 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let subHits: { id: string; from: number; to: number }[] = [];
   /** The sub-tab open on Audit and on Reports; empty is the overview. */
   const picked_ = new Map<string, string>();
+  /** The command whose answer a screen shows: the one opened there, else its first part's. */
+  const openOn = (tab: string): string => picked_.get(tab) ?? atScreen(tab)?.part.section ?? '';
+  /** The part each place was left on, so its menu entry goes back to it. */
+  const leftOn = new Map<PlaceId, Part>();
   let anchor: Point | null = null;
   let presses = { count: 0, x: 0, y: 0, at: 0 };
-  let head: Point | null = null;
+  let end_: Point | null = null;
   /** Coding agents signed in on this computer, registered or found. Read only: nothing is recorded by looking. */
   let accounts: Account[] = [];
   /** The local Ollama server, read once per agents look: its models belong on the agent surfaces. */
@@ -208,7 +237,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const a = openAccount();
     return a ? { provider: a.provider as PaneProvider, account: a.id } : null;
   };
-  let paneRows = new Map<number, { session?: string; sub?: number; action?: SideAction }>();
+  /** What a click on each row of the agent screen lands on, by the pane it is in. */
+  let paneRows = new Map<number, PaneRow>();
+  let paneCols = { nav: 0, talk: 0, info: 0 };
+  /** Where the buttons of the approval card are, from the page's edge; null while no question is on screen. */
+  let cardHits: { row: number; buttons: CardButton[] } | null = null;
+  const paneAt = (x: number): 'nav' | 'talk' | 'info' => (paneCols.nav && x <= paneCols.nav + 1 ? 'nav' : paneCols.info && x > pageCols - paneCols.info - 1 ? 'info' : 'talk');
   /** The command chosen in the / menu. */
   let menuAt = 0;
   /** How many lines the open conversation is scrolled back from its end. */
@@ -224,14 +258,11 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   /** A tab held with the button down: where it was pressed, and which tab of its row is under a point. */
   let dragging: { row: string; id: string; x: number; y: number; at: (x: number, y: number) => string | undefined } | null = null;
   const agentRow = (): string[] => accountStrip(accounts, OVERVIEW, 0, false, order.agents).hits.map((h) => h.id).filter((id) => id !== '+add');
-  const sectionRow = (tab: string) => arrange(sectionsOf(tab)!, (x) => x.command, order[tab]);
   /** The tabs of a row that can be moved, in the order they are shown. */
   const movable = (row: string): string[] => {
-    if (row === 'top') return areaTabs().work.map((t) => t.id);
     if (row === 'projects') return projectTabs().map((t) => t.id);
     if (row === 'agents') return agentRow().filter((id) => !lockedChip(id));
-    if (row.startsWith('services:')) return defsOf(row.slice(9)).map((d) => d.name);
-    return sectionRow(row).map((x) => x.command);
+    return defsOf(row.slice(9)).map((d) => d.name);
   };
   const keepOrder = (next: TabOrder, said: string[] = []) => {
     order = next;
@@ -253,32 +284,26 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const at = movable(held.row).indexOf(over);
     reorder(held.row, held.id, at >= 0 ? at + 1 : over === '' || over === OVERVIEW || over === CONTEXT || over === HISTORY ? 'first' : 'last');
   };
-  /** `tab move <name> <place>`: the name is looked for on the rows under the tabs first, then on the top bar. */
+  /** `tab move <name> <place>`: a project, an account or a service; the menu and the parts of a place stay. */
   const moveTab = (words: string[]) => {
     const where = words.at(-1)?.toLowerCase() ?? '';
     const wanted = words.slice(0, -1).join(' ').toLowerCase();
     const place: Place | null = where === 'left' || where === 'right' || where === 'first' || where === 'last' ? where : /^[1-9]\d*$/.test(where) ? Number(where) : null;
     if (!wanted || place === null) { message = ['usage: tab move <name> left|right|first|last|<position>']; return; }
     const rows = [
-      ...(focus === 'agents' ? ['agents'] : focus && sectionsOf(focus) ? [focus] : []),
+      ...(focus === 'agents' ? ['agents'] : []),
       ...(isProject(focus) || (!focus && section === 'projects') ? ['projects'] : []),
       ...(isProject(focus) ? [`services:${focus}`] : []),
-      'top',
     ];
-    const names = (row: string, id: string): string[] => {
-      if (row === 'top') return [areaTabs().work.find((t) => t.id === id)!.title];
-      if (row === 'agents') return [id];
-      const found = sectionsOf(row)?.find((x) => x.command === id);
-      return found ? [found.short, id] : [id];
-    };
     for (const row of rows) {
-      const id = movable(row).find((x) => names(row, x).some((n) => n.toLowerCase() === wanted));
+      const id = movable(row).find((x) => x.toLowerCase() === wanted);
       if (id === undefined) continue;
       message = [];
       if (!reorder(row, id, place)) message = [`${wanted} is already there`];
       return;
     }
-    message = [['home', 'inbox', 'roles', 'quality', 'settings', 'help', 'overview', 'context', 'history', 'all'].includes(wanted) ? `${wanted} is locked in place` : `no tab '${wanted}' on show`];
+    const locked = [...PLACES.flatMap((p) => [p.title, ...p.parts.map((x) => x.title)]), 'home', 'git', 'quality', 'roles', 'help', 'overview', 'context', 'history'].some((n) => n.toLowerCase() === wanted);
+    message = [locked ? `${wanted} is locked in place: the menu is the same everywhere` : `no project, account or service '${wanted}' on show`];
   };
   const lookForAgents = async () => {
     if (io.agents) { accounts = io.agents; dirty = true; return; }
@@ -317,20 +342,20 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       presses = { count: again ? presses.count + 1 : 1, x: at.x, y: at.y, at: Date.now() };
       const picked = presses.count > 1 ? around(plainRows, at, presses.count === 2 ? 'word' : 'line') : null;
       anchor = picked ? picked[0] : at;
-      head = picked ? picked[1] : null;
+      end_ = picked ? picked[1] : null;
       dirty = true;
       return;
     }
-    if (!click.release && click.button === 32 && anchor) { head = at; dirty = true; return; }
+    if (!click.release && click.button === 32 && anchor) { end_ = at; dirty = true; return; }
     if (!click.release || !anchor) return;
-    const end = head ?? at;
+    const end = end_ ?? at;
     const text = end.x !== anchor.x || end.y !== anchor.y ? selectedText(plainRows, anchor, end) : '';
     // A word or a line stays marked until Esc or the next click, so it can be seen.
-    if (presses.count < 2) { anchor = null; head = null; }
+    if (presses.count < 2) { anchor = null; end_ = null; }
     dirty = true;
     // A click that did not drag, on a project's line on Home, opens that project.
     const project = !text && !focus ? rowProjects.get(at.y) : undefined;
-    if (project) { show(project === '+work' ? WORK_TAB : project); return; }
+    if (project) { if (project.startsWith('+')) { const p = PLACES.flatMap((x) => x.parts).find((x) => `+${x.id}` === project); if (p) openPart(p); } else show(project); return; }
     if (!text) return;
     copySelection(text, (sequence) => stdout.write(sequence)).then(() => { message = [`copied ${text.length} character(s) to the clipboard`]; }, (err: Error) => { message = [err.message]; }).finally(() => { painted = null; dirty = true; });
   };
@@ -351,7 +376,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   const restore = () => { stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?25h\u001b[?1049l'); };
   /** Interactive shells by tab id (`$` and the project, or `$` alone for the workspace). */
   const consoles = new Map<string, ShellPane>();
-  const consoleSize = (): [number, number] => [Math.max(40, (stdout.columns ?? 100) - 1), Math.max(4, Math.max(12, (stdout.rows ?? 30) - 1) - barRow - 2)];
+  const consoleSize = (): [number, number] => [pageCols, Math.max(4, Math.max(12, (stdout.rows ?? 30) - 1) - barRow - 2)];
   const openShell = async (name: string | undefined) => {
     const project = name ? status?.projects.find((p) => p.name === name) : status?.projects.find((p) => p.name === focus);
     if (name && !project) { message = [`no project '${name}'`]; dirty = true; return; }
@@ -377,33 +402,61 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     dirty = true;
   };
 
-  /** The screens of each area, in order. Only Work's can be moved: Inbox, Roles and Settings keep theirs. */
-  const areaTabs = (): Record<Area, Tab[]> => {
-    const open = inboxItems.length;
-    const inbox: Tab[] = [{ id: '', title: 'Inbox', badge: inboxError ? '!' : open ? String(open) : '' }];
-    const all = status;
-    const roles: Tab[] = [{ id: ROLES_TAB, title: 'Roles' }, { id: QUALITY_TAB, title: 'Quality' }];
-    const settings: Tab[] = [{ id: SETTINGS_TAB, title: 'Settings' }, { id: HELP_TAB, title: 'Help' }];
-    if (!all) return { inbox, roles, work: [], settings };
-    // One Agents tab for every connected account, whatever its provider; a dot while any of its sessions is answering.
-    const answering = all.entries.some((e) => e.state === 'running' && e.name.startsWith('agent:'));
-    // Always there: with no account added it opens on its Overview, with Context and + Add account beside it.
-    const agentTabs: Tab[] = [{ id: 'agents', title: 'Agents', badge: pane.waiting() ? '?' : answering ? '●' : '' }];
-    // The Git tab is there whenever the workspace is a repository.
-    const gitTab: Tab[] = all.git ? [{ id: GIT_TAB, title: 'Git', badge: all.git.total ? String(all.git.total) : '' }] : [];
-    const live = projectTabs();
-    const opened: Tab[] = [...consoles.keys()].map((id) => ({ id, title: id.length > 1 ? `shell ${id.slice(1)}` : 'shell' }));
-    const running = live.filter((t) => t.badge === '●').length;
-    const broken = live.filter((t) => t.badge === '✗').length;
-    const projects: Tab[] = [{ id: PROJECTS_TAB, title: 'Projects', badge: [running ? `● ${running}` : '', broken ? `✗ ${broken}` : ''].filter(Boolean).join(' ') }];
-    // A shell's tab comes last until it is moved, so opening one changes nothing else's place.
-    const work = arrange([...projects, ...agentTabs, { id: WORK_TAB, title: 'Work map', short: 'Map' }, ...gitTab, ...opened], (t) => t.id, order.top);
-    return { inbox, roles, work, settings };
+  /** Where the person is: a place and the part of it that is open; none while the list of commands is. */
+  const hereNow = (): { place: ProductPlace; part: Part } | undefined => {
+    if (!focus) return atScreen(section === 'projects' ? PROJECTS_TAB : '');
+    if (focus === HELP_TAB) return undefined;
+    if (isProject(focus) || focus.startsWith('$')) return atScreen(PROJECTS_TAB);
+    return atScreen(focus, sectionsOf(focus) ? openOn(focus) : '');
   };
-  /** The first screen of each area, which Alt+1 to Alt+4 open. */
-  const areaFirst = (): Tab[] => { const by = areaTabs(); return AREAS.flatMap((a) => by[a].slice(0, 1)); };
-  /** The bar: every screen, always, in its area's group, so opening one never hides or moves another. */
-  const tabs = (): Tab[] => { const by = areaTabs(); return AREAS.flatMap((a) => by[a].map((t) => ({ ...t, group: a }))); };
+  const openPart = (part: Part) => {
+    if (DRAWN.includes(part.screen!)) { show(part.screen!); return; }
+    picked_.set(part.screen!, part.section ?? '');
+    show(part.screen!);
+  };
+  /** Opens a place on the part it was left on. */
+  const goPlace = (id: PlaceId) => openPart(leftOn.get(id) ?? placeOf(id).parts[0]!);
+  /** What waits in each place, for the menu. */
+  const badges = (): Partial<Record<PlaceId, MenuBadge>> => {
+    const out: Partial<Record<PlaceId, MenuBadge>> = {};
+    const asks = pane.waitingFor().length;
+    if (inboxError) out.inbox = { text: '!', color: 'red' };
+    else if (inboxItems.length + asks) out.inbox = { text: String(inboxItems.length + asks), color: 'yellow' };
+    if (asks) out.agents = { text: '?', color: 'yellow' };
+    else if (status?.entries.some((e) => e.state === 'running' && e.name.startsWith('agent:'))) out.agents = { text: '●', color: 'green' };
+    const live = projectTabs();
+    const broken = live.filter((t) => t.badge === '✗').length;
+    const running = live.filter((t) => t.badge === '●').length;
+    if (broken || running) out.projects = { text: [running ? `●${running}` : '', broken ? `✗${broken}` : ''].filter(Boolean).join(' '), color: broken ? 'red' : 'green' };
+    if (status?.git?.total) out.code = { text: String(status.git.total), color: 'yellow' };
+    return out;
+  };
+  /** Everything Ctrl+K finds: the places first, then what the person has here, then every command. */
+  const findables = (): Findable[] => [
+    ...PLACES.flatMap((p): Findable[] => [
+      { kind: 'place', label: p.title, detail: p.about, open: () => goPlace(p.id) },
+      ...(p.parts.length > 1 ? p.parts.map((x): Findable => ({ kind: 'place', label: `${p.title}: ${x.title}`, words: x.words, open: () => openPart(x) })) : []),
+    ]),
+    { kind: 'place', label: 'Agents: Context', detail: 'What every agent is told', words: 'shared notes rules', open: () => { showAccount(CONTEXT); show('agents'); } },
+    { kind: 'place', label: 'Agents: History', detail: 'Every chat, with any account', words: 'chats old', open: () => { showAccount(HISTORY); show('agents'); } },
+    { kind: 'place', label: 'Agents: Usage', detail: 'What every account used', words: 'limits tokens overview', open: () => { showAccount(OVERVIEW); show('agents'); } },
+    { kind: 'place', label: 'Help', detail: 'Every command, searchable', words: 'keys commands', open: () => showHelp('all') },
+    ...(status?.projects ?? []).map((p): Findable => { const e = status!.entries.find((x) => x.name === p.name); return { kind: 'project', label: p.name, detail: e ? stateText(e) : 'stopped', words: 'project app service', open: () => show(p.name) }; }),
+    ...pane.store.list().filter((x) => pane.store.used(x)).sort((a, b) => b.at - a.at).slice(0, 40).map((x): Findable => ({ kind: 'session', label: x.title, detail: `${x.provider} · ${x.account} · ${ago(x.at, Date.now())}`, words: `${x.id} session chat`, open: () => { showAccount(x.account); show('agents'); pane.choose(x); } })),
+    ...workItems().map((t): Findable => ({ kind: 'task', label: `${t.id} ${t.title}`, detail: t.status, words: 'task work item', fill: `work start ${t.id}` })),
+    ...known.map((c): Findable => ({ kind: 'command', label: c.command, detail: c.description, fill: `${c.command} ` })),
+  ];
+  const openFinder = () => { finder = { items: findables(), typed: '', at: 0 }; painted = null; dirty = true; };
+  const choose = (x: Findable | undefined) => {
+    finder = null;
+    painted = null;
+    dirty = true;
+    if (!x) return;
+    if (x.open) { x.open(); return; }
+    // On an agent's tab a command is marked as one, or it would be a message to the agent.
+    editor.buffer = agentTab() && x.fill ? `//${x.fill}` : x.fill ?? '';
+    message = ['press Enter to run it, or finish it first'];
+  };
   const startedAt = (name: string): number => status?.entries.find((x) => x.name === name)?.startedAt ?? Number.MAX_SAFE_INTEGER;
   /** The tabs nested under Projects: running, failed, used with `!`, or open; as started, until they are moved. */
   const projectTabs = (): Tab[] => arrange([...(status?.projects ?? [])].sort((a, b) => startedAt(a.name) - startedAt(b.name)).flatMap((p) => {
@@ -418,9 +471,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let helpScope: HelpScope = 'all';
   let helpTop = 0;
   const known = commandList();
+  const knownVerbs = new Set(known.map((c) => c.command.split(' ')[0]!));
   /** `help` opens the Help tab, narrowed to the tab it was typed in. */
   const showHelp = (wanted?: string) => {
-    helpScope = wanted === 'all' ? 'all' : focus === GIT_TAB ? 'git' : focus === 'agents' ? 'agents' : focus === WORK_TAB ? 'work' : focus === QUALITY_TAB || focus === ROLES_TAB ? 'quality' : isProject(focus) || section === 'projects' ? 'project' : 'all';
+    helpScope = wanted === 'all' ? 'all' : focus === GIT_TAB || focus === RELEASE_TAB ? 'git' : focus === 'agents' ? 'agents' : focus === WORK_TAB ? 'work' : focus === QUALITY_TAB || focus === ROLES_TAB ? 'quality' : isProject(focus) || section === 'projects' ? 'project' : 'all';
     helpTop = 0;
     show(HELP_TAB);
   };
@@ -429,8 +483,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let panelRows = 0;
   /** Output being scrolled back through stays in its project's panel; an answer or an expanded line takes the room. */
   const inPanel = (): boolean => Boolean(scrolled && !scrolled.answer && scrolled.name === focus);
-  const headRows = () => headerRows(status, Math.max(40, (stdout.columns ?? 100) - 1), Math.max(12, (stdout.rows ?? 30) - 1)).length;
-  const logRows = () => (focus && panelRows && (!scrolled || inPanel()) ? panelRows : Math.max(1, Math.max(12, (stdout.rows ?? 30) - 1) - headRows() - 9 - (isProject(focus) ? 2 : 0)));
+  const logRows = () => (focus && panelRows && (!scrolled || inPanel()) ? panelRows : Math.max(1, Math.max(12, (stdout.rows ?? 30) - 1) - (barRow + 1) - 6 - (isProject(focus) ? 2 : 0)));
   const scroll = async (by: number | 'oldest' | 'follow') => {
     if (by === 'follow') { scrolled = null; }
     else if (!scrolled && !focus) { message = ['open a project tab first, then PageUp scrolls its output']; }
@@ -474,7 +527,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const later = lines.slice(at + 1).filter((l) => plain(l).trim() === text).length;
     // A service from before this version does not know when lines arrived.
     const arrived = await client.call<number | null>('logTime', { name, text, later }).catch(() => undefined);
-    scrolled = { name: `${name} (expanded)`, lines: expandLine(lines, at, Math.max(20, (stdout.columns ?? 100) - 2), arrived), top: 0, newer: 0 };
+    scrolled = { name: `${name} (expanded)`, lines: expandLine(lines, at, Math.max(20, pageCols - 1), arrived), top: 0, newer: 0 };
     message = ['Esc closes this line; PageUp and PageDown move through it'];
     painted = null;
     dirty = true;
@@ -484,9 +537,14 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   /** The last command typed on each tab: what it was, how it stands and what it said. It is shown on that tab only. */
   const asked = new Map<string, Said>();
   const where = (): string => focus ?? (section === 'projects' ? PROJECTS_TAB : '');
+  /** Everything typed in the embedded screen, oldest first, and how many rows it is scrolled back. */
+  const said: Said[] = [];
+  let back = 0;
+  let mostBack = 0;
   const heading = (r: Said): string => `$ ${r.line.length > 30 ? `${r.line.slice(0, 29)}…` : r.line} · ${r.state === 'running' ? `running ${Math.round((Date.now() - r.since) / 1000)}s` : r.state}`;
   /** Draws the open tab's command. A long answer, or a diff, is opened in full. */
   const present = (r: Said) => {
+    if (embedded && !where()) { back = 0; message = []; dirty = true; return; }
     if (r.lines.length > (focus === 'agents' ? 1 : 9) || (r.lines.length && /^git (diff|show)[ ]?/.test(r.line))) {
       scrolled = { name: r.line, lines: [...r.lines], top: 0, newer: 0, answer: true };
       message = [`${heading(r)} · Esc closes this answer`];
@@ -535,14 +593,24 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     viewTop = 0;
     painted = null;
     dirty = true;
+    const here = atScreen(focus!, command);
+    if (here) leftOn.set(here.place.id, here.part);
     const found = sectionsOf(focus)?.find((x) => x.command === command);
     if (found?.auto && !answers.get(command)?.at) void runSection(command);
   };
-  /** The quick sections are read again each time the tab opens, one after another. */
+  /** What is on show is read again each time its screen opens: one part's answer, or for a summary each of its lines. */
   const openSections = async (tab: string) => {
+    const all = sectionsOf(tab);
+    if (!all) return;
+    const open = openOn(tab);
+    const here = atScreen(tab, open);
+    if (here) leftOn.set(here.place.id, here.part);
+    if (open) { if (all.find((x) => x.command === open)?.auto) await runSection(open); return; }
     if (tab === QUALITY_TAB) await runSection(VERDICT);
-    for (const x of sectionsOf(tab) ?? []) if (x.auto) await runSection(x.command);
+    for (const x of summarised(tab)) if (x.auto) await runSection(x.command);
   };
+  /** The lines of a screen's summary: every section, or only those its part lists. */
+  const summarised = (tab: string) => { const also = atScreen(tab, '')?.part.also; return (sectionsOf(tab) ?? []).filter((x) => !also || also.includes(x.command)); };
   /** Read when the Git tab opens, not every second: it asks GitHub. */
   let pulls: GitData['pulls'];
   let issues: GitData['issues'];
@@ -588,6 +656,84 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const all: WorkLine[] = overview.tasks ?? [];
     return [...(nextWork ? [all.find((t) => t.id === nextWork!.id) ?? { ...nextWork, status: 'next' }] : []), ...all.filter((t) => t.id !== nextWork?.id)];
   };
+  /** What is chosen on each screen that lists things, kept while the deck is open. */
+  const choices = new Map<string, Choice>();
+  /** The list on screen, as last drawn; the keys act on what is seen. */
+  let listed: { l: Listing; c: Choice } | null = null;
+  const readOnce = new Map<string, { at: number; l: Listing | null }>();
+  const diffs = new Map<string, { at: number; lines?: string[] }>();
+  const config: { at: number; all?: Record<string, unknown> } = { at: 0 };
+  /** The lines of a changed file, asked of Git in the background and again after ten seconds. */
+  const diffLines = (path: string, kind: 'staged' | 'changed' | 'new'): string[] | undefined => {
+    const id = `${kind}:${path}`;
+    const hit = diffs.get(id);
+    if (!hit || Date.now() - hit.at > 10_000) {
+      diffs.set(id, { ...hit, at: Date.now() });
+      const cwd = client.root ?? '.';
+      const got = (lines: string[]) => { diffs.set(id, { at: Date.now(), lines: lines.slice(0, 500).map((l) => l.replace(/\t/g, '  ').replace(/[\u0000-\u001f\u007f]/g, '')) }); dirty = true; };
+      if (kind === 'new') void readFile(join(cwd, path), 'utf8').then((s) => got(s.includes('\u0000') ? ['A file that is not text.'] : s.split('\n')), () => got(['A folder, or a file that cannot be read.']));
+      else execFile('git', ['diff', '--no-color', '--no-ext-diff', ...(kind === 'staged' ? ['--cached'] : []), '--', path], { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => got(err ? [`Git did not answer: ${err.message.split('\n')[0]}`] : out.split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ )/.test(l))));
+    }
+    return hit?.lines;
+  };
+  /** The screens that list things, in one layout. Null where a screen is an answer in words, or its records cannot be read. */
+  const listingOf = (screen: string, open: string): Listing | null => {
+    const root = client.root ?? '.';
+    // Records on disk are read at most once a second: a screen is drawn far more often than they change.
+    const read = (make: () => Listing | null): Listing | null => {
+      const id = `${screen} ${open}`, hit = readOnce.get(id);
+      if (hit && Date.now() - hit.at < 1000) return hit.l;
+      let l: Listing | null = null;
+      try { l = make(); } catch { /* the command's own answer is shown, and says what is wrong */ }
+      readOnce.set(id, { at: Date.now(), l });
+      return l;
+    };
+    if (screen === PROJECTS_TAB) return status ? projectsListing(status, tasks) : null;
+    if (open === 'work list') return tasksListing(workItems());
+    if (screen === GIT_TAB && open === '' && gitData) return changesListing(gitData, diffLines);
+    if (open === 'pr list' && Array.isArray(pulls)) return gitData ? pullsListing({ ...gitData, pulls, issues, updates, updatesFirst }) : null;
+    if (open === 'schedule list') return read(() => jobsListing(automationOverview(root, undefined, Date.now())));
+    if (open === 'company people list') return read(() => peopleListing(employees(root), departments(root)));
+    if (open === 'company decision list') return read(() => decisionsListing(decisionList(root).map((d) => ({ ...d, state: effective(root, d) }))));
+    if (open === 'role spend') return read(() => spendingListing(roleSpend({ root }), roleRuns({ root }), (n) => roleRows({ root }).roles.find((r) => r.name === n)?.title ?? n));
+    if (open === 'config list') {
+      if (Date.now() - config.at > 3000) {
+        config.at = Date.now();
+        void client.call<Record<string, unknown>>('config', { action: 'list' }).then((all) => { config.all = all ?? {}; dirty = true; }, () => undefined);
+      }
+      return config.all ? settingsListing(config.all) : null;
+    }
+    if (open === 'role list') return read(() => assistantsListing(roleRows({ root }).roles));
+    return null;
+  };
+  /** Draws a list for this screen and notes where its clicks go. */
+  const listingRows = (screen: string, open: string, l: Listing, w: number, room: number, first: number): ViewRow[] => {
+    const id = `${screen} ${open}`;
+    const c = choices.get(id) ?? { at: 0, find: '', back: 0 };
+    c.find = editor.buffer.startsWith('/') ? editor.buffer.slice(1).trim() : '';
+    const now = pickedOf(l, c);
+    if (now.item?.id !== c.id) c.back = 0;
+    c.id = now.item?.id;
+    c.at = now.at;
+    const drawn = drawListing(l, c, w, room);
+    c.back = Math.min(c.back, drawn.most);
+    choices.set(id, c);
+    listed = { l, c };
+    drawn.rows.forEach((r, i) => { if (r.hits.length) hitRows.set(first + i, r.hits); });
+    return drawn.rows;
+  };
+  /** Runs an action of a list: at once, or put in the box to be read first. */
+  const actOn = (a: KeyAction) => {
+    editor.buffer = a.command;
+    if (a.run) onKey('\r', { name: 'return' }); else { message = ['press Enter to run it, or edit it first']; painted = null; dirty = true; }
+  };
+  const moveListed = (by: number) => {
+    if (!listed) return;
+    const items = foundIn(listed.l, listed.c.find);
+    const to = Math.max(0, Math.min(items.length - 1, listed.c.at + by));
+    Object.assign(listed.c, { at: to, id: items[to]?.id, back: 0, picked: true });
+    dirty = true;
+  };
   /** The automation sub-tabs: jobs with their state and actions, the latest runs, and the templates; the commands are in Help. */
   const automationRows = (which: string, w: number): ReportRow[] => {
     try {
@@ -607,6 +753,9 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     try { const root = client.root ?? '.'; scopeNow = hasScopes(root) ? scopeView(root).scope : ''; } catch { scopeNow = ''; }
     return scopeNow;
   };
+  // Whether this computer is connected to a company server, read at most every 5 seconds.
+  let whereAt = 0; let whereIs = whereHere();
+  const whereNow = () => { if (Date.now() - whereAt >= 5000) { whereAt = Date.now(); whereIs = whereHere(); updateTo = newest(); } return whereIs; };
   // Whether the repository was ever set up, read at most every 5 seconds, so `setup` in another terminal shows here.
   let setUpAt = 0; let setUpNow = true;
   const notSetUp = (): boolean => {
@@ -625,8 +774,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   /** The buttons and row actions on screen, by screen row. */
   let hitRows = new Map<number, Hit[]>();
   /** Sessions waiting for an answer, as Home says them. */
-  const waitingLines = (): string[] => pane.waitingFor().map(({ session, tool }) => `${session.id} (${session.provider} · ${session.account}) asks to use ${tool}: open Agents, then type yes, no or always`);
-  const activeTab = (): string => (focus ? (isProject(focus) ? PROJECTS_TAB : focus) : section === 'projects' ? PROJECTS_TAB : '');
+  const waitingLines = (): string[] => pane.waitingFor().map(({ session, tool }) => `${session.id} (${session.provider} · ${session.account}) asks to use ${tool}: open Agents to answer`);
   const editor = new LineEditor();
   let painted: string[] | null = null;
   let ticked = 0;
@@ -750,7 +898,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const s_ = status!;
     const active = /^onecrew:(\S+)/.exec(io.prompt?.() ?? '')?.[1] ?? '';
     if (pendingAsk) return { title: 'answer', hint: 'Type your answer', below: pendingAsk.q, notice: true };
-    const below = footerLine(s_, { open: focus, parts: sectionsOf(focus) !== null, git: focus === GIT_TAB });
+    const below = footerLine(s_, { open: focus, parts: sectionsOf(focus) !== null, git: focus === GIT_TAB, list: listed !== null });
     if (focus === HELP_TAB) return { title: 'command', hint: 'search commands here…', right: active, below: 'Type to search  |  PageUp and PageDown move  |  Enter runs the line  |  Esc goes back' };
     if (focus === 'agents' && historyView) return { title: 'search', hint: 'search every chat by its title or first request…', below: '↑↓ choose  |  Enter or a click opens it  |  Alt+←→ accounts  |  Esc goes back' };
     if (focus === 'agents' && contextView) return { title: 'command', hint: 'Type a command, or note <text> to tell every agent something', below: 'Click a session to carry it on, or a rule to turn it on or off  |  note <text> tells every agent  |  rules add <text>' };
@@ -768,7 +916,8 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
 
   const draw = () => {
     if (!status || suspended) return;
-    const w = Math.max(40, (stdout.columns ?? 100) - 1);
+    const full = measure();
+    const w = pageCols;
     const h = Math.max(12, (stdout.rows ?? 30) - 1);
     const marked = new Map([...links].map(([name, l]) => [name, { key: l.key, links: l.links.map((x) => {
       const ready = up.get(urlOf(x));
@@ -776,26 +925,24 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     }) }]));
     const view = focus ? { ...status, projects: status.projects.filter((p) => p.name === focus) } : status;
     const sub = isProject(focus);
-    bar = layoutBar(tabs(), activeTab(), w);
-    const projectsShown = sub || (!focus && section === 'projects');
-    const projectStrip = projectsShown ? chipStrip([{ id: '', label: 'Overview' }, ...projectTabs().map((t) => ({ id: t.id, label: `${t.badge || '○'} ${t.title}` }))], focus ?? '', w) : null;
+    const projectsShown = !embedded && (sub || (!focus && section === 'projects'));
+    const projectStrip = projectsShown ? chipStrip([{ id: '', label: 'All' }, ...projectTabs().map((t) => ({ id: t.id, label: `${t.badge || '○'} ${t.title}` })), ...[...consoles.keys()].map((id) => ({ id, label: id.length > 1 ? `shell ${id.slice(1)}` : 'shell' }))], focus ?? '', w) : null;
     subHits = projectStrip?.hits ?? [];
-    const top: Row = bar.segments.map((x) => ({ t: x.text, c: x.active ? 'green' : 'gray' }));
-    const brand = headerRows(status, w, h, plan, logo?.columns ?? 0, automationKpi(), scopeLabel(), theme);
-    barRow = brand.length + 2;
-    webLink = webLinkAt(brand);
-    themeLink = labelAt(brand, themeLabel(theme));
-    const rule: Row = [{ t: '─'.repeat(w), c: 'darkgray' }];
-    // The tabs sit between two rules, under the brand; the lower one joins the dividers, as under a sub-tab.
-    const ruleUnder: Row = [{ t: underline(w, bar.hits), c: 'darkgray' }];
+    const places = embedded || menuCols ? null : placeBar(hereNow()?.place.id ?? null, badges(), full);
+    placeHits = places?.hits ?? [];
+    const head: HeaderRow[] = embedded ? [] : [headerRow({ status, where: whereNow(), scope: scopeLabel(), theme, ...(updateTo ? { update: updateTo } : {}) }, full), ...(places ? [places.segs] : []), [{ t: '─'.repeat(full), c: 'darkgray' }]];
+    webLink = webLinkAt(head);
+    themeLink = labelAt(head, themeLabel(theme));
+    updateLink = updateTo ? labelAt(head, updateLabel(updateTo)) : null;
+    searchLink = labelAt(head, SEARCH_LABEL);
     // An open project has its services and tests beside its output, where the screen is wide enough.
     let side: SideRow[] = [];
     const shown = sub ? view.projects[0] : undefined;
     if (shown && w >= SIDE_FROM) {
       if (!inside.has(shown.dir)) inside.set(shown.dir, servicesInside(shown.dir));
-      side = projectSide({ project: shown.name, entry: status.entries.find((e) => e.name === shown.name), entries: status.entries, tasks: tasks.get(shown.name) ?? [], links: [...(links.get(shown.name)?.links ?? []), ...(status.entries.some((e) => e.name === shown.name && e.state === 'running') ? printedBy.get(shown.name)?.links ?? [] : [])], up, inside: inside.get(shown.dir)! }, h - brand.length - 7);
+      side = projectSide({ project: shown.name, entry: status.entries.find((e) => e.name === shown.name), entries: status.entries, tasks: tasks.get(shown.name) ?? [], links: [...(links.get(shown.name)?.links ?? []), ...(status.entries.some((e) => e.name === shown.name && e.state === 'running') ? printedBy.get(shown.name)?.links ?? [] : [])], up, inside: inside.get(shown.dir)! }, h - head.length - 4);
     }
-    const frame = [...brand, rule, top, ruleUnder, ...buildFrame(view, w, h - brand.length - 3 - (projectStrip ? 2 : 0), editor.buffer, message, inputFor(), tasks, marked, agents, focus, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, side, inPanel() ? { name: scrolled!.name, show: (rows, inner) => { panelRows = rows; return showView(scrolled!, rows, wrapping() ? inner : undefined); } } : undefined, (rows) => { panelRows = rows; }, waitingLines(), svc)];
+    const frame: Row[] = [...head, ...buildFrame(view, w, h - head.length - (projectStrip ? 2 : 0), editor.buffer, message, inputFor(), tasks, marked, agents, focus, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, side, inPanel() ? { name: scrolled!.name, show: (rows, inner) => { panelRows = rows; return showView(scrolled!, rows, wrapping() ? inner : undefined); } } : undefined, (rows) => { panelRows = rows; }, waitingLines(), svc)];
     sideRows = new Map(scrolled && !inPanel() ? [] : side.flatMap((r, i): [number, SideRow][] => (r.fill ? [[barRow + 4 + (agents ? 1 : 0) + i, r]] : [])));
     if (scrolled && !inPanel()) {
       const view = showView(scrolled, logRows(), wrapping() ? w : undefined);
@@ -828,45 +975,66 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     rowProjects = new Map(homeShown.flatMap((r, i): [number, string][] => (r.project ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.project]] : [])));
     const tab = scrolled ? null : agentTab();
     paneRows = new Map();
+    cardHits = null;
     gitClicks = new Map();
     hitRows = new Map(homeShown.flatMap((r, i): [number, Hit[]][] => (r.hits?.length ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.hits]] : [])));
-    const sections = !scrolled && sectionsOf(focus) ? sectionRow(focus!) : null;
+    const sections = !scrolled ? sectionsOf(focus) : null;
     viewRows = new Map();
+    listed = null;
+    if (!focus && section === 'projects' && !scrolled) {
+      const l = listingOf(PROJECTS_TAB, '');
+      if (l) {
+        const top = projectStrip ? 2 : 0;
+        const room = bodyRoom(frame) - top;
+        hitRows = new Map();
+        rowProjects = new Map();
+        frame.splice(barRow + 1 + top, room, ...listingRows(PROJECTS_TAB, '', l, w, room, barRow + 2 + top).map((r): Row => r.segs));
+        notice(frame);
+      }
+    }
     if (sections) {
       const room = bodyRoom(frame);
-      const open = picked_.get(focus!) ?? '';
-      const chips = chipStrip([{ id: '', label: 'Overview' }, ...sections.map((x) => ({ id: x.command, label: x.short }))], open, w);
-      subHits = chips.hits;
+      const open = openOn(focus!);
+      const here = atScreen(focus!, open)!;
+      // In a page of the web app the page has the parts, so they are not drawn twice.
+      const strip = embedded ? 0 : 2;
+      const chips = chipStrip(here.place.parts.map((x) => ({ id: x.id, label: x.title })), here.part.id, w);
+      subHits = embedded ? [] : chips.hits;
       // The Git tab names the repository it shows: the workspace repository, or one project's scope of it.
-      const scopes = focus === GIT_TAB && status.projects.length
+      const scopes = focus === GIT_TAB && !embedded && status.projects.length
         ? chipStrip([{ id: '', label: 'Workspace' }, ...status.projects.map((p) => ({ id: p.name, label: p.name }))], gitScope, w) : null;
       gitScopeHits = scopes?.hits ?? [];
       const one = sections.filter((x) => x.command === open);
       // Each tab's overview is its own summary; a sub-tab shows its command's answer.
       const first = (): ReportRow[] => {
-        if (focus === GIT_TAB) return gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitRows(gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w, room - 2);
-        if (focus === WORK_TAB) return workViewRows(workItems(), w, 15);
-        if (focus === ROLES_TAB || focus === SETTINGS_TAB) return sectionOverview(sections, answers, w);
-        return [...verdictRows(answers.get(VERDICT), w), ...sectionOverview(sections, answers, w)];
+        if (focus === GIT_TAB) return gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows('changes', gitData, w);
+        const lines = sectionOverview(summarised(focus!), answers, w);
+        if (focus === SETTINGS_TAB) return [...summary('Set up this workspace: projects, tools, agents and company', 'cyan', [{ label: 'Run setup', command: 'setup', run: true }], w), ...lines];
+        return focus === QUALITY_TAB ? [...verdictRows(answers.get(VERDICT), w), ...lines] : lines;
       };
       const view_ = focus === GIT_TAB ? GIT_VIEWS[open] : undefined;
       const text = (): ReportRow[] => [...(one[0] && !one[0].auto ? summary(one[0].short, 'cyan', [{ label: 'Run', command: one[0].command, run: true }], w) : []), ...reportRows(one, answers, w)];
-      const all: (ReportRow & { segs?: Row; hits?: Hit[] })[] = view_ ? (gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows(view_, gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w))
-        : open === 'work list' ? workViewRows(workItems(), w)
-          : focus === WORK_TAB && (open === 'schedule list' || open === 'schedule history 20' || open === 'schedule template list') ? automationRows(open, w)
-          : one.length ? text() : first();
+      // The other answers of this part are a click away, and one of them leads back.
+      const others = [...(open === (here.part.section ?? '') ? [] : [here.part.section ?? '']), ...(here.part.also ?? [])].filter((c) => c !== open);
+      const shortOf = (c: string): string => (c === (here.part.section ?? '') ? here.part.title : sections.find((x) => x.command === c)?.short ?? c);
+      const links: ReportRow[] = others.length && !(focus === QUALITY_TAB && !open) ? buttons(others.map((c) => ({ label: c === (here.part.section ?? '') ? `‹ ${shortOf(c)}` : shortOf(c), command: `open:${c}`, run: true })), w, 1) : [];
+      const l = listingOf(focus!, open);
+      const before = strip + (scopes ? 2 : 0) + (l ? links.length : 0);
+      const all: (ReportRow & { segs?: Row; hits?: Hit[] })[] = l ? [...links, ...listingRows(focus!, open, l, w, room - before, barRow + 2 + before)] : [...links, ...((): ReportRow[] => (view_ ? (gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows(view_, gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w))
+        : focus === WORK_TAB && (open === 'schedule list' || open === 'schedule history 20' || open === 'schedule template list') ? automationRows(open, w)
+          : one.length ? text() : first()))()];
       // The scope strip takes two rows the view gives back.
-      const roomRows = room - 2 - (scopes ? 2 : 0);
+      const roomRows = room - strip - (scopes ? 2 : 0);
       viewMost = Math.max(0, all.length - roomRows);
       viewTop = Math.min(viewTop, viewMost);
       const shownRows = all.slice(viewTop, viewTop + roomRows);
       showWhere(chips, all.length, roomRows, w);
       shownRows.forEach((r, i) => {
-        if (r.hits?.length) hitRows.set(barRow + 4 + (scopes ? 2 : 0) + i, r.hits);
+        if (r.hits?.length) hitRows.set(barRow + 2 + strip + (scopes ? 2 : 0) + i, r.hits);
         // A row of a table fills the input with its command; a section's heading opens or runs the section.
-        if (r.command) (focus === GIT_TAB && (view_ || !one.length) ? gitClicks : viewRows).set(barRow + 4 + (scopes ? 2 : 0) + i, r.command);
+        if (r.command) (focus === GIT_TAB && (view_ || !one.length) ? gitClicks : viewRows).set(barRow + 2 + strip + (scopes ? 2 : 0) + i, r.command);
       });
-      const body: Row[] = [...stripRows(chips), ...(scopes ? stripRows(scopes) : []), ...shownRows.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }])];
+      const body: Row[] = [...(embedded ? [] : stripRows(chips)), ...(scopes ? stripRows(scopes) : []), ...shownRows.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }])];
       frame.splice(barRow + 1, room, ...body, ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
       notice(frame);
     }
@@ -925,39 +1093,60 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (tab) {
       const height = frame.length - barRow - 7;
       const running = status.entries.filter((e) => e.state === 'running').map((e) => e.name);
-      const strip = accountStrip(accounts, tab.account, w, !pane.sessionsOpen, order.agents);
+      paneCols = pane.layoutFor(w);
+      const strip = accountStrip(accounts, tab.account, w, !paneCols.nav, order.agents);
       accountHits = strip.hits;
       pane.accounts = accounts;
-      const lines = pane.rows(tab.account, tab.provider, w, height, running, paneBack);
+      const card = pane.drawnCard(tab.account, tab.provider, paneCols.talk);
+      const lines = pane.rows(tab.account, tab.provider, w, height, running, paneBack, card?.rows.length ?? 0);
       // Scrolled past the first line, the count comes back to it, so the way down is as long as the way up.
       paneBack = Math.min(paneBack, pane.mostBack);
-      lines.forEach((l, i) => { if (l.session || l.action) paneRows.set(barRow + 4 + i, { session: l.session, sub: l.sub, action: l.action }); });
-      const tint = (l: string) => (l.startsWith('❯') ? 'green' as const : l.startsWith('●') ? 'cyan' as const : l.startsWith('!') ? 'red' as const : l.startsWith('  ') ? 'darkgray' as const : 'gray' as const);
-      const open = pane.sessionsOpen;
-      const wide = Math.max(20, w - (open ? SIDE + 3 : 1));
+      lines.forEach((l, i) => paneRows.set(barRow + 4 + i, l));
+      const wide = paneCols.talk;
       const said = (l: typeof lines[number]): Row => (l.spans
         ? [...l.spans.map((s) => ({ t: s.t, c: s.c, ...(s.bold && paint(s.t, s.c) !== s.t ? { ansi: `\u001b[1m${paint(s.t, s.c)}` } : {}) })), { t: ' '.repeat(Math.max(0, wide - l.left.length)), c: 'gray' as const }]
-        : [{ t: l.left.padEnd(wide), c: tint(l.left) }]);
-      const beside = (l: typeof lines[number]): Row => {
-        if (!open) return [];
-        const t = l.right.padEnd(SIDE);
-        const c: Color = l.active || l.heading ? 'cyan' : 'darkgray';
-        return [{ t: ' │ ', c: 'darkgray' }, { t, c, ...(l.heading && paint(t, c) !== t ? { ansi: `\u001b[1m${paint(t, c)}` } : {}) }];
+        : [{ t: l.left.padEnd(wide), c: 'gray' as const }]);
+      const cell = (x: typeof lines[number]['nav'], width: number): Row => {
+        const text = (x?.t ?? '').padEnd(width);
+        const color: Color = x?.c ?? 'gray';
+        return [{ t: text, c: color, ...(x?.bold && paint(text, color) !== text ? { ansi: `\u001b[1m${paint(text, color)}` } : {}) }];
       };
-      const body: Row[] = [...stripRows(strip), ...lines.map((l): Row => [...said(l), ...beside(l)])];
+      const bar: Row = [{ t: ' │ ', c: 'darkgray' }];
+      const across = (l: typeof lines[number], talk: Row): Row => [
+        ...(paneCols.nav ? cell(l.nav, paneCols.nav) : []), ...(paneCols.nav && wide ? bar : []), ...(wide ? talk : []), ...(paneCols.info && wide ? bar : []), ...(paneCols.info ? cell(l.info, paneCols.info) : []),
+      ];
+      const body: Row[] = [...stripRows(strip), ...lines.map((l) => across(l, said(l)))];
+      const over = (rows: Row[]) => rows.slice(-lines.length).forEach((r, i, all) => { const at = lines.length - all.length + i; body[at + 2] = across(lines[at]!, r); });
+      if (card) {
+        over(card.rows.map((r): Row => [{ t: r.text.padEnd(wide), c: r.color }]));
+        const left = paneCols.nav ? paneCols.nav + 3 : 0;
+        cardHits = { row: barRow + 4 + lines.length - card.rows.length + card.buttonRow, buttons: card.buttons.map((b) => ({ ...b, from: b.from + left, to: b.to + left })) };
+      }
       // While a command is typed, the ones that fit are listed over the foot of the conversation.
       const menu = [...slashMenu(tab.provider, editor.buffer, pane.reported(tab.account)), ...fileMenu(client.root ?? '.', editor.buffer)];
       if (menu.length) {
         menuAt = Math.min(menuAt, menu.length - 1);
-        const list = menuRows(menu, menuAt, Math.max(20, w - (open ? SIDE + 3 : 1))).slice(0, lines.length);
-        list.forEach((r, i) => { const at = body.length - list.length + i; body[at] = [{ t: r.text.padEnd(wide), c: r.chosen ? 'cyan' : 'darkgray' }, ...beside(lines[at - 2]!)]; });
+        over(menuRows(menu, menuAt, wide).map((r): Row => [{ t: r.text.padEnd(wide), c: r.chosen ? 'cyan' : 'darkgray' }]));
       }
       // What a question offers is read over the foot of the conversation, as the commands are.
-      if (pendingAsk && message.length) message.slice(-lines.length).forEach((m, i, all) => { const at = body.length - all.length + i; body[at] = [{ t: m.slice(0, wide).padEnd(wide), c: 'yellow' }, ...beside(lines[at - 2]!)]; });
+      if (pendingAsk && message.length) over(message.map((m): Row => [{ t: m.slice(0, wide).padEnd(wide), c: 'yellow' }]));
       const current = pane.current(tab.account, tab.provider);
-      const box = inputBox(editor.buffer, w, tab.account, { ...current, activeModel: pane.modelName(tab.account, current) }, running.includes(`agent:${current.id}`), pendingAsk?.q ?? message.at(-1), pane.detailsShown, Boolean(pendingAsk));
+      const box = inputBox(editor.buffer, w, tab.account, { ...current, activeModel: pane.modelName(tab.account, current) }, running.includes(`agent:${current.id}`), pendingAsk?.q ?? message.at(-1), pane.detailsShown, Boolean(pendingAsk), Boolean(card));
       inputColumn = box.column;
       frame.splice(barRow + 1, frame.length, ...body, ...box.rows.map((r): Row => [{ t: r.text, c: r.color }]));
+    }
+    if (embedded && !focus && section === 'overview' && !scrolled) {
+      const room = bodyRoom(frame);
+      const text = said.flatMap((r): Row[] => [[{ t: `$ ${r.line}`, c: 'cyan' }], ...r.lines.flatMap((l) => wrapWords(l, w, '  ')).map((t): Row => [{ t, c: r.state === 'failed' ? 'red' : 'gray' }]), ...(r.state === 'running' ? [[{ t: heading(r), c: 'yellow' }] as Row] : []), []]);
+      if (!text.length) text.push([{ t: 'Type a command, such as: status, start, git status, next', c: 'gray' }], [{ t: 'Ctrl+K in the page searches everything; the pages are in the menu at the left', c: 'darkgray' }]);
+      mostBack = Math.max(0, text.length - room);
+      back = Math.min(back, mostBack);
+      const end = text.length - back;
+      const shown = text.slice(Math.max(0, end - room), end);
+      frame.splice(barRow + 1, room, ...shown, ...Array.from({ length: Math.max(0, room - shown.length) }, (): Row => []));
+      hitRows = new Map();
+      rowProjects = new Map();
+      notice(frame);
     }
     let shellCursor = '';
     // On Windows, node-pty's helper writes an error over the screen when it gives back a terminal whose program has ended.
@@ -968,30 +1157,44 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       const view = console_.view();
       const body: Row[] = view.lines.map((t) => [{ t, c: 'gray' }]);
       frame.splice(barRow + 1, frame.length, ...body, [{ t: 'Ctrl+] goes to the Inbox and keeps the shell; type exit to close it', c: 'darkgray' }]);
-      shellCursor = `\u001b[${barRow + 2 + view.y};${view.x + 1}H`;
+      shellCursor = `\u001b[${barRow + 2 + view.y};${menuCols + view.x + 1}H`;
     }
+    finderHits = new Map();
+    if (finder) {
+      const room = h - barRow - 1;
+      const found = findItems(finder.items, finder.typed);
+      finder.at = Math.max(0, Math.min(finder.at, found.length - 1));
+      const list = finderRows(found, finder.typed, finder.at, w, room);
+      list.forEach((x, i) => { if (x.at !== undefined) finderHits.set(barRow + 2 + i, x.at); });
+      frame.splice(barRow + 1, frame.length, ...list.map((x): Row => x.segs));
+      shellCursor = `\u001b[${barRow + 2};${menuCols + 10 + finder.typed.length}H`;
+    }
+    const menu = menuCols ? placeRows(hereNow()?.place.id ?? null, badges(), Math.max(0, frame.length - head.length)) : [];
+    menuHits = new Map(menu.flatMap((x, i): [number, PlaceId][] => (x.id ? [[head.length + 1 + i, x.id]] : [])));
+    const drawn = (row: Row): string => row.map((x) => x.ansi ?? paint(x.t, x.c)).join('');
     const rows = frame.map((row, index) => {
+      // The header runs over the menu and is not text to select.
+      if (index < head.length) { plainRows.push(''); return drawn(row) + ' '.repeat(Math.max(0, full - row.reduce((n, x) => n + x.t.length, 0))); }
+      const beside = menu.length ? drawn(menu[index - head.length]!.segs) : '';
       let text = '';
       let used = 0;
       const plain = row.map((x) => x.t).join('').slice(0, w).padEnd(w);
       plainRows.push(plain);
-      const marked = anchor && head ? span(index + 1, anchor, head, plain.length) : null;
-      if (marked) return `${plain.slice(0, marked[0])}\u001b[7m${plain.slice(marked[0], marked[1])}\u001b[0m${plain.slice(marked[1])}`;
+      const marked = anchor && end_ ? span(index + 1, anchor, end_, plain.length) : null;
+      if (marked) return `${beside}${plain.slice(0, marked[0])}\u001b[7m${plain.slice(marked[0], marked[1])}\u001b[0m${plain.slice(marked[1])}`;
       for (const seg of row) {
         const t = seg.t.slice(0, Math.max(0, w - used));
         // Cells with colours of their own are used whole; cut short, they fall back to the plain colour.
         text += seg.ansi && t.length === seg.t.length ? seg.ansi : paint(t, seg.c);
         used += t.length;
       }
-      return text + ' '.repeat(Math.max(0, w - used));
+      return beside + text + ' '.repeat(Math.max(0, w - used));
     });
-    let changed = frameDiff(painted, rows);
-    // The image sits over the brand rows, so it is drawn again whenever one of them was rewritten.
-    if (logo && brand.length === 3 && ((graphics.page && changed) || brand.some((_, i) => !painted || painted.length !== rows.length || painted[i] !== rows[i]))) changed += `\u001b[1;2H${logo.image}`;
+    const changed = frameDiff(painted, rows);
     painted = rows;
     // The cursor sits inside the input box, above its closing edge and the line under it.
     if (!tab) inputColumn = inputFrame(editor.buffer, w, inputFor()).column;
-    const cursor = shellCursor ? shellCursor : `\u001b[${h - 2};${inputColumn}H`;
+    const cursor = shellCursor ? shellCursor : `\u001b[${h - 2};${menuCols + inputColumn}H`;
     // Nothing new is not written at all, so a selection the person is making is left alone.
     // Cursor hidden while rows are rewritten, so it does not jump around.
     if (changed || cursor !== placed) stdout.write(`\u001b[?2026h\u001b[?25l${changed}${cursor}\u001b[?25h\u001b[?2026l`);
@@ -1025,9 +1228,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
 
   /** Moves whatever is on show by this many lines: an answer, the list of commands, a conversation or a project's output. */
   const wheel = (by: number) => {
+    if (embedded && !scrolled && !where()) { back = Math.max(0, Math.min(mostBack, back - by)); dirty = true; return; }
     // A sub-tab stops at its last row: the furthest is measured when it is drawn.
     if (!scrolled && ((focus === 'agents' && contextView) || sectionsOf(focus))) { viewTop = Math.max(0, Math.min(viewMost, viewTop + by)); dirty = true; return; }
-    if (!scrolled && focus === HELP_TAB) helpTop = Math.max(0, Math.min(lastOffset(known, helpScope, editor.buffer, logRows() + 2, stdout.columns ?? 100), helpTop + by));
+    if (!scrolled && focus === HELP_TAB) helpTop = Math.max(0, Math.min(lastOffset(known, helpScope, editor.buffer, logRows() + 2, pageCols), helpTop + by));
     else if (!scrolled && agentTab()) paneBack = Math.max(0, Math.min(pane.mostBack, paneBack - by));
     else { scroll(by).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
     dirty = true;
@@ -1110,6 +1314,32 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     message = [said];
   };
 
+  /** What was typed in the message box, on its way to the agent. */
+  const tellAgent = (request: string, to: { account: string; provider: PaneProvider }) => {
+    asked.delete(where());
+    message = [];
+    paneBack = 0;
+    pane.closePeek();
+    busy = true;
+    pane.say(request, to.account, to.provider, client)
+      .then((answer) => { if (answer) message = [answer]; })
+      .catch((err: Error) => { message = [err.message]; })
+      .finally(() => { busy = false; dirty = true; void refresh(); });
+  };
+
+  /** Answers the question on the card, by key or click; `d` opens or folds its details. */
+  const answerCard = (key: CardKey) => {
+    painted = null;
+    dirty = true;
+    if (key === 'd') { pane.toggleCard(); return; }
+    const here = agentTab();
+    if (!here) return;
+    pane.handle(CARD_ANSWERS[key], here.account, here.provider, client, openVendorWindow)
+      .then((answer) => { message = answer ? [answer] : []; })
+      .catch((err: Error) => { message = [err.message]; })
+      .finally(() => { dirty = true; void refresh(); });
+  };
+
   /** `ask <text>` from any tab: the request goes to the main account, and its tab opens on the answer. */
   const askAgent = (request: string) => {
     const to = mainAccount();
@@ -1131,9 +1361,24 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       if (key?.name === 'return' || key?.name === 'enter') { editor.buffer = `!${chosen.command}`; return; }
       if (key?.name === 'escape') return;
     }
-    const click = mouse.take(str, key?.sequence);
-    if (click !== 'no') {
-      if (click && click !== 'more' && !click.release && (click.button === 64 || click.button === 65)) { wheel(click.button === 64 ? -3 : 3); return; }
+    const seen = mouse.take(str, key?.sequence);
+    if (seen !== 'no') {
+      const pressed = seen && seen !== 'more' && seen.button === 0 && !seen.release;
+      if (pressed && finder) { const at = seen.x > menuCols ? finderHits.get(seen.y) : undefined; choose(at === undefined ? undefined : findItems(finder.items, finder.typed)[at]); return; }
+      if (pressed && seen.x <= menuCols && menuHits.has(seen.y)) { anchor = null; end_ = null; goPlace(menuHits.get(seen.y)!); return; }
+      const placeHit = pressed && seen.y === HEADER_ROWS ? placeHits.find((x) => seen.x >= x.from && seen.x <= x.to) : undefined;
+      if (placeHit) { anchor = null; end_ = null; goPlace(placeHit.id); return; }
+      if (pressed && searchLink && seen.y === searchLink.y && seen.x >= searchLink.from && seen.x <= searchLink.to) { openFinder(); return; }
+      // The page counts its columns from its own edge; the header runs over the menu.
+      const click = seen && seen !== 'more' && seen.y > barRow + 1 ? { ...seen, x: Math.max(1, seen.x - menuCols) } : seen;
+      if (click && click !== 'more' && !click.release && (click.button === 64 || click.button === 65)) {
+        if (finder) { finder.at = Math.max(0, finder.at + (click.button === 64 ? -1 : 1)); dirty = true; return; }
+        const over = agentTab() && !scrolled ? paneAt(click.x) : 'talk';
+        if (over !== 'talk') { pane.scrollPane(over, click.button === 64 ? -3 : 3); dirty = true; return; }
+        if (listed && !scrolled) { if (click.x > pageCols * 0.45 && pageCols >= BESIDE_FROM) { listed.c.back = Math.max(0, listed.c.back + (click.button === 64 ? -3 : 3)); dirty = true; } else moveListed(click.button === 64 ? -1 : 1); return; }
+        wheel(click.button === 64 ? -3 : 3);
+        return;
+      }
       if (!click || click === 'more') return;
       if (dragging) {
         if (!click.release && click.button === 32) return;
@@ -1142,30 +1387,26 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         if (click.release) { drop(held, click.x, click.y); return; }
       }
       const grab = (row: string, id: string, at: (x: number, y: number) => string | undefined) => { if (movable(row).includes(id)) dragging = { row, id, x: click.x, y: click.y, at }; };
-      const under = (hits: () => Bar['hits'], rows: number[]) => (x: number, y: number) => (rows.includes(y) ? hits().find((h) => x >= h.from && x <= h.to)?.id : undefined);
+      const under = (hits: () => { id: string; from: number; to: number }[], rows: number[]) => (x: number, y: number) => (rows.includes(y) ? hits().find((h) => x >= h.from && x <= h.to)?.id : undefined);
       if (themeLink && click.y === themeLink.y && click.x >= themeLink.from && click.x <= themeLink.to) {
         if (click.button === 0 && !click.release) switchTheme();
         return;
       }
-      if (webLink && click.y === webLink.y && click.x >= webLink.from && click.x <= webLink.to) {
+      const onUpdate = updateLink && click.y === updateLink.y && click.x >= updateLink.from && click.x <= updateLink.to;
+      if (onUpdate || (webLink && click.y === webLink.y && click.x >= webLink.from && click.x <= webLink.to)) {
         if (click.button === 0 && !click.release) {
           const say = (text: string) => { message = [...message, ...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')].slice(-9); dirty = true; };
           message = [];
-          io.run('ui open', say, async () => '0').catch((err: Error) => say(err.message));
+          io.run(onUpdate ? 'upgrade --check' : 'ui open', say, async () => '0').catch((err: Error) => say(err.message));
         }
-        return;
-      }
-      // The rules above and below the tabs count as the tabs: a near miss on a one line target still switches.
-      if (Math.abs(click.y - barRow) <= 1) {
-        const hit = bar.hits.find((x) => click.x >= x.from && click.x <= x.to);
-        if (hit?.id === MORE_TAB) { if (click.button === 0 && !click.release) { message = [`more tabs: ${bar.rest.map((t) => `${t.title} (${typedFor(t.id)})`).join(', ')}`]; dirty = true; } return; }
-        if (hit && click.button === 0 && !click.release) { anchor = null; head = null; grab('top', hit.id, under(() => bar.hits, [barRow - 1, barRow, barRow + 1])); show(hit.id); }
         return;
       }
       const subHit = !scrolled && (click.y === barRow + 2 || click.y === barRow + 3) ? subHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
       if (subHit && click.button === 0 && !click.release) {
-        grab(sectionsOf(focus) ? focus! : 'projects', subHit.id, under(() => subHits, [barRow + 2, barRow + 3]));
-        if (sectionsOf(focus)) openSection(subHit.id); else show(subHit.id || PROJECTS_TAB);
+        const part = sectionsOf(focus) ? hereNow()?.place.parts.find((x) => x.id === subHit.id) : undefined;
+        if (part) { openPart(part); return; }
+        grab('projects', subHit.id, under(() => subHits, [barRow + 2, barRow + 3]));
+        show(subHit.id || PROJECTS_TAB);
         return;
       }
       // The Git tab's scope strip sits under the section chips: Workspace or one project.
@@ -1185,25 +1426,38 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       }
       const chip = focus === 'agents' && (click.y === barRow + 2 || click.y === barRow + 3) ? accountHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
       if (chip?.id === '+add' && click.button === 0 && !click.release) { offerAccount(); return; }
-      if (chip?.id === '+sessions' && click.button === 0 && !click.release) { pane.setSessions(true); painted = null; dirty = true; return; }
+      if (chip?.id === '+sessions' && click.button === 0 && !click.release) { pane.toggle('nav'); painted = null; dirty = true; return; }
       if (chip && click.button === 0 && !click.release) { grab('agents', chip.id, under(() => accountHits, [barRow + 2, barRow + 3])); showAccount(chip.id); const now = agentTab(); if (now) pane.step(now.account, now.provider, 0); return; }
-      const beside = isProject(focus) && click.x > (stdout.columns ?? 100) - PROJECT_SIDE - 2 ? sideRows.get(click.y) : undefined;
+      const beside = isProject(focus) && click.x > pageCols - PROJECT_SIDE - 1 ? sideRows.get(click.y) : undefined;
       if (beside && click.button === 0 && !click.release) {
         const direct = beside.run && !editor.buffer && !pendingAsk;
         editor.buffer = beside.fill!;
         if (direct) onKey('\r', { name: 'return' }); else { message = ['press Enter to run it, or edit it first']; dirty = true; }
         return;
       }
-      const picked = click.x > (stdout.columns ?? 100) - SIDE - 2 ? paneRows.get(click.y) : undefined;
-      if (picked && click.button === 0 && !click.release) {
+      const onCard = cardHits && click.y === cardHits.row && !scrolled ? cardHits.buttons.find((b) => click.x >= b.from && click.x <= b.to) : undefined;
+      if (onCard && click.button === 0 && !click.release) { answerCard(onCard.key); return; }
+      const onRow = !scrolled ? paneRows.get(click.y) : undefined;
+      const side = paneAt(click.x);
+      if (onRow?.fold !== undefined && side === 'talk' && click.button === 0 && !click.release) { pane.toggleSteps(onRow.fold); painted = null; dirty = true; return; }
+      const picked = side === 'nav' ? onRow?.nav : side === 'info' ? onRow?.info : undefined;
+      if (picked && (picked.session || picked.action) && click.button === 0 && !click.release) {
         const here = agentTab()!;
-        if (picked.action === 'hide') pane.setSessions(false);
-        else if (picked.action === 'new') pane.fresh(here.account, here.provider);
-        else if (picked.action === 'keep') message = [pane.keepSession()];
-        else if (picked.action === 'delete') void pane.remove(pane.current(here.account, here.provider).id, here.account, client).then((t) => { message = [t]; painted = null; dirty = true; }).catch((err: Error) => { message = [err.message]; dirty = true; });
-        else if (picked.action?.startsWith('outside:')) message = [pane.adopt(here.account, here.provider, picked.action.slice(8))];
-        else if (picked.action) pane.fold(picked.action === 'fold-subs' ? 'subs' : picked.action === 'fold-outside' ? 'outside' : picked.action === 'fold-elsewhere' ? 'elsewhere' : 'sessions');
-        else pane.pick(pane.store.list().find((x) => x.id === picked.session)!, picked.sub);
+        const { action } = picked;
+        const chosen = picked.session ? pane.store.list().find((x) => x.id === picked.session) : undefined;
+        if (action === 'new') { pane.fresh(here.account, here.provider); pane.closePeek(); } else if (action === 'close-info') pane.toggle('info');
+        else if (action === 'keep') message = [pane.keepSession()];
+        else if (action === 'delete') void pane.remove(pane.current(here.account, here.provider).id, here.account, client).then((t) => { message = [t]; painted = null; dirty = true; }).catch((err: Error) => { message = [err.message]; dirty = true; });
+        else if (action === 'fold-outside') pane.fold('outside');
+        else if (action?.startsWith('outside:')) {
+          const to = accounts.find((a) => a.id === picked.account) ?? { id: here.account, provider: here.provider };
+          message = [pane.adopt(to.id, to.provider as PaneProvider, action.slice(8))];
+          if (to.id !== here.account) showAccount(to.id);
+          pane.closePeek();
+        } else if (action?.startsWith('diff:')) { if (!editor.buffer && !busy) { pane.closePeek(); editor.buffer = `/diff ${action.slice(5)}`; onKey('\r', { name: 'return' }); } } else if (chosen) {
+          pane.pick(chosen, picked.sub);
+          if (chosen.account !== here.account) showAccount(chosen.account);
+        }
         paneBack = 0;
         painted = null;
         dirty = true;
@@ -1211,7 +1465,15 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       }
       // A button or a row's action: it runs at once, or waits in the input where it changes or removes something.
       const button = !scrolled ? hitRows.get(click.y)?.find((h) => click.x >= h.from && click.x <= h.to) : undefined;
+      if (button?.command.startsWith('pick:') && click.button === 0 && !click.release) {
+        // A click chooses; a click on the chosen one does what Enter does.
+        const id = button.command.slice(5);
+        if (listed && listed.c.id === id && listed.c.picked) actOn(keysNow(listed.l, listed.c)[0]!);
+        else if (listed) { Object.assign(listed.c, { id, back: 0, picked: true }); dirty = true; }
+        return;
+      }
       if (button && click.button === 0 && !click.release) {
+        if (button.command.startsWith('open:')) { openSection(button.command.slice(5)); return; }
         const direct = button.run && !editor.buffer && !pendingAsk;
         editor.buffer = button.command;
         if (direct) onKey('\r', { name: 'return' }); else { message = ['press Enter to run it, or edit it first']; dirty = true; }
@@ -1226,10 +1488,21 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       const section_ = !scrolled && sectionsOf(focus) ? viewRows.get(click.y) : undefined;
       if (section_ && click.button === 0 && !click.release) {
         // From the overview a click opens the section; inside it, a click runs it again.
-        if (picked_.get(focus!)) void runSection(section_); else openSection(section_);
+        if (openOn(focus!)) void runSection(section_); else openSection(section_);
         return;
       }
       select(click);
+      return;
+    }
+    if (finder) {
+      const found = findItems(finder.items, finder.typed);
+      if (key?.name === 'escape' || (key?.ctrl && (key.name === 'k' || key.name === 'c'))) choose(undefined);
+      else if (key?.name === 'return' || key?.name === 'enter') { if (found.length) choose(found[finder.at]); }
+      else if (key?.name === 'up' || key?.name === 'down') finder.at = found.length ? (finder.at + (key.name === 'up' ? found.length - 1 : 1)) % found.length : 0;
+      else if (key?.name === 'pageup' || key?.name === 'pagedown') finder.at = Math.max(0, Math.min(found.length - 1, finder.at + (key.name === 'pageup' ? -10 : 10)));
+      else if (key?.name === 'backspace') { finder.typed = finder.typed.slice(0, -1); finder.at = 0; }
+      else if (str && str >= ' ' && !key?.ctrl && !key?.meta) { finder.typed += str; finder.at = 0; }
+      dirty = true;
       return;
     }
     const typingInto = !scrolled && !pendingAsk && focus?.startsWith('$') ? consoles.get(focus) : undefined;
@@ -1238,6 +1511,16 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       if (data === '\u001d') show('');
       else typingInto.write(data);
       return;
+    }
+    if (key?.ctrl && key.name === 'k' && !pendingAsk) { openFinder(); return; }
+    if (str === '?' && !editor.buffer && !pendingAsk && !agentTab()) { editor.buffer = 'help keys'; onKey('\r', { name: 'return' }); return; }
+    // On a screen that lists things the arrows choose, Enter does the first action and Alt with a letter does the others.
+    if (listed && !pendingAsk && !scrolled && !key?.ctrl && (!editor.buffer || editor.buffer.startsWith('/'))) {
+      if (!key?.meta && (key?.name === 'up' || key?.name === 'down')) { moveListed(key.name === 'up' ? -1 : 1); return; }
+      if (!key?.meta && (key?.name === 'pageup' || key?.name === 'pagedown')) { listed.c.back = Math.max(0, listed.c.back + (key.name === 'pageup' ? -10 : 10)); dirty = true; return; }
+      if (key?.name === 'escape' && editor.buffer) { editor.buffer = ''; dirty = true; return; }
+      const act = key?.name === 'return' || key?.name === 'enter' ? keysNow(listed.l, listed.c)[0] : key?.meta ? keysNow(listed.l, listed.c).find((a) => a.key === key.name) : undefined;
+      if (act) { actOn(act); return; }
     }
     // While an answer or a list is on show and nothing is typed, the arrows move it instead of recalling history.
     const arrow = key?.name === 'up' ? -1 : key?.name === 'down' ? 1 : 0;
@@ -1258,6 +1541,8 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       return;
     }
     const here = scrolled ? null : agentTab();
+    if (here && cardHits && !editor.buffer && !pendingAsk && !key?.ctrl && !key?.meta && pane.cardTakes(here.account, here.provider, str?.toLowerCase())) { answerCard(str!.toLowerCase() as CardKey); return; }
+    if (here && key?.name === 'escape' && !editor.buffer && !pendingAsk && pane.closePeek()) { painted = null; dirty = true; return; }
     if (here && (key?.name === 'pageup' || key?.name === 'pagedown' || key?.name === 'end')) {
       paneBack = key.name === 'end' ? 0 : Math.max(0, Math.min(pane.mostBack, paneBack + (key.name === 'pageup' ? logRows() : -logRows())));
       painted = null;
@@ -1271,13 +1556,16 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (offered.length && key?.name === 'tab') { editor.buffer = `${offered[Math.min(menuAt, offered.length - 1)]!.name} `; menuAt = 0; dirty = true; return; }
     // Enter on a half typed command completes it first; a finished one runs.
     if (offered.length && (key?.name === 'return' || key?.name === 'enter') && !offered.some((c) => c.name === editor.buffer)) { const chosen = offered[Math.min(menuAt, offered.length - 1)]!.name; editor.buffer = VALUED.includes(chosen) ? `${chosen} ` : chosen; menuAt = 0; dirty = true; return; }
-    if (here && key?.meta && key.name === 's') { pane.setSessions(!pane.sessionsOpen); painted = null; dirty = true; return; }
-    if (here && key?.meta && (key.name === 'up' || key.name === 'down')) { pane.step(here.account, here.provider, key.name === 'up' ? -1 : 1); painted = null; dirty = true; return; }
+    if (here && key?.meta && key.name === 's') { pane.toggle('nav'); painted = null; dirty = true; return; }
+    if (here && key?.meta && key.name === 'i') { pane.toggle('info'); painted = null; dirty = true; return; }
+    if (here && key?.meta && key.name === 't') { pane.toggleSteps(); painted = null; dirty = true; return; }
+    if (here && key?.meta && (key.name === 'up' || key.name === 'down')) { const to = pane.step(here.account, here.provider, key.name === 'up' ? -1 : 1); if (to.account !== here.account) showAccount(to.account); paneBack = 0; painted = null; dirty = true; return; }
     if (focus === 'agents' && key?.meta && (key.name === 'left' || key.name === 'right')) { switchAccount(key.name === 'right' ? 1 : -1); return; }
-    // On a screen with sub-tabs, Alt+Left and Alt+Right step through them, Overview first, as a click on them would.
+    // Alt+Left and Alt+Right step through the parts of a place, as a click on them would.
     if (sectionsOf(focus) && !scrolled && key?.meta && (key.name === 'left' || key.name === 'right')) {
-      const ids = ['', ...sectionRow(focus!).map((x) => x.command)];
-      openSection(ids[(Math.max(0, ids.indexOf(picked_.get(focus!) ?? '')) + (key.name === 'right' ? 1 : ids.length - 1)) % ids.length]!);
+      const at = hereNow()!;
+      const parts = at.place.parts;
+      openPart(parts[(parts.indexOf(at.part) + (key.name === 'right' ? 1 : parts.length - 1)) % parts.length]!);
       return;
     }
     if (isProject(focus) && key?.meta && (key.name === 'left' || key.name === 'right')) {
@@ -1285,21 +1573,21 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       show(ids[(ids.indexOf(focus!) + (key.name === 'right' ? 1 : ids.length - 1)) % ids.length]!);
       return;
     }
-    if ((focus === HELP_TAB || sectionsOf(focus)) && !scrolled && (key?.name === 'pageup' || key?.name === 'pagedown')) { wheel(key.name === 'pageup' ? -logRows() : logRows()); return; }
-    // Alt+1 to Alt+4 open the first screen of an area; Ctrl+Left and Ctrl+Right move along the bar.
-    const next = tabKey((key?.meta ? areaFirst() : tabs()).map((t) => t.id), activeTab(), key);
-    if (next !== null) { show(next); return; }
+    if ((focus === HELP_TAB || sectionsOf(focus) || (embedded && !where())) && !scrolled && (key?.name === 'pageup' || key?.name === 'pagedown')) { wheel(key.name === 'pageup' ? -logRows() : logRows()); return; }
+    // Alt+1 to Alt+7 open a place; Ctrl+Left and Ctrl+Right move along the menu.
+    const next = tabKey([...PLACE_IDS], hereNow()?.place.id ?? 'inbox', key) as PlaceId | null;
+    if (next !== null) { goPlace(next); return; }
     const paged = key?.name === 'pageup' ? -logRows() : key?.name === 'pagedown' ? logRows() : key?.name === 'home' ? 'oldest' as const : key?.name === 'end' || (key?.name === 'escape' && scrolled) ? 'follow' as const : null;
     if (paged !== null) { scroll(paged).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
-    if (key?.name === 'escape' && anchor) { anchor = null; head = null; painted = null; dirty = true; return; }
+    if (key?.name === 'escape' && anchor) { anchor = null; end_ = null; painted = null; dirty = true; return; }
     // Ctrl+L draws the whole screen again, as terminals expect; the web asks for it when a page reconnects.
     if (key?.ctrl && key.name === 'l') { onResize(); return; }
     // Escape closes the nearest thing first: an open command or file list in an agent tab, before the tab itself.
     if (key?.name === 'escape' && !pendingAsk && agentTab() && editor.buffer && /^[/@]/.test(editor.buffer)) { editor.buffer = ''; menuAt = 0; dirty = true; return; }
     if (key?.name === 'escape') {
       if (pendingAsk) { const a = pendingAsk; pendingAsk = null; a.resolve('0'); }
-      else if (focus || section !== 'overview') show('');
-      else if (!busy) leave('leave');
+      else if (scrolled || focus || section !== 'overview') show('');
+      else if (!busy && !embedded) leave('leave');
       return;
     }
     if (key?.ctrl && key.name === 'c') {
@@ -1307,7 +1595,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       const job = runningShell();
       if (editor.buffer) editor.buffer = '';
       else if (job) client.call('stop', { names: [job.name] }).then(() => { message = [`stopped ${job.name}`]; return refresh(); }).catch((err: Error) => { message = [err.message]; dirty = true; });
-      else if (!busy) leave('leave');
+      else if (!busy && !embedded) leave('leave');
       dirty = true;
       return;
     }
@@ -1315,7 +1603,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (key?.name === 'f3') { find(sought, key.shift ? 1 : -1).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
     if (key?.name === 'return' || key?.name === 'enter') {
       const typed = pendingAsk ? editor.buffer : editor.submit();
-      const line = pendingAsk ? typed : bare(typed);
+      let line = pendingAsk ? typed : bare(typed);
       editor.buffer = '';
       dirty = true;
       // Neither an answer, a command nor a message to an agent.
@@ -1323,12 +1611,23 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       if (pendingAsk) { const a = pendingAsk; pendingAsk = null; a.resolve(line); return; }
       if (!line.trim()) return;
       // Moving between tabs is always possible; anything else waits its turn and stays typed, so it is not lost.
-      if (busy && !/^(tab|home|focus|help)\b/.test(line.trim())) { editor.buffer = typed; message = [`not sent yet: ${[...asked.values()].find((r) => r.state === 'running')?.line ?? 'the last command'} is still running; press Enter again when it finishes`]; return; }
-      if (!pendingAsk && ['clear', 'cls'].includes(line.trim())) { clearView(); return; }
+      if (busy && !/^\/{0,2}(tab|home|focus|help)\b/.test(line.trim())) { editor.buffer = typed; message = [`not sent yet: ${[...asked.values()].find((r) => r.state === 'running')?.line ?? 'the last command'} is still running; press Enter again when it finishes`]; return; }
+      // On an agent's tab the box talks to the agent; a command starts with `/`, or comes from Ctrl+K.
+      const talking = agentTab();
+      let forPane = false;
+      if (talking) {
+        const now = pane.current(talking.account, talking.provider);
+        const to = boxLine(typed, talking.provider, pane.reported(talking.account), knownVerbs, { running: pane.isLive(talking.account, talking.provider), asked: cardHits !== null, answering: pane.busy(now.id, status?.entries.filter((e) => e.state === 'running').map((e) => e.name) ?? []) });
+        if (to.to === 'agent') { tellAgent(to.line, talking); return; }
+        forPane = to.to === 'pane';
+        line = to.line;
+      }
+      if (!line.trim()) return;
+      if (!forPane && ['clear', 'cls'].includes(line.trim())) { clearView(); return; }
       const [verb, name] = line.trim().split(/\s+/);
       countUse(line, known);
       // `help keys` answers with the keys, like outside the deck; the other forms open the Help screen.
-      if ((verb === 'help' || verb === '?') && name !== 'keys' && name !== 'tabs') { showHelp(name); return; }
+      if (!forPane && (verb === 'help' || verb === '?') && !['keys', 'tabs', 'about'].includes(name ?? '')) { showHelp(name); return; }
       if (verb === 'tab' && name === 'move') { moveTab(line.trim().split(/\s+/).slice(2)); return; }
       if (verb === 'tab' && name === 'reset' && !isProject('reset')) { keepOrder({}, ['tabs are back in their usual order']); return; }
       if ((verb === 'tab' || verb === 'focus') && name === 'projects') { show(PROJECTS_TAB); return; }
@@ -1392,17 +1691,28 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         scopeGit(slug ?? '');
         return;
       }
-      if ((verb === 'tab' || verb === 'focus') && (name === 'work' || name === 'quality' || name === 'help')) { show(name === 'work' ? WORK_TAB : name === 'quality' ? QUALITY_TAB : HELP_TAB); return; }
-      if ((verb === 'tab' || verb === 'focus') && (name === 'roles' || name === 'settings')) { show(name === 'roles' ? ROLES_TAB : SETTINGS_TAB); return; }
+      if ((verb === 'tab' || verb === 'focus') && name === 'help') { show(HELP_TAB); return; }
+      if ((verb === 'tab' || verb === 'focus') && name) {
+        // A place by its name, with one of its parts or not; then the names the parts went by before.
+        const place = PLACES.find((p) => p.id === name);
+        const named = (list: readonly Part[], word: string) => list.find((x) => x.id === word || x.title.toLowerCase() === word);
+        const older: Record<string, string> = { quality: 'checks', roles: 'assistants', map: 'tasks' };
+        const word = older[name] ?? name;
+        const part = place ? (slug ? named(place.parts, slug.toLowerCase()) : undefined) : isProject(name) ? undefined : named(PLACES.flatMap((p) => p.parts), word);
+        if (part) { openPart(part); return; }
+        if (place && slug) { message = [`${place.title} has no part '${slug}'   parts: ${place.parts.map((x) => x.id).join(', ')}`]; return; }
+        if (place) { goPlace(place.id); return; }
+      }
       if ((verb === 'tab' || verb === 'focus') && (name === 'context' || name === 'history')) { show('agents'); showAccount(name === 'context' ? CONTEXT : HISTORY); return; }
       // On its own tab a section's command fills its section.
       const own = sectionsOf(focus)?.find((x) => x.command === line.trim());
       if (own) { openSection(own.command); void runSection(own.command); return; }
       // Projects and commands are top tabs; their old section names still lead there.
       if (verb === 'home') { show(''); return; }
+      if (verb === 'tab' && name && /^[1-7]$/.test(name)) { goPlace(PLACE_IDS[Number(name) - 1]!); return; }
       if (verb === 'focus' || verb === 'tab') {
         // `tab web`, `focus web`; a position on the bar works too.
-        const wanted = !name || name === 'home' || name === 'inbox' ? '' : /^\d$/.test(name) ? areaFirst()[Number(name) - 1]?.id : status?.projects.find((p) => p.name === name)?.name;
+        const wanted = !name || name === 'home' || name === 'inbox' ? '' : status?.projects.find((p) => p.name === name)?.name;
         if (wanted === undefined) message = [`no tab or project '${name}'   projects: ${status?.projects.map((p) => p.name).join(', ') ?? ''}`];
         else show(wanted);
         return;
@@ -1411,6 +1721,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       let origin = where();
       const mine: Said = { line: line.trim(), lines: [], state: 'running', since: Date.now() };
       asked.set(origin, mine);
+      if (embedded && !origin) { said.push(mine); if (said.length > 100) said.shift(); }
       present(mine);
       // Colour codes would show as stray characters here. What is said belongs to the tab the command was typed on.
       const out = (text: string) => {
@@ -1431,7 +1742,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       }
       // `stop web` typed in an agent's tab is a command for the project, not a message for the agent.
       const [lead = '', named = ''] = line.trim().split(/\s+/);
-      const aboutProject = /^(start|stop|restart|rebuild|logs|free|debug)$/.test(lead) && (named === 'all' || isProject(named));
+      const aboutProject = !talking && /^(start|stop|restart|rebuild|logs|free|debug)$/.test(lead) && (named === 'all' || isProject(named));
       const inAgent = aboutProject ? null : agentTab();
       if (inAgent) {
         // The conversation records what is asked here, so no separate heading is kept.
@@ -1446,7 +1757,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         };
         const here = (text: string) => { held.push(...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')); if (where() === origin) message = held.slice(-1); dirty = true; };
         const asking = (q: string) => { keep(); return ask(q); };
-        pane.handle(line, inAgent.account, inAgent.provider, client, openVendorWindow).then(async (answer) => {
+        (forPane ? pane.handle(line, inAgent.account, inAgent.provider, client, openVendorWindow) : Promise.resolve(null)).then(async (answer) => {
           if (answer === null) { const r = await io.run(line, here, asking); if (r === 'quit') leave('quit'); return; }
           if (where() === origin) { show('agents'); message = []; }
           // A setting answered on the spot is written into the conversation, so it is seen to have happened.
@@ -1507,11 +1818,6 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   emitKeypressEvents(stdin, { escapeCodeTimeout: 50 } as never);
   if (stdin.isTTY) stdin.setRawMode(true);
   stdin.resume();
-  const graphics = stdin.isTTY ? await graphicsOnce() : await askGraphics();
-  if (stdin.isTTY) stdin.setRawMode(true);
-  stdin.resume();
-  if (graphics.page) logo = { columns: PAGE_COLUMNS, image: pageMark(1, 2) };
-  else if (graphics.sixel) logo = pickImage(SIXELS, graphics.cell);
   stdin.on('keypress', keys.take);
   process.once('exit', restore);
   process.on('uncaughtExceptionMonitor', crashed);
@@ -1533,7 +1839,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   // A tick is skipped while the last is still reading, so a slow disk or repository cannot pile them up.
   timer = setInterval(() => {
     // A shown runs list with a run still going is read again, so the run is followed as it moves.
-    const runsShown = (focus === 'agents' && usageView) || (focus === WORK_TAB && picked_.get(WORK_TAB) === 'runs');
+    const runsShown = (focus === 'agents' && usageView) || (focus === WORK_TAB && openOn(WORK_TAB) === 'runs');
     if (runsShown && shouldFollow(answers.get('runs'), Date.now())) void runSection('runs');
     if (refreshing) return;
     refreshing = true;

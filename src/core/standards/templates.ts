@@ -26,6 +26,7 @@ export function renderTemplates(o: StandardsOptions, projects: { name: string; d
     add({ path: `${R}/git-workflow.md`, pack: 'core', what: 'commits, branches, pushes', covers: [`${R}/git.md`, `${R}/branching.md`], content: gitWorkflow(o) });
     add({ path: `${R}/writing-style.md`, pack: 'core', what: 'plain writing and honest status', covers: [`${R}/plain-writing.md`, `${R}/writing-docs.md`, `${R}/writing.md`], content: writingStyle() });
     add({ path: `${R}/code-quality.md`, pack: 'core', what: 'code standards that apply to every change', covers: [`${R}/engineering-standards.md`, `${R}/code-comments.md`, `${R}/conventions.md`], content: codeQuality() });
+    add({ path: `${R}/validation-policy.md`, pack: 'core', what: 'which checks to run when, for every coding agent', covers: [`${R}/testing.md`, `${R}/validation.md`], content: validationPolicy(o) });
     if (o.forbidAgentSignatures) {
       add({ path: `${R}/no-agent-signatures.md`, pack: 'core', what: 'no agent attribution in commits, pull requests or files', covers: [`${R}/refuse-agent-signature.md`], content: noSignatures() });
     }
@@ -72,10 +73,10 @@ export function renderTemplates(o: StandardsOptions, projects: { name: string; d
   if (has('git-hooks')) {
     add({ path: '.githooks/pre-commit', pack: 'git-hooks', what: 'runs the fast checks on staged files', executable: true, content: gitHook(o, 'pre-commit') });
     add({ path: '.githooks/commit-msg', pack: 'git-hooks', what: 'checks the commit message', executable: true, content: gitHook(o, 'commit-msg') });
-    add({ path: '.githooks/pre-push', pack: 'git-hooks', what: 'runs the pull-request checks before a push', executable: true, content: gitHook(o, 'pre-push') });
+    add({ path: '.githooks/pre-push', pack: 'git-hooks', what: 'runs the checks and the tests the branch reaches before a push', executable: true, content: gitHook(o, 'pre-push') });
   }
   if (has('ci')) {
-    add({ path: '.github/workflows/onecrew-checks.yml', pack: 'ci', what: 'runs your configured checks on every pull request', covers: ['.github/workflows/ci.yml'], content: ciWorkflow(o) });
+    add({ path: '.github/workflows/onecrew-checks.yml', pack: 'ci', what: 'runs the checks of the projects a change can affect, and every project nightly', covers: ['.github/workflows/ci.yml'], content: ciWorkflow(o) });
   }
   // The other agents' maps name every rule file, so they are written once the whole kit is known.
   for (const t of out) {
@@ -267,6 +268,33 @@ Enforced by: \`steps\` (your format, lint, type and test commands in \`.onecrew/
 `;
 }
 
+function validationPolicy(o: StandardsOptions): string {
+  const c = o.onecrewCommand;
+  return `
+# Validation Policy
+
+Binds every coding agent: only the tests a change can affect, at every step. Every test runs nightly and before a release, never per change.
+
+| When | Run |
+| --- | --- |
+| After an edit | The one test that proves it |
+| A task is finished, or a commit | \`${c} standards check\` and \`${c} tests --changed\`: the tests the change reaches |
+| Before a push or a pull request | \`${c} standards check --affected\`: the same for the whole branch |
+| A pull request, and a merge to \`${o.baseBranch}\` | CI: what the change can affect |
+| Nightly, and before a release | \`${c} standards check --tier full\` and \`${c} tests --all\`: every suite and build |
+
+- Look first: \`${c} tests select\` shows what a change reaches, why, and how long it took before. It runs nothing.
+- Never run a whole suite after each edit, or repeat one on unchanged files: a pass is reused, and says so.
+- A small fix after a long run repeats only what it reaches: \`${c} tests --changed\` again.
+- \`${c} tests report\` names slow, flaky and failing tests, and tests the choice missed. Fix them. Slow or never failed is no reason to remove a test.
+- Never run the full tier for one change. \`--changed\` runs a project's whole suite by itself where a miss costs most: sign-in, permissions, migrations, dependencies, test set-up and CI.
+- Report what ran, was reused, was skipped and failed. Reused, skipped or partial is never "passed".
+- Never skip, delete, loosen or retry a test to get a pass. Fix a slow or flaky test at its cause.
+
+Enforced by: the git hooks and, in Claude Code, the \`verify-commit\` hook, which refuses \`--no-verify\` and a whole suite run by hand once it is known to take over a minute. The rest is \`UNENFORCED\`: review.
+`;
+}
+
 function noSignatures(): string {
   return `
 # No Agent Signatures
@@ -312,7 +340,7 @@ The map for Claude Code. Rules live in \`.claude/rules/\`; this file says where 
 ${table}
 ## Checks
 
-\`onecrew standards check\` runs the checks; \`onecrew standards check --tier full\` adds your tests and builds. Hooks, git hooks and CI all run the same command. Never skip, disable or loosen a check to pass: fix the cause.
+\`onecrew standards check\` runs the checks; \`onecrew standards check --affected\` adds the tests your branch reaches, \`--tier full\` every test and build. Hooks, git hooks and CI all run the same command. Never skip, disable or loosen a check to pass: fix the cause.
 
 ## Where things go
 
@@ -348,7 +376,7 @@ Precedence: the developer's explicit instruction (process defaults only), then t
 ${skills.length ? `\n## Procedures\n\nStep-by-step procedures for common tasks are in \`.claude/skills/<name>/SKILL.md\`. Read the one whose description matches the task.\n` : ''}${table}
 ## Checks
 
-\`onecrew standards check\` runs the checks; \`onecrew standards check --tier full\` adds your tests and builds. Git hooks and CI run the same command. Never skip, disable or loosen a check to pass: fix the cause.
+\`onecrew standards check\` runs the checks; \`onecrew standards check --affected\` adds the tests your branch reaches, \`--tier full\` every test and build. Git hooks and CI run the same command. Never skip, disable or loosen a check to pass: fix the cause.
 
 Set \`ONECREW_AGENT=${who === 'gemini' ? 'gemini-cli' : 'codex'}\` in the environment so work-map claims and handoffs show who did the work.
 
@@ -446,7 +474,7 @@ The lifecycle of a change in ${o.project}.
 1. **Understand.** Read the request and the code it touches. Questions get answers, not edits.
 2. **Options.** Name the realistic options with their trade-offs.
 ${o.approvalGate ? '3. **Approval.** The change is proposed and approved before files are edited (the developer can say "implement" to override).\n' : '3. **Decide.** Pick the smallest complete option.\n'}4. **Implement.** The smallest complete change, with its test.
-5. **Verify.** \`onecrew standards check\`; \`--tier full\` for tests and builds. Report what was and was not verified.
+5. **Verify.** \`onecrew standards check --affected\`: the checks, and the tests the change reaches. Report what was and was not verified.
 6. **Record.** A change record in \`.changes/\`; a decision log line or ADR if something was settled; update the docs that describe the changed behavior.
 7. **Hand back.** List every file created, moved or deleted.
 `;
@@ -606,11 +634,11 @@ ${o.approvalGate ? '4. **Approval.** Stop and wait. An explicit "implement" or "
 5. Promote durable knowledge: a settled choice into \`.docs/decision-log.md\` or an ADR, a behavior change into the doc that describes it.
 6. Use the record as the pull request description.`), 'writing the change record when a task closes'],
   ['testing-guidance', () => skill('testing-guidance', 'Choose and run the cheapest reliable verification that proves a change, and report what remains unverified.', `
-1. Find the narrowest test that covers the change; run it first.
+1. Find the narrowest test that covers the change; run it first. \`onecrew tests select\` lists the tests a change reaches.
 2. If none exists, write the test that fails without the change, watch it fail, then make it pass.
-3. Run \`onecrew standards check\`; then \`--tier full\` before handing back anything that crosses modules.
+3. Run \`onecrew tests --changed\` when a task is finished. Every test runs nightly and before a release. Which level when: \`.claude/rules/validation-policy.md\`.
 4. A flaky result is reported as flaky with every attempt, never re-run until green.
-5. Report: what ran, what passed, what was skipped and why. A skipped check is not a passed check.`), 'choosing and reporting verification honestly'],
+5. Report: what ran, what was reused from an earlier pass, what was skipped and why. A skipped or reused check is not a new pass.`), 'choosing and reporting verification honestly'],
   ['search-first', () => skill('search-first', 'Find the passages that answer a question with onecrew search before reading files. Use when you need to know where something is decided, built or written down.', `
 1. Ask first: \`onecrew search "<the question in plain words>"\`. Read the passages it returns, starting with the first, before opening other files.
 2. Use plain words for names in code: \`discover services\` finds \`discoverServices\`.
@@ -681,7 +709,7 @@ function gitHook(o: StandardsOptions, hook: 'pre-commit' | 'commit-msg' | 'pre-p
     ? `${o.onecrewCommand} standards check --tier fast --staged`
     : hook === 'commit-msg'
       ? `${o.onecrewCommand} standards check --tier message --staged --message-file "$1"`
-      : `${o.onecrewCommand} standards check --tier pr`;
+      : `${o.onecrewCommand} standards check --affected`;
   return `#!/bin/sh
 # Installed by onecrew: the same checks the agent hooks and CI run. Edit freely; onecrew will not overwrite it.
 if [ -n "$ONECREW_SKIP_LOCAL_CHECKS" ]; then
@@ -693,25 +721,123 @@ exec ${run}
 `;
 }
 
+/** What a project's job needs before its commands: only what the commands themselves show, with the dependency cache of that tool. */
+function ciSetup(dir: string, commands: string[]): string[] {
+  const at = (f: string): string => (dir ? `${dir}/${f}` : f);
+  const uses = (tool: string): boolean => commands.some((c) => new RegExp(`(^|[\\s;&|])(${tool})(\\s|$)`).test(c));
+  const out: string[] = [];
+  if (uses('npm|npx|node')) {
+    const lock = `hashFiles('${at('package-lock.json')}') != ''`;
+    out.push('      - uses: actions/setup-node@v4', '        with:', '          node-version: lts/*', `          cache: \${{ ${lock} && 'npm' || '' }}`, `          cache-dependency-path: ${at('package-lock.json')}`,
+      `      - if: \${{ ${lock} }}`, ...(dir ? [`        working-directory: ${dir}`] : []), '        run: npm ci');
+  }
+  if (uses('uv')) out.push('      - uses: astral-sh/setup-uv@v6', '        with:', '          enable-cache: true', `          cache-dependency-glob: ${at('uv.lock')}`);
+  if (uses('go')) out.push('      - uses: actions/setup-go@v5', '        with:', `          go-version-file: ${at('go.mod')}`, `          cache-dependency-path: ${at('go.sum')}`);
+  return out;
+}
+
 function ciWorkflow(o: StandardsOptions): string {
   const steps = o.steps.pr.length ? o.steps.pr : o.steps.full;
-  const runs = steps.length
-    ? steps.map((s) => `      - name: ${s.id}\n${s.dir ? `        working-directory: ${s.dir}\n` : ''}        run: ${s.command}`).join('\n')
-    : '      - name: Add your checks\n        run: echo "No steps configured: run onecrew standards set to add format, lint, type and test commands" && exit 1';
-  return `# Installed by onecrew. Runs the checks configured in .onecrew/standards.json (steps.pr) on every pull request.
-# It runs your commands directly, so CI does not need onecrew installed. Add setup steps for your toolchain before the checks.
+  const head = `# Installed by onecrew. Runs the checks configured in .onecrew/standards.json (steps.pr), one job a project: on a pull
+# request and a push the projects the change can affect, and every project nightly and by hand.
+# It runs your commands directly, so CI does not need onecrew installed. Add setup steps for a toolchain it does not set up.
+# GitHub runs a schedule only from the file on the default branch.
 name: checks
 on:
   pull_request:
   push:
     branches: [${o.baseBranch}]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+# A newer push to a pull request ends the run it replaces; the runs of ${o.baseBranch} are alone in their group and all finish.
+concurrency:
+  group: checks-\${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
+`;
+  if (!steps.length) {
+    return `${head}  checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-${runs}
+      - name: Add your checks
+        run: echo "No steps configured: run onecrew standards set to add format, lint, type and test commands" && exit 1
+`;
+  }
+  const dirs = [...new Set(steps.map((s) => s.dir ?? ''))];
+  const ids = new Map<string, string>();
+  for (const d of dirs) {
+    const name = `project-${d.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'root'}`;
+    let id = name;
+    for (let i = 2; [...ids.values()].includes(id); i++) id = `${name}-${i}`;
+    ids.set(d, id);
+  }
+  // A project's folder is known; what the root's own commands read is not, so they always run.
+  const chosen = dirs.length > 1 ? dirs.filter(Boolean) : [];
+  const checkout = ['      - uses: actions/checkout@v4', '        with:', '          fetch-depth: 0', `          ref: \${{ github.event_name == 'schedule' && '${o.baseBranch}' || '' }}`];
+  const jobs = dirs.map((d) => {
+    const own = steps.filter((s) => (s.dir ?? '') === d);
+    return [`  ${ids.get(d)}:`, `    name: ${d || 'repository'}`, ...(chosen.includes(d) ? ['    needs: changes', `    if: needs.changes.outputs.${ids.get(d)} == '1'`] : []), '    runs-on: ubuntu-latest', '    steps:', ...checkout,
+      ...ciSetup(d, own.map((s) => s.command)),
+      ...own.flatMap((s) => [`      - name: ${s.id}`, ...(d ? [`        working-directory: ${d}`] : []), `        run: ${s.command}`])].join('\n');
+  }).join('\n');
+  const names = [...(chosen.length ? ['changes'] : []), ...ids.values()];
+  const bad = chosen.length
+    ? "needs.changes.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"
+    : "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')";
+  return `${head}${chosen.length ? ciChanges(chosen.map((d) => ({ dir: d, id: ids.get(d)! })), checkout) : ''}${jobs}
+  # The one check to require before merging: it fails when a project failed or was canceled${chosen.length ? '. One the change cannot affect is skipped' : ' or did not run'}.
+  checks:
+    if: always()
+    needs: [${names.join(', ')}]
+    runs-on: ubuntu-latest
+    steps:
+      - if: \${{ ${bad} }}
+        run: exit 1
+`;
+}
+
+/** The job that picks the projects a change can affect. Any doubt picks all of them. */
+function ciChanges(projects: { dir: string; id: string }[], checkout: string[]): string {
+  const sh = (x: string): string => `'${x.replace(/'/g, "'\\''")}'`;
+  return `  # A project runs when a file in it changed, or when it names the folder of one that did. A file outside every project,
+  # other than a document, runs all of them; so do the nightly run and a change that cannot be measured.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+${projects.map((p) => `      ${p.id}: \${{ steps.pick.outputs.${p.id} }}`).join('\n')}
+    steps:
+${checkout.join('\n')}
+      - id: pick
+        env:
+          EVENT: \${{ github.event_name }}
+          BASE: \${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          dirs=(${projects.map((p) => sh(p.dir)).join(' ')})
+          all=0
+          files=
+          case "$EVENT" in
+            pull_request|push) files=$(git -c core.quotepath=off diff --name-only --no-renames "$BASE...HEAD") || all=1 ;;
+            *) all=1 ;;
+          esac
+          changed=()
+          while IFS= read -r file; do
+            if [ -z "$file" ]; then continue; fi
+            inside=0
+            for dir in "\${dirs[@]}"; do
+              case "$file" in "$dir"/*) inside=1; changed+=("$dir") ;; esac
+            done
+            case "$file" in *.md) ;; *) if [ "$inside" = 0 ]; then all=1; fi ;; esac
+          done <<< "$files"
+          pick() {
+            run=$all
+            for dir in "\${changed[@]}"; do
+              if [ "$dir" = "$2" ] || git grep -qwF -e "\${dir##*/}" -- ":(literal)$2"; then run=1; fi
+            done
+            echo "$1=$run" | tee -a "$GITHUB_OUTPUT"
+          }
+${projects.map((p) => `          pick ${p.id} ${sh(p.dir)}`).join('\n')}
 `;
 }

@@ -1,6 +1,5 @@
-// The bar shows every screen in four groups: Inbox; Roles and Quality; Projects, Agents, the work map and Git; Settings
-// and Help. The ones with parts open on Overview, with sub-tabs
-// that open by click and by typing their command; slow parts wait to be asked.
+// A place with parts opens on the one it was left on. A part opens by click and by typing its command; a slow one waits
+// to be asked.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,7 +22,7 @@ test('a long answer wraps at a space instead of being cut, and a failed row is m
   assert.ok(rows.map((r) => r.text).join(' ').replace(/ +/g, ' ').includes('nothing is stored and nothing is used for training at all'));
 });
 
-test('the bar has every screen, and the work map, Git, Roles and Quality open on Overview with their parts beside it', async () => {
+test('every place shows its parts beside the open one, and a slow part waits to be asked', async () => {
   const ran: string[] = [];
   const written: string[] = [];
   const release = captureStdout(written);
@@ -33,35 +32,38 @@ test('the bar has every screen, and the work map, Git, Roles and Quality open on
   try {
     const done = runDash({ root: '/w', call: async (m: string) => (m === 'status' ? status : []), onEvent: () => () => undefined } as never, { run: async (line, out) => { ran.push(line); out(`answer to ${line}`); } });
     await wait();
-    assert.match(screen(), /\[ Inbox \][\s\S]*Roles[\s\S]*Quality[\s\S]*Projects[\s\S]*Agents[\s\S]*Work map[\s\S]*Git[\s\S]*Settings[\s\S]*Help/);
+    assert.match(screen(), /\[Inbox\] *Agents *Work *Projects *Code *Company *Settings/);
     assert.doesNotMatch(screen(), /Audit │|Reports|History │/);
     await type('tab work');
-    assert.match(screen(), /\[ Work map \][\s\S]*Overview[\s\S]*Handoff[\s\S]*All items[\s\S]*Jobs[\s\S]*Runs[\s\S]*Usage/);
-    assert.ok(['schedule list', 'schedule history 20', 'usage report --by task,account --only-task schedule:*'].every((c) => ran.includes(c)), 'the automation parts are the product commands, read when the tab opens');
+    assert.match(screen(), /\[Work\][\s\S]*\[ Tasks \][\s\S]*Scheduled jobs[\s\S]*Runs/);
+    assert.deepEqual(ran, ['work list'], 'only the open part is read');
+    ran.length = 0;
+    await type('tab work runs');
+    assert.deepEqual(ran, ['runs']);
     ran.length = 0;
     await type('tab roles');
-    assert.match(screen(), /\[ Roles \][\s\S]*Quality[\s\S]*Overview[\s\S]*Roles[\s\S]*History/);
-    assert.deepEqual(ran, ['role list', 'inbox --all'], 'the Roles parts are the product commands');
+    assert.match(screen(), /\[Company\][\s\S]*People[\s\S]*Decisions[\s\S]*\[ Assistants \][\s\S]*Briefings/);
+    assert.deepEqual(ran, ['role list'], 'a part is the product command');
     ran.length = 0;
     await type('tab quality');
-    assert.match(screen(), /\[ Quality \][\s\S]*Overview[\s\S]*Tests[\s\S]*Test runs[\s\S]*Checks[\s\S]*Audit[\s\S]*Governance[\s\S]*Findings/);
-    assert.deepEqual(ran, ['verification', 'tests list', 'tests history', 'governance', 'watch'], 'the slow parts wait to be asked');
+    assert.match(screen(), /\[Code\][\s\S]*Changes[\s\S]*Pull requests[\s\S]*Tests[\s\S]*\[ Checks \][\s\S]*Releases/);
+    assert.deepEqual(ran, ['verification', 'governance', 'watch'], 'the slow parts wait to be asked');
     await type('audit');
     assert.match(screen(), /answer to audit/);
     ran.length = 0;
     await type('tab git');
-    assert.match(screen(), /\[ Git \][\s\S]*Changes[\s\S]*History[\s\S]*Branches[\s\S]*Pull requests/);
+    assert.match(screen(), /\[Code\][\s\S]*\[ Changes \][\s\S]*Pull requests[\s\S]*History[\s\S]*Branches/);
     assert.deepEqual(ran, [], 'the Git sub-tabs are drawn from the repository, so nothing is run to open them');
     // A click on the History chip opens it.
     const raw = written.join('');
-    const line = [...raw.matchAll(/\u001b\[(\d+);1H(.*?)(?=\u001b\[\d+;1H|$)/gs)].find((m) => m[2]!.replace(/\u001b\[[\d;?]*[a-zA-Z]/g, '').includes('Pull requests'))!;
+    const line = [...raw.matchAll(/\u001b\[(\d+);1H(.*?)(?=\u001b\[\d+;1H|$)/gs)].find((m) => m[2]!.replace(/\u001b\[[\d;?]*[a-zA-Z]/g, '').includes('[ Branches ]'))!;
     const plain = line[2]!.replace(/\u001b\[[\d;?]*[a-zA-Z]/g, '');
     written.length = 0;
     process.stdin.emit('data', Buffer.from(`\u001b[<0;${plain.indexOf('History') + 2};${line[1]}M\u001b[<0;${plain.indexOf('History') + 2};${line[1]}m`));
     await wait();
     assert.match(screen(), /No commits yet|Reading the repository|not a git repository/);
     await type('tab work');
-    assert.match(screen(), /\[ Work map \][\s\S]*Overview[\s\S]*Handoff[\s\S]*All items/);
+    assert.match(screen(), /\[Work\][\s\S]*\[ Runs \]/);
     process.stdin.emit('keypress', undefined, { name: 'escape' });
     process.stdin.emit('keypress', undefined, { name: 'escape' });
     await done;
@@ -82,7 +84,7 @@ test('the Context sub-tab fits a narrow screen and every session row carries it 
   assert.match(rows.map((r) => r.text).join('\n'), /Notes for every agent[\s\S]*ship on Friday/);
 });
 
-test('a sub-tab is drawn like a top tab, and scrolling a long one stops at its last line and says where it is', async () => {
+test('a part is drawn like a place, and scrolling a long one stops at its last line and says where it is', async () => {
   const written: string[] = [];
   const release = captureStdout(written);
   const wait = () => new Promise((r) => setTimeout(r, 300));
@@ -98,10 +100,9 @@ test('a sub-tab is drawn like a top tab, and scrolling a long one stops at its l
     const done = runDash({ root: '/w', call: async (m: string) => (m === 'status' ? status : m === 'git.status' ? clean : m === 'git.log' ? commits : []), onEvent: () => () => undefined } as never, { run: async (line, out) => { out(`answer to ${line}`); } });
     await wait();
     await type('tab git');
-    assert.match(screen(), /\[ Git 0 \]|\[ Git \]/);
-    assert.match(screen(), /\[ Overview \]/, 'the open sub-tab is bracketed like the open top tab');
+    assert.match(screen(), /\[Code\]/);
+    assert.match(screen(), /\[ Changes \]/, 'the open part is bracketed like the open place');
     await type('git log 30');
-    assert.match(screen(), /\[ History \]/);
     assert.match(screen(), /1–\d+ of \d+ · ↑↓ PgUp PgDn/, 'a long sub-tab says which rows are on show');
     const page = where().to - where().from + 1;
     await key('pagedown', 40);

@@ -4,9 +4,8 @@
  * monthly budget no higher than its pack's and at most the starter cap, and tells the person only when it found
  * something. The workflows with steps for those roles use them from then on (issue 165).
  */
-import { writeJsonAtomic } from '../state.ts';
 import { workflows } from '../workflows/engine.ts';
-import { readSettings, settingsFile, unconnected, type RoleSettings } from './pack.ts';
+import { readSettings, writeSettings, unconnected, type RoleSettings } from './pack.ts';
 import { packsAt, type Where } from './service.ts';
 import { syncSchedule } from './triggers.ts';
 
@@ -56,7 +55,7 @@ export function applyProfile(w: Where, profile: string, o: { objectives?: string
   }
   const next: RoleSettings = { ...settings, enabled: [...new Set([...settings.enabled, ...on])], budgets, notify };
   syncSchedule(w.root, loaded.packs, next);
-  writeJsonAtomic(settingsFile(w.root), next);
+  writeSettings(w.root, next);
   return { profile, on, needs, workflows: crewed(w.root, next.enabled), settings: next };
 }
 
@@ -68,6 +67,6 @@ export const crewed = (root: string, on: readonly string[]): { id: string; roles
 export function setObjectives(root: string, objectives: string[]): string[] {
   const clean = [...new Set(objectives.map((x) => x.trim()).filter(Boolean))];
   if (clean.some((x) => x.length > 200)) throw new Error('an objective is one line of at most 200 characters');
-  writeJsonAtomic(settingsFile(root), { ...readSettings(root), objectives: clean });
+  writeSettings(root, { ...readSettings(root), objectives: clean });
   return clean;
 }

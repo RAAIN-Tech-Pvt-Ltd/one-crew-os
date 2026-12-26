@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { isTestCommand, readLine } from '../src/core/agentpane/adapters.ts';
 import { stateOf } from '../src/core/agentpane/suggest.ts';
 import { editorOpener } from '../src/ui/open-in.ts';
-import { headerRows } from '../src/ui/header.ts';
+import { whereBadge } from '../src/core/places.ts';
+import { headerRow } from '../src/ui/header.ts';
 
 test('a test run an agent makes is followed to its result, and the session shows it', () => {
   assert.ok(isTestCommand('npm run test'));
@@ -17,8 +18,6 @@ test('a test run an agent makes is followed to its result, and the session shows
 
 test('more editors open a project, and the header offers no upgrade while nothing is for sale', () => {
   for (const tool of ['eclipse', 'studio', 'pycharm', 'webstorm', 'rider']) assert.equal(editorOpener('/w', tool, 'linux').args[0], '/w');
-  const rows = headerRows({ root: '/w', git: { branch: 'dev', ahead: 0, behind: 0, total: 0 }, daemon: { pid: 1, startedAt: 0, version: '1' } } as never, 140, 30, 'Free and open source');
-  const line = rows[2]!.map((s) => s.t).join('');
-  assert.match(line, /Free and open source/);
+  const line = headerRow({ status: { root: '/w' }, where: whereBadge({}) }, 140).map((s) => s.t).join('');
   assert.doesNotMatch(line, /upgrade/);
 });

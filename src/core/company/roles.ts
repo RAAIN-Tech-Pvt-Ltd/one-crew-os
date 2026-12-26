@@ -15,6 +15,7 @@ import { employees, resolve, snapshot } from './people.ts';
 import { cappedLine } from './access.ts';
 import { inventory, links } from './repos.ts';
 import { objectiveProblems } from './objectives.ts';
+import { companyFilesIn, companyHome } from './home.ts';
 
 export const ROLES = ['chief-of-staff', 'project-coordinator', 'knowledge-curator', 'decision-analyst', 'security-reviewer'] as const;
 export type Role = (typeof ROLES)[number];
@@ -107,8 +108,7 @@ function securityReviewer(root: string): string[] {
   // GitHub grants more than the company's scope policy allows: OneCrew holds them to the policy, but GitHub does not.
   const above = people.filter((e) => e.status === 'active').flatMap((e) => (resolve(root, e.id)?.capped ?? []).map((c) => `${e.id}: ${cappedLine(c)}`));
   const exposed: string[] = [];
-  const dir = join(root, '.onecrew', 'company');
-  if (existsSync(dir)) for (const n of readdirSync(dir)) { const text = readFileSync(join(dir, n), 'utf8'); for (const [re, what] of SECRET_PATTERNS) if (re.test(text)) exposed.push(`${n}: looks like ${what} (value not shown)`); }
+  for (const dir of new Set([companyHome(root), root])) for (const n of companyFilesIn(dir)) { const text = readFileSync(join(dir, n), 'utf8'); for (const [re, what] of SECRET_PATTERNS) if (re.test(text)) exposed.push(`${n}: looks like ${what} (value not shown)`); }
   return [
     ...(snap ? [] : ['No org snapshot imported: access cannot be reviewed.']),
     ...section('Excess access: employee profile with admin or maintain', excess),

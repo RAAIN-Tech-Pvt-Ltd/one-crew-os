@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Publishes a release on the public repository, after sync-public.mjs has pushed its tag: the release's notes from
 // CHANGELOG.md with the commands that install exactly this version, and the files the installers and users fetch
-// (the npm package, both install scripts, SHA256SUMS). Then it thanks and closes each public pull request this release
+// (the npm package, the self-contained downloads, both install scripts, SHA256SUMS). Then it thanks and closes each public pull request this release
 // carries (a "Public-PR: <n>" trailer since the previous tag): their changes reach the public repository only inside
 // the release snapshot, so GitHub cannot mark them merged. Each public issue it answers (a "Public-Issue: <n>" trailer)
 // is told which release has the change, and closed.
@@ -17,10 +17,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PLATFORMS } from './build-bundle.mjs';
 import { answered, contributions, sectionOf } from './prepare.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const ASSETS = ['onecrew-cli.tgz', 'install.sh', 'install.ps1', 'SHA256SUMS'];
+
+/** The files the release page carries: everything SHA256SUMS lists, and the list. Throws when a file or a system is missing. */
+export function releaseFiles(sums, version, platforms = PLATFORMS) {
+  const listed = sums.split('\n').filter(Boolean).map((l) => l.split(/\s+/)[1]);
+  const want = [...ASSETS.filter((f) => f !== 'SHA256SUMS'), ...platforms.map((p) => `onecrew-${version}-${p}.tar.gz`)];
+  const missing = want.filter((f) => !listed.includes(f));
+  if (missing.length) throw new Error(`SHA256SUMS does not list ${missing.join(', ')}: run build-packages.mjs, build-bundle.mjs --all, then checksums.mjs`);
+  return [...listed, 'SHA256SUMS'];
+}
 
 /** What the release page says: the notes, then how to install this version and check the files. */
 export function releaseBody(section, version, repo) {
@@ -41,6 +51,10 @@ export function releaseBody(section, version, repo) {
     '```',
     `curl -fsSL ${raw}/install.sh | ONECREW_VERSION=${version} sh`,
     '```',
+    '',
+    'Neither Node.js nor git is needed: on a computer without them the same lines install the download that brings its own',
+    `Node.js. On Debian and Ubuntu you can also download \`onecrew_${version}_amd64.deb\` (or \`_arm64.deb\`) below and run`,
+    `\`sudo apt install ./onecrew_${version}_amd64.deb\`.`,
     '',
     'Already installed? Run the same line again: it moves your copy to this version. Without `ONECREW_VERSION` the',
     'scripts install the newest release.',
@@ -71,8 +85,10 @@ function main() {
   const changelog = existsSync(join(ROOT, 'CHANGELOG.md')) ? readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8') : '';
   const section = sectionOf(changelog, version);
   if (!section) throw new Error(`CHANGELOG.md has no section for v${version}: run scripts/release/prepare.mjs first`);
-  const missing = ASSETS.filter((f) => !existsSync(join(out, f)));
-  if (missing.length) throw new Error(`missing in ${out}: ${missing.join(', ')} (build-packages.mjs, then checksums.mjs)`);
+  // A dry run may hold this system's download only; what is published has every system's.
+  const attached = releaseFiles(existsSync(join(out, 'SHA256SUMS')) ? readFileSync(join(out, 'SHA256SUMS'), 'utf8') : '', version, push ? PLATFORMS : []);
+  const missing = attached.filter((f) => !existsSync(join(out, f)));
+  if (missing.length) throw new Error(`missing in ${out}: ${missing.join(', ')} (run checksums.mjs again)`);
 
   // The pull requests this release carries: imported after the previous release tag.
   let tagged = true;
@@ -87,7 +103,7 @@ function main() {
   const issues = answered(log);
 
   const body = releaseBody(section, version, repo);
-  console.log(`release ${tag} on ${repo}: ${ASSETS.join(', ')}\n\n${body}\n`);
+  console.log(`release ${tag} on ${repo}: ${attached.join(', ')}\n\n${body}\n`);
   console.log(prs.length ? `public pull requests to thank and close: ${prs.map((p) => `#${p.pr}`).join(', ')}` : 'no public pull requests in this release');
   console.log(issues.length ? `public issues to answer and close: ${issues.map((n) => `#${n}`).join(', ')}` : 'no public issues answered by this release');
   if (!push) { console.log('dry run: nothing published (add --push)'); return; }
@@ -96,7 +112,7 @@ function main() {
   try {
     const notes = join(dir, 'notes.md');
     writeFileSync(notes, body);
-    const files = ASSETS.map((f) => join(out, f));
+    const files = attached.map((f) => join(out, f));
     let exists = true;
     try { run('gh', ['release', 'view', tag, '-R', repo, '--json', 'tagName']); } catch { exists = false; }
     if (exists) {

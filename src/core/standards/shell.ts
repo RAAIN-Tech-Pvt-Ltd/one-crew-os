@@ -9,6 +9,36 @@ export interface GitWrite {
   verb: 'commit' | 'push';
   /** The folder it runs in, or null when that cannot be told from the text. */
   dir: string | null;
+  /** It turns the repository's git hooks off: `--no-verify`, `commit -n` or another `core.hooksPath`. */
+  skipsHooks?: boolean;
+}
+
+/** Options of `git commit` whose value is the next word, so that a message is never read as an option. */
+const TAKES_VALUE = /^(--(message|file|author|date|reuse-message|reedit-message|template|fixup|squash|trailer|cleanup)|-[a-zA-Z]*[mFCct])$/;
+
+function skipsHooks(verb: 'commit' | 'push', args: string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '--') return false;
+    if (a === '--no-verify') return true;
+    // In `commit -nm text` the n is the option; in `-mnote` it is part of the message. `push -n` is a dry run.
+    if (verb === 'commit' && /^-[a-zA-Z]*$/.test(a.replace(/[mFCctuS].*$/, '')) && /^-[^mFCctuS-]*n/.test(a)) return true;
+    if (verb === 'commit' ? TAKES_VALUE.test(a) : /^(-o|--push-option|--repo)$/.test(a)) i++;
+  }
+  return false;
+}
+
+/** Each command a line would run, with the folder it runs in where that can be told. */
+export function commandsIn(line: string, cwd: string): { words: string[]; dir: string | null }[] {
+  const out: { words: string[]; dir: string | null }[] = [];
+  let here: string | null = resolve(cwd);
+  for (const words of segments(line)) {
+    const text = words.map((w) => w.text);
+    if (/^(cd|pushd|Set-Location)$/i.test(text[0]!)) { const to = text.slice(1).find((w) => !w.startsWith('-')); here = to ? folder(here, to) : null; continue; }
+    const first = text.findIndex((w) => !/^\w+=/.test(w) && !/^(env|time|nohup|command)$/.test(w));
+    if (first >= 0) out.push({ words: text.slice(first), dir: here });
+  }
+  return out;
 }
 
 interface Word {
@@ -80,14 +110,15 @@ export function gitWrites(line: string, cwd: string): GitWrite[] {
     if (at < 0) continue;
     let dir = here;
     let i = at + 1;
+    let hooksOff = false;
     for (; i < words.length && words[i]!.text.startsWith('-'); i++) {
       const option = words[i]!.text;
       if (option === '-C') dir = folder(dir, words[++i]?.text ?? '.');
-      else if (option === '-c') i++;
+      else if (option === '-c') { i++; if (/^core\.hookspath=/i.test(words[i]?.text ?? '')) hooksOff = true; }
       else if (/^--(git-dir|work-tree)/.test(option)) { dir = null; if (!option.includes('=')) i++; }
     }
     const verb = words[i]?.text;
-    if (verb === 'commit' || verb === 'push') found.push({ verb, dir });
+    if (verb === 'commit' || verb === 'push') found.push({ verb, dir, ...(hooksOff || skipsHooks(verb, words.slice(i + 1).map((w) => w.text)) ? { skipsHooks: true } : {}) });
   }
   return found;
 }

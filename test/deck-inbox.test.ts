@@ -1,5 +1,5 @@
-// The deck opens on the Inbox: what the roles found comes first. Every screen of the old seven tabs is still reached by
-// its typed command, inside one of the four areas.
+// The deck opens on the Inbox: what the assistants found comes first. Every screen is reached by its place, its key and
+// its typed command, older names included.
 import './own-home.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -61,32 +61,33 @@ test('an Inbox that cannot be read says so instead of showing nothing', async ()
   });
 });
 
-test('every screen is on the bar whichever is open, and each is reached by its command and its area key', async () => {
+test('every place is shown whichever is open, and each is reached by its command, its key and its older names', async () => {
   await deck(`/w-nav-${process.pid}`, async ({ type, key }) => {
-    const bar = (text: string) => text.split('\n').findLast((l) => /Inbox.*│.*Roles/.test(l)) ?? '';
+    const bar = (text: string) => text.split('\n').findLast((l) => /Inbox.*Agents.*Work.*Projects/.test(l)) ?? '';
     const lands: [string, RegExp, string][] = [
       ['tab home', /Inbox/, 'Inbox'],
-      ['tab projects', /projects/i, 'Projects'],
+      ['tab projects', /web/, 'Projects'],
       ['tab agents', /Context/, 'Agents'],
-      ['tab work', /Handoff/, 'Work map'],
-      ['tab git', /Changes/, 'Git'],
-      ['tab quality', /Findings/, 'Quality'],
-      ['tab help', /search commands here/, 'Help'],
-      ['tab roles', /History/, 'Roles'],
-      ['tab settings', /Accounts/, 'Settings'],
+      ['tab work', /\[ Tasks \]/, 'Work'],
+      ['tab work runs', /\[ Runs \]/, 'Work'],
+      ['tab git', /\[ Changes \]/, 'Code'],
+      ['tab quality', /\[ Checks \]/, 'Code'],
+      ['tab code releases', /\[ Releases \]/, 'Code'],
+      ['tab roles', /\[ Assistants \]/, 'Company'],
+      ['tab company people', /\[ People \]/, 'Company'],
+      ['tab settings', /\[ General \]/, 'Settings'],
       ['tab web', /┌─ web /, 'Projects'],
       ['tab inbox', /Inbox/, 'Inbox'],
     ];
     for (const [command, screen, open] of lands) {
       const text = await type(command);
       assert.match(text, screen, command);
-      assert.match(bar(text), new RegExp(`\\[ ?${open}[^\\]]*\\]`), `${command}: ${open} is marked open`);
-      // Without its marks the bar is the same whichever tab is open.
-      assert.match(bar(text).replace(/[[\]]/g, ' ').replace(/ +/g, ' ').trim(), /^Inbox( \S+)? │ Roles · Quality │ Projects( [●✗] \d+)* · Agents( \S)? · Work map · Git( \d+)? │ Settings · Help │$/, command);
+      assert.match(bar(text), new RegExp(`\\[${open}[^\\]]*\\]`), `${command}: ${open} is marked open`);
+      assert.match(bar(text).replace(/[[\]]/g, ' ').replace(/ +/g, ' ').trim(), /^Inbox( \S+)? Agents( \S)? Work Projects( [●✗]\d+)* Code( \d+)? Company Settings$/, command);
     }
-    // Alt+1 to Alt+4 open the first screen of an area.
-    for (const [n, open] of [[2, 'Roles'], [3, 'Projects'], [4, 'Settings'], [1, 'Inbox']] as const) {
-      assert.match(bar(await key(`\u001b${n}`)), new RegExp(`\\[ ?${open}[^\\]]*\\]`), `Alt+${n}`);
+    assert.match(await type('tab help'), /search commands here/);
+    for (const [n, open] of [[2, 'Agents'], [5, 'Code'], [7, 'Settings'], [1, 'Inbox']] as const) {
+      assert.match(bar(await key(`\u001b${n}`)), new RegExp(`\\[${open}[^\\]]*\\]`), `Alt+${n}`);
     }
   });
 });

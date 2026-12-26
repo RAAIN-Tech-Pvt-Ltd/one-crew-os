@@ -1,6 +1,6 @@
 /** Social accounts on the Connections page: what the terminal does, from the browser (#388). */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { socialPageApi } from '../src/web/social-page.ts';
@@ -49,4 +49,27 @@ test('an app that returns to another address is finished by pasting it, and a co
   await assert.rejects(s.act('social-finish', { address: 'https://acme.dev/oauth?code=c&state=x' }), /does not belong/);
   assert.match((await s.act('social-finish', { address: s.back(r.url) })).said, /connected to @acme/);
   await assert.rejects(s.act('social-disconnect', { account: 'x:acme', by: 'audrey' }), /audrey is auditor/);
+});
+
+test('on a company server the app is given on the page, the platform comes back to the server, and the person signed in answers', async (t) => {
+  const s = social();
+  t.after(() => s.store.close());
+  people(s.root);
+  const secrets = memorySecrets();
+  const desk = (me: string) => socialPageApi({ root: s.root, home: s.home, now: s.now, secrets, env: {}, me, origin: 'https://crew.acme.test', fetch: async (url) => new Response(JSON.stringify(url.endsWith('/token') ? { access_token: 'a', refresh_token: 'r', expires_in: 7200 } : { data: { id: '7', username: 'acme' } })) });
+  const maya = desk('maya'), sam = desk('sam');
+  type Seen = { platforms: { platform: string; ready: boolean; redirect: string; register: string }[]; asksWho: boolean };
+  const seen = (await maya.endpoints['social-accounts']!(new URLSearchParams())) as Seen;
+  assert.equal(seen.asksWho, false, 'the server knows who is signed in');
+  assert.ok(seen.platforms.every((p) => p.redirect === 'https://crew.acme.test/connect/social' && !p.register.includes('desktop')));
+  await assert.rejects(async () => sam.actions['social-app']!.run({ platform: 'linkedin', clientId: 'li-app', clientSecret: 'li-secret' }), /sam is employee/);
+  await assert.rejects(async () => maya.actions['social-app']!.run({ platform: 'linkedin', clientId: 'li-app' }), /client secret is missing/);
+  await maya.actions['social-app']!.run({ platform: 'linkedin', clientId: 'li-app', clientSecret: 'li-secret' });
+  assert.ok(!readFileSync(join(s.root, '.onecrew', 'social.json'), 'utf8').includes('li-secret'), 'the secret is never in the settings');
+  await maya.actions['social-app']!.run({ platform: 'x', clientId: 'x-app' });
+  const go = (await maya.actions['social-connect']!.run({ account: 'x:acme', by: 'someone-else' })) as { url: string; returns: boolean };
+  assert.equal(go.returns, true, 'nobody has to paste an address');
+  const back = `https://crew.acme.test/connect/social?code=c&state=${new URL(go.url).searchParams.get('state')}`;
+  await assert.rejects(async () => sam.actions['social-finish']!.run({ address: back }), /someone else started/);
+  assert.match(((await maya.actions['social-finish']!.run({ address: back })) as { said: string }).said, /connected to @acme/);
 });

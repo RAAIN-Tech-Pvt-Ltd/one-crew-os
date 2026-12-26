@@ -12,7 +12,8 @@ import { Field, Input, Textarea } from '../components/ui/input.tsx';
 import { Table, TBody, TD, TH, THead, TR, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
 import { EmptyState, Loader, Notice, PageHeader, Section, StatCard, Stats, perform } from '../components/app.tsx';
 import { FormAction, type FormField } from '../components/forms.tsx';
-import { Confirm } from './Work.tsx';
+import { Listed } from '../components/list.tsx';
+import { Confirm } from '../components/Confirm.tsx';
 
 // Git and GitHub ----------------------------------------------------------------------------------------------------
 
@@ -49,58 +50,67 @@ function WriteDialog({ w, onClose, onDone }: { w: Write; onClose: () => void; on
 
 export function GitPage() {
   const git = useApi<{ status: GitStatus; log: Commit[] }>('git');
-  const gh = useApi<GitHub>('github');
   const [message, setMessage] = useState('');
   const [all, setAll] = useState(true);
   const [push, setPush] = useState(false);
-  const [write, setWrite] = useState<Write | null>(null);
   return (
     <>
-      <PageHeader icon={GitBranch} title="Git and GitHub" description="Your branch, what changed, and your pull requests and issues. Commits and pushes run the same checks as the terminal." />
+      <PageHeader icon={GitBranch} title="Changes" description="Your branch, what changed and what was committed. Commits and pushes run the same checks as the terminal." />
       <Loader loaded={git}>{({ status: s, log }) => {
         const changed = [...s.staged, ...s.unstaged, ...s.untracked, ...s.conflicted];
         return <>
           <Card className="mb-6"><CardContent className="flex flex-wrap items-center gap-x-6 gap-y-3 py-4">
             <div className="flex items-center gap-2"><GitBranch className="size-5 text-primary" aria-hidden /><span className="font-mono font-semibold">{s.branch || 'detached'}</span></div>
-            <span className="text-sm text-muted-foreground">{s.upstream ? `tracks ${s.upstream}` : 'no upstream'}</span>
-            <Badge variant={s.behind ? 'warning' : 'secondary'}>{s.ahead} ahead · {s.behind} behind</Badge>
+            <span className="text-sm text-muted-foreground">{s.upstream ? `tracks ${s.upstream}` : 'not pushed yet'}</span>
+            {s.upstream ? <Badge variant={s.behind ? 'warning' : 'secondary'}>{s.ahead} ahead · {s.behind} behind</Badge> : null}
             <Badge variant={s.clean ? 'success' : 'warning'}>{s.clean ? 'Clean' : `${changed.length} changed`}</Badge>
             {s.operation ? <Badge variant="destructive">{s.operation} in progress</Badge> : null}
-            <div className="ml-auto flex gap-2"><Button variant="outline" size="sm" onClick={() => void perform(() => act('git-pull', {}), git.reload)}><ArrowDownToLine />Pull</Button><Button variant="outline" size="sm" onClick={() => setPush(true)}><ArrowUpFromLine />Push</Button></div>
+            <div className="ml-auto flex flex-wrap gap-2"><FormAction action="git-branch" label="New branch" size="sm" icon={GitBranch} title="Start a branch" submit="Start it" onDone={git.reload} description="It starts from the base branch, and the changes you have not committed come along." fields={[{ name: 'name', label: 'Name', required: true, placeholder: 'fix/checkout-total', hint: 'Letters, digits, and . _ - /' }]} /><Button variant="outline" size="sm" onClick={() => void perform(() => act('git-pull', {}), git.reload)}><ArrowDownToLine />Pull</Button><Button variant="outline" size="sm" onClick={() => setPush(true)}><ArrowUpFromLine />Push</Button></div>
           </CardContent></Card>
-          <div className="mb-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
-            <Card><CardHeader><CardTitle>Changes</CardTitle><CardDescription>{changed.length ? 'What a commit would take.' : 'Nothing to commit.'}</CardDescription></CardHeader>
-              <CardContent className="pt-3">{changed.length ? <ul className="divide-y rounded-lg border text-sm">{([['Staged', s.staged, 'success'], ['Changed', s.unstaged, 'warning'], ['New', s.untracked, 'info'], ['Conflict', s.conflicted, 'destructive']] as const).flatMap(([label, list, tone]) =>
-                list.map((f) => <li key={label + path(f)} className="flex items-center gap-3 px-3 py-2"><Badge variant={tone}>{label}</Badge><span className="truncate font-mono text-xs">{path(f)}</span></li>))}</ul>
+          <div className="mb-6 grid items-start gap-6 @3xl:grid-cols-[1fr_380px]">
+            <Card><CardHeader><CardTitle>Changes</CardTitle><CardDescription>{changed.length ? 'A commit takes the staged files. Include a new file to add it.' : 'Nothing to commit.'}</CardDescription></CardHeader>
+              <CardContent className="pt-3">{changed.length ? <Listed items={([['Staged', s.staged, 'success'], ['Changed', s.unstaged, 'warning'], ['New', s.untracked, 'info'], ['Conflict', s.conflicted, 'destructive']] as const).flatMap(([label, list, tone]) => list.map((f) => ({ label, tone, path: path(f) })))} text={(f) => `${f.label} ${f.path}`} label="changed files" size={12} loose>{(shown) => <ul className="divide-y rounded-lg border text-sm">{shown.map((f) =>
+                <li key={f.label + f.path} className="flex items-center gap-3 px-3 py-2"><Badge variant={f.tone}>{f.label}</Badge><span className="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}>{f.path}</span>{f.label === 'Conflict' ? null : <Button size="sm" variant="ghost" aria-label={`${f.label === 'Staged' ? 'Leave out' : 'Include'} ${f.path}`} onClick={() => void perform(() => act(f.label === 'Staged' ? 'git-unstage' : 'git-stage', { files: [f.path] }), git.reload)}>{f.label === 'Staged' ? 'Leave out' : 'Include'}</Button>}</li>)}</ul>}</Listed>
                 : <p className="text-sm text-muted-foreground">The working tree matches the last commit.</p>}</CardContent></Card>
             <Card><CardHeader><CardTitle>Commit</CardTitle><CardDescription>Say what the change does, then why.</CardDescription></CardHeader>
               <CardContent className="grid gap-3 pt-3"><Textarea aria-label="Commit message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Fix the checkout total when a coupon is removed" />
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="size-4 accent-[var(--primary)]" />Stage every tracked change first</label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="size-4 accent-[var(--primary)]" />Include every changed file; new files only when you include them</label>
                 <Button disabled={!message.trim() || !changed.length} onClick={() => void perform(() => act('git-commit', { message, all }), () => { setMessage(''); git.reload(); })}><GitCommitHorizontal />Commit</Button></CardContent></Card>
           </div>
+          <h2 className="mb-3 font-semibold">History</h2>
+          {log.length ? <Card className="overflow-hidden"><Listed items={log} text={(c) => `${c.hash} ${c.subject} ${c.author} ${c.date}`} label="commits">{(shown) => <Table><THead><TR className="hover:bg-transparent"><TH>Commit</TH><TH>Message</TH><TH>Author</TH><TH>Date</TH></TR></THead>
+              <TBody>{shown.map((c) => <TR key={c.hash}><TD className="font-mono text-xs text-primary">{c.hash}</TD><TD className="font-medium">{c.subject}</TD><TD className="text-muted-foreground">{c.author}</TD><TD className="whitespace-nowrap text-muted-foreground">{c.date}</TD></TR>)}</TBody></Table>}</Listed></Card>
+              : <Card><EmptyState icon={GitCommitHorizontal} title="No commits yet">Your first commit shows here.</EmptyState></Card>}
+          {push ? <Confirm title={`Push ${s.branch} to the remote?`} body="The pull-request checks run first; nothing is pushed if they fail." button="Push" onConfirm={() => perform(() => act('git-push', { confirm: true }), git.reload)} onClose={() => setPush(false)} /> : null}
+        </>;
+      }}</Loader>
+    </>
+  );
+}
+
+export function PullsPage() {
+  const gh = useApi<GitHub>('github');
+  const [write, setWrite] = useState<Write | null>(null);
+  return (
+    <>
+      <PageHeader icon={GitPullRequest} title="Pull requests" description="Your pull requests with their checks and reviews, and the issues assigned to you." />
           <Tabs defaultValue="pulls">
-            <TabsList><TabsTrigger value="pulls"><GitPullRequest />Pull requests</TabsTrigger><TabsTrigger value="issues"><CircleDot />Issues</TabsTrigger><TabsTrigger value="history"><GitCommitHorizontal />History</TabsTrigger></TabsList>
+            <TabsList><TabsTrigger value="pulls"><GitPullRequest />Pull requests</TabsTrigger><TabsTrigger value="issues"><CircleDot />Issues</TabsTrigger></TabsList>
             <TabsContent value="pulls" className="mt-4"><Loader loaded={gh}>{(g) => !g.pulls ? <Notice tone="info">Pull requests are not shown: {g.error || 'they need the gh program, signed in to GitHub'}.</Notice> : <>
               {g.updates?.length ? <Card className="mb-4 border-info/30 bg-info/5"><CardHeader><CardTitle>{g.first ? 'Where your pull requests stand' : 'New since you last looked'}</CardTitle></CardHeader><CardContent className="grid gap-1 pt-2 text-sm">{g.updates.map((u, i) => <p key={i} className={cn(u.kind === 'check-failed' && 'text-destructive')}>#{u.number} {u.text}: {u.title}</p>)}</CardContent><CardFooter><Button size="sm" variant="outline" onClick={() => void perform(() => act('pr-updates-seen', {}), gh.reload)}>Mark as seen</Button></CardFooter></Card> : null}
-              {g.pulls.length ? <Card className="overflow-hidden"><ul className="divide-y">{g.pulls.map((p) => (
+              {g.pulls.length ? <Card className="overflow-hidden"><Listed items={g.pulls} text={(p) => `#${p.number} ${p.title} ${p.headRefName}`} label="pull requests" filter={{ label: 'Checks', of: (p) => p.checks, name: (c) => CHECKS[c]?.[0] ?? c }}>{(shown) => <ul className="divide-y">{shown.map((p) => (
                 <li key={p.number} className="flex flex-wrap items-center gap-3 px-5 py-4"><GitPullRequest className={cn('size-5', p.isDraft ? 'text-muted-foreground' : 'text-success')} aria-hidden />
                   <div className="min-w-0 flex-1"><a href={p.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{p.title} <ExternalLink className="inline size-3 text-muted-foreground" aria-hidden /></a><p className="text-xs text-muted-foreground">#{p.number} · {p.headRefName}{p.isDraft ? ' · draft' : ''}</p></div>
                   <Badge variant={CHECKS[p.checks]?.[1] ?? 'secondary'}>{CHECKS[p.checks]?.[0] ?? p.checks}</Badge>{p.review && REVIEWS[p.review] ? <Badge variant={REVIEWS[p.review]![1]}>{REVIEWS[p.review]![0]}</Badge> : null}
                   <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'pr-comment', number: p.number, title: p.title })}><MessageSquare />Comment</Button><Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'approve', number: p.number, title: p.title })}><CheckCircle2 />Approve</Button><Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'changes', number: p.number, title: p.title })}>Ask for changes</Button></div>
-                </li>))}</ul></Card> : <Card><EmptyState icon={GitPullRequest} title="No open pull requests">Pull requests you open from this repository show here with their checks and reviews.</EmptyState></Card>}
+                </li>))}</ul>}</Listed></Card> : <Card><EmptyState icon={GitPullRequest} title="No open pull requests">Pull requests you open from this repository show here with their checks and reviews.</EmptyState></Card>}
             </>}</Loader></TabsContent>
-            <TabsContent value="issues" className="mt-4"><Loader loaded={gh}>{(g) => g.issues?.length ? <Card className="overflow-hidden"><ul className="divide-y">{g.issues.map((i) => (
+            <TabsContent value="issues" className="mt-4"><Loader loaded={gh}>{(g) => g.issues?.length ? <Card className="overflow-hidden"><Listed items={g.issues} text={(i) => `#${i.number} ${i.title}`} label="issues">{(shown) => <ul className="divide-y">{shown.map((i) => (
               <li key={i.number} className="flex flex-wrap items-center gap-3 px-5 py-4"><CircleDot className="size-5 text-success" aria-hidden /><div className="min-w-0 flex-1"><a href={i.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{i.title}</a><p className="text-xs text-muted-foreground">#{i.number} · assigned to you</p></div>
-                <Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'issue-comment', number: i.number, title: i.title })}><MessageSquare />Comment</Button><Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'issue-close', number: i.number, title: i.title })}><CircleX />Close</Button></li>))}</ul></Card>
+                <Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'issue-comment', number: i.number, title: i.title })}><MessageSquare />Comment</Button><Button size="sm" variant="ghost" onClick={() => setWrite({ kind: 'issue-close', number: i.number, title: i.title })}><CircleX />Close</Button></li>))}</ul>}</Listed></Card>
               : <Card><EmptyState icon={CircleDot} title="No issues assigned to you">{g.issues ? 'Issues assigned to you on GitHub show here.' : g.error || 'Issues need the gh program, signed in to GitHub.'}</EmptyState></Card>}</Loader></TabsContent>
-            <TabsContent value="history" className="mt-4">{log.length ? <Card className="overflow-hidden"><Table><THead><TR className="hover:bg-transparent"><TH>Commit</TH><TH>Message</TH><TH>Author</TH><TH>Date</TH></TR></THead>
-              <TBody>{log.map((c) => <TR key={c.hash}><TD className="font-mono text-xs text-primary">{c.hash}</TD><TD className="font-medium">{c.subject}</TD><TD className="text-muted-foreground">{c.author}</TD><TD className="whitespace-nowrap text-muted-foreground">{c.date}</TD></TR>)}</TBody></Table></Card>
-              : <Card><EmptyState icon={GitCommitHorizontal} title="No commits yet">Your first commit shows here.</EmptyState></Card>}</TabsContent>
           </Tabs>
-          {push ? <Confirm title={`Push ${s.branch} to the remote?`} body="The pull-request checks run first; nothing is pushed if they fail." button="Push" onConfirm={() => perform(() => act('git-push', { confirm: true }), git.reload)} onClose={() => setPush(false)} /> : null}
-          {write ? <WriteDialog w={write} onClose={() => setWrite(null)} onDone={gh.reload} /> : null}
-        </>;
-      }}</Loader>
+      {write ? <WriteDialog w={write} onClose={() => setWrite(null)} onDone={gh.reload} /> : null}
     </>
   );
 }
@@ -121,7 +131,7 @@ export function QualityPage() {
   const [protects, setProtects] = useState<{ id: string; why: string; instead: string }[] | null>(null);
   return (
     <>
-      <PageHeader icon={ShieldCheck} title="Quality" description="The repository's checks, its audit, and the rules agents follow." actions={q.data?.installed ? <Button disabled={running} onClick={async () => { setRunning(true); await perform(() => act('quality-record', {}), q.reload); setRunning(false); }}><CheckCircle2 />{running ? 'Running the checks…' : 'Run the fast checks'}</Button> : null} />
+      <PageHeader icon={ShieldCheck} title="Checks" description="The repository's checks, its audit, and the rules agents follow." actions={q.data?.installed ? <Button disabled={running} onClick={async () => { setRunning(true); await perform(() => act('quality-record', {}), q.reload); setRunning(false); }}><CheckCircle2 />{running ? 'Running the checks…' : 'Run the fast checks'}</Button> : null} />
       <Loader loaded={q}>{({ installed, verification: v }) => {
         const l = v.latest;
         return <>
@@ -129,23 +139,23 @@ export function QualityPage() {
           {v.stale ? <div className="mb-4"><Notice>The files changed after this run, so run the checks again before trusting it.</Notice></div> : null}
           {l ? <>
             <Stats><StatCard label="Passed" value={l.counts.pass} tone="success" /><StatCard label="Failed" value={l.counts.fail} tone={l.counts.fail ? 'destructive' : undefined} /><StatCard label="Skipped" value={l.counts.skip} hint="Skipped checks did not run" /><StatCard label="Last run" value={when(l.at)} hint={`${l.tier} tier, ${l.counts.total} checks`} /></Stats>
-            {l.checks.some((c) => c.status !== 'pass') ? <Card className="mb-6 overflow-hidden"><Table><THead><TR className="hover:bg-transparent"><TH>Check</TH><TH>Area</TH><TH>Result</TH><TH>Why</TH></TR></THead>
-              <TBody>{l.checks.filter((c) => c.status !== 'pass').map((c) => <TR key={c.id}><TD className="font-mono text-xs">{c.id}</TD><TD>{c.category}</TD><TD><Badge variant={c.status === 'fail' ? 'destructive' : 'secondary'} className="capitalize">{c.status}</Badge></TD><TD className="text-muted-foreground">{c.reason ?? ''}</TD></TR>)}</TBody></Table></Card> : null}
+            {l.checks.some((c) => c.status !== 'pass') ? <Card className="mb-6 overflow-hidden"><Listed items={l.checks.filter((c) => c.status !== 'pass')} text={(c) => `${c.id} ${c.category} ${c.status} ${c.reason ?? ''}`} label="checks" filter={{ label: 'Result', of: (c) => c.status }}>{(shown) => <Table><THead><TR className="hover:bg-transparent"><TH>Check</TH><TH>Area</TH><TH>Result</TH><TH>Why</TH></TR></THead>
+              <TBody>{shown.map((c) => <TR key={c.id}><TD className="font-mono text-xs">{c.id}</TD><TD>{c.category}</TD><TD><Badge variant={c.status === 'fail' ? 'destructive' : 'secondary'} className="capitalize">{c.status}</Badge></TD><TD className="text-muted-foreground">{c.reason ?? ''}</TD></TR>)}</TBody></Table>}</Listed></Card> : null}
             {l.failedOutput.length ? <details className="mb-6 rounded-xl border bg-card p-4"><summary className="cursor-pointer font-medium">What the failed checks printed</summary><pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-[#0b0f14] p-3 font-mono text-xs text-[#d6dde6]">{l.failedOutput.join('\n\n')}</pre></details> : null}
           </> : <Card className="mb-6"><EmptyState icon={ShieldCheck} title="No checks have run yet">{installed ? 'Run the fast checks to record where the repository stands.' : 'Set up standards first.'}</EmptyState></Card>}
           <p className="mb-6 text-xs text-muted-foreground">Passing checks say only that those checks passed, not that every feature works.</p>
         </>;
       }}</Loader>
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 @3xl:grid-cols-2">
         <Card><CardHeader><CardTitle>Audit</CardTitle><CardDescription>Security, dependencies, secrets and repository hygiene. It takes a minute or more.</CardDescription></CardHeader>
           <CardContent className="grid gap-3 pt-3">
-            {audit && typeof audit === 'object' ? <ul className="divide-y rounded-lg border text-sm">{audit.rows.map((x, i) => <li key={i} className="flex items-start gap-3 px-3 py-2"><Badge variant={x.level === 'fail' ? 'destructive' : x.level === 'warn' ? 'warning' : 'success'} className="capitalize">{x.level}</Badge><div><p>{x.label}{x.detail ? <span className="text-muted-foreground"> ({x.detail})</span> : null}</p>{x.fix ? <p className="text-xs text-muted-foreground">Fix: {x.fix}</p> : null}</div></li>)}</ul>
+            {audit && typeof audit === 'object' ? <Listed items={audit.rows} text={(x) => `${x.level} ${x.label} ${x.detail ?? ''} ${x.fix ?? ''}`} label="audit results" filter={{ label: 'Result', of: (x) => x.level }} loose>{(shown) => <ul className="divide-y rounded-lg border text-sm">{shown.map((x, i) => <li key={i} className="flex items-start gap-3 px-3 py-2"><Badge variant={x.level === 'fail' ? 'destructive' : x.level === 'warn' ? 'warning' : 'success'} className="capitalize">{x.level}</Badge><div><p>{x.label}{x.detail ? <span className="text-muted-foreground"> ({x.detail})</span> : null}</p>{x.fix ? <p className="text-xs text-muted-foreground">Fix: {x.fix}</p> : null}</div></li>)}</ul>}</Listed>
               : typeof audit === 'string' && audit !== 'running' ? <Notice>{audit}</Notice> : null}
             <Button variant="outline" className="w-fit" disabled={audit === 'running'} onClick={async () => { setAudit('running'); try { setAudit(await get('audit')); } catch (e) { setAudit('Not read: ' + (e as Error).message); } }}>{audit === 'running' ? 'Running the audit…' : 'Run the audit'}</Button>
           </CardContent></Card>
         {gov.data?.installed ? <Card><CardHeader><CardTitle>Agent rules</CardTitle><CardDescription>{gov.data.rules.length} rules across {gov.data.files.length} instruction files.</CardDescription></CardHeader>
           <CardContent className="grid gap-4 pt-3">
-            {gov.data.problems.length ? <ul className="grid gap-2">{gov.data.problems.map((p, i) => <li key={i}><Notice>{p.file}:{p.line} {p.rule}: {p.message}</Notice></li>)}</ul> : <p className="flex items-center gap-2 text-sm text-success"><CheckCircle2 className="size-4" />The rules and instruction files have no problems.</p>}
+            {gov.data.problems.length ? <Listed items={gov.data.problems} text={(p) => `${p.file} ${p.rule} ${p.message}`} label="problems" size={8} loose>{(shown) => <ul className="grid gap-2">{shown.map((p, i) => <li key={i}><Notice>{p.file}:{p.line} {p.rule}: {p.message}</Notice></li>)}</ul>}</Listed> : <p className="flex items-center gap-2 text-sm text-success"><CheckCircle2 className="size-4" />The rules and instruction files have no problems.</p>}
             <Section title="Which rules protect a file"><div className="flex gap-2"><Input value={probe} onChange={(e) => setProbe(e.target.value)} placeholder="src/index.ts" aria-label="File path" /><Button variant="outline" disabled={!probe.trim()} onClick={async () => { try { setProtects((await get<{ protects: { id: string; why: string; instead: string }[] }>('governance?path=' + encodeURIComponent(probe.trim()))).protects); } catch { setProtects([]); } }}>Check</Button></div>
               {protects ? (protects.length ? <ul className="grid gap-1 text-sm">{protects.map((x) => <li key={x.id}><b>{x.id}</b>: {x.why} Instead: {x.instead}</li>)}</ul> : <p className="text-sm text-muted-foreground">No rule protects that file.</p>) : null}</Section>
             {gov.data.problems.some((p) => p.fixable) ? <Button variant="outline" className="w-fit" onClick={() => setFix(true)}><Wrench />Fix the rules files</Button> : null}
@@ -186,29 +196,22 @@ export function ReleaseStep({ x, extra, against, onDone }: { x: NextStep; /** Se
     description={<>{s.does}{a.runs ? <> It runs <code className="font-mono text-xs">{a.runs}</code>, which can take several minutes. You can leave this page.</> : null}</>} />;
 }
 
-export function ReleasesPage() {
+/** What the next version would hold and how versions are numbered: the end of the Releases page. */
+export function NextVersion() {
   const data = useApi<Releases>('releases');
-  return (
-    <>
-      <PageHeader icon={Rocket} title="Releases" description="The next version, what goes in it, and where each open release stands." actions={data.data?.repository && !data.data.open.length ? <FormAction action="release-plan" label="Plan a release" variant="default" icon={Rocket} title="Plan a release" submit="Plan" onDone={data.reload}
-        description={`${data.data.suggestion.version} is suggested because ${data.data.suggestion.why}. Planning publishes nothing.`} fields={[{ name: 'version', label: 'Version', hint: 'patch, minor, major or a number', value: data.data.suggestion.version, required: true }]} /> : null} />
-      <Loader loaded={data}>{(r) => {
-        if (!r.repository) return <Card><EmptyState icon={Rocket} title="This workspace is not a git repository">Releases are numbered from git history.</EmptyState></Card>;
-        const s = r.suggestion;
-        return <div className="grid items-start gap-6 lg:grid-cols-[1fr_380px]">
-          <div className="grid gap-6">
-            <Card><CardHeader><CardDescription>Next version</CardDescription><CardTitle className="font-mono text-3xl">{s.version}</CardTitle></CardHeader>
-              <CardContent className="grid gap-3 pt-3 text-sm"><p>{s.commits.length} commits since {s.since || 'the start'}. {s.version} because {s.why}.</p>{s.notes.map((n) => <Notice key={n}>{n}</Notice>)}
-                {s.commits.length ? <ul className="divide-y rounded-lg border">{s.commits.slice(0, 12).map((c, i) => <li key={i} className="px-3 py-2 font-mono text-xs">{c}</li>)}{s.commits.length > 12 ? <li className="px-3 py-2 text-xs text-muted-foreground">and {s.commits.length - 12} more</li> : null}</ul> : null}</CardContent></Card>
-            {r.open.map((x) => <Card key={x.version}><CardHeader><div className="flex items-center gap-3"><CardTitle className="font-mono">{x.version}</CardTitle>{x.kind === 'hotfix' ? <Badge variant="warning">Hotfix</Badge> : null}{x.branch ? <span className="font-mono text-xs text-muted-foreground">{x.branch}</span> : null}</div></CardHeader>
-              <CardContent className="grid gap-3 pt-3 text-sm"><div className="flex flex-wrap gap-2">{(['tested', 'approved', 'published'] as const).map((k) => <Badge key={k} variant={x.standing[k] ? 'success' : 'secondary'}>{x.standing[k] ? '✓ ' : ''}{k[0]!.toUpperCase() + k.slice(1)}</Badge>)}</div>
-                {x.last ? <p className="text-muted-foreground">{x.last.what} {when(x.last.at)}</p> : null}<p>Next: {x.next.why}</p></CardContent>
-              <CardFooter>{x.active ? x.asks.name === 'approve' ? <Button asChild size="sm"><a href="/app/pipeline">Decide on Test and release</a></Button> : <ReleaseStep key={x.next.command} x={x} onDone={data.reload} /> : <p className="text-sm text-muted-foreground">Finish the newer open release first.</p>}</CardFooter></Card>)}
-          </div>
-          <Card><CardHeader><CardTitle>Numbering</CardTitle><CardDescription>{r.scheme.inUse} is in use; {r.scheme.recommended.scheme} is recommended, because {r.scheme.recommended.why}.</CardDescription></CardHeader>
-            <CardContent className="pt-3"><details><summary className="cursor-pointer text-sm font-medium">How to number a release</summary><pre className="mt-3 whitespace-pre-wrap text-xs text-muted-foreground">{r.guide}</pre></details></CardContent></Card>
-        </div>;
-      }}</Loader>
-    </>
-  );
+  return <Loader loaded={data}>{(r) => {
+    if (!r.repository) return null;
+    const s = r.suggestion;
+    return <div className="mt-6 grid items-start gap-6 @3xl:grid-cols-[1fr_380px]">
+      <div className="grid gap-6">
+        <Card><CardHeader><CardDescription>Next version</CardDescription><CardTitle className="font-mono text-3xl">{s.version}</CardTitle></CardHeader>
+          <CardContent className="grid gap-3 pt-3 text-sm"><p>{s.commits.length} {s.commits.length === 1 ? 'commit' : 'commits'} since {s.since || 'the start'}. {s.version} because {s.why}.</p>{s.notes.map((n) => <Notice key={n}>{n}</Notice>)}
+            <Listed items={s.commits} text={(c) => c} label="commits" size={12} loose>{(shown) => shown.length ? <ul className="divide-y rounded-lg border">{shown.map((c, i) => <li key={i} className="px-3 py-2 font-mono text-xs">{c}</li>)}</ul> : null}</Listed></CardContent></Card>
+        {r.open.filter((x) => !x.active).map((x) => <Card key={x.version}><CardHeader><div className="flex items-center gap-3"><CardTitle className="font-mono">{x.version}</CardTitle>{x.kind === 'hotfix' ? <Badge variant="warning">Hotfix</Badge> : null}{x.branch ? <span className="font-mono text-xs text-muted-foreground">{x.branch}</span> : null}</div></CardHeader>
+          <CardContent className="pt-3 text-sm text-muted-foreground">Also open. Finish the newer release first.</CardContent></Card>)}
+      </div>
+      <Card><CardHeader><CardTitle>Numbering</CardTitle><CardDescription>{r.scheme.inUse} is in use; {r.scheme.recommended.scheme} is recommended, because {r.scheme.recommended.why}.</CardDescription></CardHeader>
+        <CardContent className="pt-3"><details><summary className="cursor-pointer text-sm font-medium">How to number a release</summary><pre className="mt-3 whitespace-pre-wrap text-xs text-muted-foreground">{r.guide}</pre></details></CardContent></Card>
+    </div>;
+  }}</Loader>;
 }

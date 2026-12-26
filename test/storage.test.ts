@@ -1,4 +1,5 @@
 // Storage behind a port: files by default, SQLite optional, the same suite for both, and a checked migration between them.
+import { ownDatabase } from './fixtures/own-database.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -109,8 +110,8 @@ test('a target that silently loses or changes a write is caught by the migration
 });
 
 // The server adapters run when a server is given: ONECREW_TEST_POSTGRES and ONECREW_TEST_MONGODB hold connection strings.
-const pgUrl = process.env.ONECREW_TEST_POSTGRES;
-const mongoUrl = process.env.ONECREW_TEST_MONGODB;
+const pgUrl = await ownDatabase(process.env.ONECREW_TEST_POSTGRES, 'storage');
+const mongoUrl = await ownDatabase(process.env.ONECREW_TEST_MONGODB, 'storage');
 let n = 0;
 const unique = (): string => `t${Date.now().toString(36)}${n++}`;
 

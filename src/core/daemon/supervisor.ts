@@ -13,6 +13,7 @@ import type { Choice } from '../contract.ts';
 import { findLeftovers, getProcessTable, isAlive, killTree, runCapture, sameProcess } from '../proc.ts';
 import type { Leftover, ProcInfo } from '../proc.ts';
 import type { WorkspacePaths } from '../paths.ts';
+import { shellWords } from '../shell-words.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
 import { withPort } from '../port-range.ts';
 import { currentPerson } from '../tenancy.ts';
@@ -24,7 +25,7 @@ import type { Config, ProjectInfo } from '../workspace.ts';
 import type { DaemonEvent, Described, EntryView, GitView, RepoView, StartParams, StatusView, TaskParams } from '../protocol.ts';
 import { stripAnsi } from '../../ui/ansi.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 const TAIL_LINES = 200;
 const SHIM_PATH = fileURLToPath(new URL('./shim.ts', import.meta.url));
 
@@ -348,7 +349,7 @@ export class Supervisor {
     if (existing && existing.state === 'running') throw new Error('repo:check is already running.');
     const rec = this.launch({
       name: 'repo:check', kind: 'job', project: 'repo', dir: this.root, marker: '', answers: [], env,
-      cmd: { cmd: [command, ...flags].join(' '), args: [] }, shell: true,
+      cmd: { cmd: withArgs(command, flags), args: [] }, shell: true,
     });
     return this.view(rec);
   }
@@ -847,11 +848,8 @@ export function inputEndpoint(workspaceId: string, runDir: string, runId: string
   return ['', '', '.', 'pipe', `onecrew-in-${workspaceId}-${runId}`].join(String.fromCharCode(92));
 }
 
-/** Appends the user's extra arguments to a script's command line, quoting any that need it. */
-export function withArgs(command: string, extra: string[]): string {
-  if (!extra.length) return command;
-  return [command, ...extra.map((a) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : JSON.stringify(a)))].join(' ');
-}
+/** Appends the user's extra arguments to a script's command line. */
+export const withArgs = (command: string, extra: string[]): string => (extra.length ? `${command} ${shellWords(extra)}` : command);
 
 function readExit(file: string): { code: number | null; signal?: string | null; error?: string } | null {
   try {

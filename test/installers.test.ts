@@ -72,7 +72,7 @@ test('install.ps1 installs the newest release, pins and moves between versions',
 });
 
 // The self-contained artifact: verified before it is unpacked, installed into one folder and one link, runs without Node.
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 
 const posix = process.platform === 'linux' || process.platform === 'darwin';
 const plat = `${process.platform}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
@@ -149,6 +149,37 @@ test('a tampered artifact fails its checksum and nothing is installed', { skip: 
   } finally { f.cleanup(); }
 });
 
+test('install.sh: a computer without Node.js or git gets the newest release with its own Node.js, and one that has them only when asked', { skip: !posix }, () => {
+  const f = bundleFixture('0.1.0', '0.2.0');
+  try {
+    // Only what the installer uses, so this computer's own node and git are not found; curl answers as GitHub would.
+    const tools = join(f.home, '..', 'tools');
+    mkdirSync(tools);
+    const link = (name: string) => { const at = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout.trim(); if (at) symlinkSync(at, join(tools, name)); };
+    for (const t of ['sh', 'uname', 'tr', 'mktemp', 'grep', 'tail', 'head', 'sed', 'tar', 'gzip', 'mkdir', 'mv', 'ln', 'rm', 'basename', 'dirname', 'sha256sum', 'shasum', 'cut', 'cp', 'cat']) link(t);
+    writeFileSync(join(tools, 'curl'), `#!/bin/sh
+case "$*" in
+  *raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/package.json) printf '{\n  "name": "x",\n  "version": "0.2.0"\n}\n' ;;
+  *github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/download/v*) to=$3; url=$4; rest=\${url#*/download/v}; [ "\${rest%%/*}" = 0.1.0 ] || [ "\${rest%%/*}" = 0.2.0 ] || exit 22; cp "${f.base}/\${url##*/}" "$to" ;;
+  *) exit 22 ;;
+esac
+`, { mode: 0o755 });
+    const bare = { ONECREW_DOWNLOAD_BASE: '', PATH: tools };
+    const first = f.run(bare);
+    assert.equal(first.code, 0, first.out);
+    assert.match(first.out, /This computer has no git, so OneCrew OS is installed with its own Node\.js\.[\s\S]*onecrew 0\.2\.0[\s\S]*onecrew setup/);
+    assert.match(f.run({ ...bare, ONECREW_VERSION: 'v0.1.0' }).out, /onecrew 0\.1\.0/, 'a version can be asked for');
+    assert.match(f.run({ ...bare, ONECREW_VERSION: '9.9.9' }).out, /could not download/);
+    link('git');
+    writeFileSync(join(tools, 'node'), '#!/bin/sh\necho v18.0.0\n', { mode: 0o755 });
+    assert.match(f.run(bare).out, /no Node\.js 24 \(this is v18\.0\.0\)/);
+    writeFileSync(join(tools, 'node'), '#!/bin/sh\necho v24.1.0\n', { mode: 0o755 });
+    writeFileSync(join(tools, 'npm'), '#!/bin/sh\n', { mode: 0o755 });
+    assert.match(f.run({ ...bare, ONECREW_BUNDLE: '1' }).out, /^Installing OneCrew OS from https:\/\/github\.com[\s\S]*onecrew 0\.2\.0/);
+    assert.match(f.run({ ...bare, ONECREW_REPO: '/nowhere' }).out, /cloning \/nowhere/, 'with everything here it is a copy of the source');
+  } finally { f.cleanup(); }
+});
+
 const winPlat = `win-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
 
 test('install.ps1 installs the artifact, upgrades, refuses a tampered one and uninstalls', { skip: process.platform !== 'win32' && 'PowerShell runs it on Windows' }, () => {
@@ -168,8 +199,8 @@ test('install.ps1 installs the artifact, upgrades, refuses a tampered one and un
     return file;
   };
   const script = `try { iex (Get-Content -Raw '${join(ROOT, 'scripts', 'install', 'install.ps1')}'); exit 0 } catch { Write-Output $_.Exception.Message; exit 1 }`;
-  const run = (extra: Record<string, string> = {}) => {
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: { ...process.env, ONECREW_VERSION: '', ONECREW_BIN: '', ONECREW_UNINSTALL: '', ONECREW_DOWNLOAD_BASE: base, ONECREW_DIR: dir, ...extra } });
+  const run = (extra: Record<string, string> = {}, before = '') => {
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', before + script], { encoding: 'utf8', env: { ...process.env, ONECREW_VERSION: '', ONECREW_BIN: '', ONECREW_UNINSTALL: '', ONECREW_DOWNLOAD_BASE: base, ONECREW_DIR: dir, ...extra } });
     return { code: r.status ?? 1, out: `${r.stdout}${r.stderr}` };
   };
   try {
@@ -181,6 +212,11 @@ test('install.ps1 installs the artifact, upgrades, refuses a tampered one and un
     r = run();
     assert.match(r.out, /onecrew 0\.2\.0/);
     assert.deepEqual(readdirSync(dir).sort(), ['0.2.0', 'bin'], 'the old version was removed');
+    // Asked for by name, it comes from the newest release on GitHub, which this stands in for.
+    const github = `function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile) if ($OutFile) { Copy-Item -LiteralPath (Join-Path '${base}' ($Uri -split '/')[-1]) -Destination $OutFile } else { @{ Content = '{ "version": "0.2.0" }' } } }; `;
+    r = run({ ONECREW_DOWNLOAD_BASE: '', ONECREW_BUNDLE: '1' }, github);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /Installing OneCrew OS from https:\/\/github\.com\/RAAIN-Tech-Pvt-Ltd\/one-crew-os\/releases\/download\/v0\.2\.0[\s\S]*onecrew 0\.2\.0/);
     writeFileSync(second, Buffer.concat([readFileSync(second), Buffer.from('x')]));
     r = run();
     assert.notEqual(r.code, 0);

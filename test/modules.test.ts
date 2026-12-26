@@ -86,6 +86,22 @@ test('verify: integrity guard, gates, hash-chained ledger and an approval bound 
 });
 
 
+test('reports: a page made with no account and no network, that names onecrew only when the person asks', async () => {
+  const dir = repo({ 'README.md': 'x\n', 'package.json': '{"scripts":{"test":"node -e \\"process.exit(0)\\""}}' });
+  writeFileSync(join(dir, 'README.md'), 'y\n');
+  assert.equal((await run(dir, 'verify', 'run')).code, 0);
+  const offline = { NODE_OPTIONS: "--import=data:text/javascript,import%20net%20from%20'node:net';net.Socket.prototype.connect=()=>{throw%20new%20Error('no%20network')};" };
+  const build = async (...more: string[]) => {
+    const r = await s.runWith({ cwd: dir, env: offline }, 'reports', 'build', '--title', 'March for Acme', '--out', 'out.html', ...more);
+    assert.equal(r.code, 0, r.text);
+    return readFileSync(join(dir, 'out.html'), 'utf8');
+  };
+  const plain = await build();
+  assert.match(plain, /March for Acme[\s\S]*init[\s\S]*hash chain intact/);
+  assert.doesNotMatch(plain.replace(/onecrew-module-repo-\w+/g, ''), /one\s?crew/i, 'the report is the person’s own');
+  assert.match(await build('--credit'), /with OneCrew OS/);
+});
+
 test('budget: scopes, month forecast, report and anomalies, and the in-session hook guard', async () => {
   const dir = repo({ 'README.md': 'x\n' });
   const month = new Date().toISOString().slice(0, 7);
@@ -253,6 +269,15 @@ test('integrations: Linear and Jira into the work map once, evidence to GitHub a
     for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
     await api.close();
   }
+});
+
+test('fleet run and reports read the work map from the folder the repository names', async () => {
+  const queue = { order: ['W-1', 'W-2'], items: { 'W-1': { id: 'W-1', title: 'named folder', status: 'todo', priority: 1, dependsOn: [] }, 'W-2': { id: 'W-2', title: 'finished in the named folder', status: 'done', doneAt: Date.now(), priority: 1, dependsOn: [] } } };
+  const dir = repo({ 'README.md': 'x\n', '.work/queue.json': JSON.stringify(queue), '.onecrew/standards.json': JSON.stringify({ version: 1, project: 'named', workDir: '.work' }) });
+  assert.match((await run(dir, 'fleet', 'run', '--agent', 'node -e 0', '--parallel', '1')).text, /1 item, 1 at a time/);
+  await run(dir, 'fleet', 'clean');
+  assert.equal((await run(dir, 'reports', 'build', '--out', 'out.html')).code, 0);
+  assert.match(readFileSync(join(dir, 'out.html'), 'utf8'), /finished in the named folder/);
 });
 
 test('fleet fix: a finding becomes a branch only when it follows the rules, and the base is never touched', async () => {

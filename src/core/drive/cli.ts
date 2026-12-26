@@ -2,7 +2,6 @@
  * `onecrew company drive`: the company Drive layout, who may open what, setting it up, and writing records into it
  * (issue 171). It works against the stand-in Drive until the company connects its own (ONECREW_DRIVE_KEY).
  */
-import { join } from 'node:path';
 import { employees, resolve as resolvePerson } from '../company/people.ts';
 import { withRecords } from '../company/records.ts';
 import { minutesOf, sessionsOf, weekOf } from '../company/time.ts';
@@ -12,6 +11,7 @@ import { setUp, writeSheet } from './company-drive.ts';
 import { GoogleDrive } from './google.ts';
 import { expand, readConfig, writeConfig, type DriveConfig, type Expanded } from './layout.ts';
 import { StandInDrive } from './standin.ts';
+import { companyFile } from '../company/home.ts';
 
 export const DRIVE_HELP = `onecrew company drive layout [--as <id>]   the company Drive's folders, what each holds and who may open or change it; with --as, what that person may open
 onecrew company drive status   which Drive is connected (the stand-in until ONECREW_DRIVE_KEY names a service account key) and which folders are set up
@@ -29,7 +29,7 @@ export function connect(root: string, _config: DriveConfig, env: NodeJS.ProcessE
   if (google) return google;
   const domains = employees(root).map((e) => e.email.split('@')[1]).filter(Boolean) as string[];
   const domain = domains.sort((a, b) => domains.filter((d) => d === b).length - domains.filter((d) => d === a).length)[0] ?? 'example.com';
-  return new StandInDrive(join(root, '.onecrew', 'drive-standin.json'), [{ type: 'domain', role: 'writer', domain }]);
+  return new StandInDrive(companyFile(root, '.onecrew', 'drive-standin.json'), [{ type: 'domain', role: 'writer', domain }]);
 }
 
 /** The company Drive with its layout, once a folder is mapped; nothing when the company has set none up. */

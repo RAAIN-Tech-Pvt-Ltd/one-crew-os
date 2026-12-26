@@ -3,9 +3,10 @@
  * as headings, lists, tables and code instead of its punctuation.
  */
 import type { Color } from '../../ui/ansi.ts';
+import type { Line } from './steps.ts';
 
 export interface Span { t: string; c: Color; bold?: boolean }
-export interface Shown { text: string; spans: Span[] }
+export interface Shown { text: string; spans: Span[]; /** The run of steps a click on this row opens or folds. */ fold?: number }
 
 const length = (spans: readonly Span[]): number => spans.reduce((n, s) => n + s.t.length, 0);
 const shown = (spans: Span[]): Shown => ({ text: spans.map((s) => s.t).join(''), spans });
@@ -67,7 +68,8 @@ function table(lines: readonly string[], width: number): Shown[] {
 }
 
 /** Every row of a transcript, ready to draw at this width. */
-export function showTranscript(lines: readonly string[], width: number): Shown[] {
+export function showTranscript(given: readonly (string | Line)[], width: number): Shown[] {
+  const lines = given.map((l) => (typeof l === 'string' ? l : l.text));
   const out: Shown[] = [];
   let fenced = false;
   // A command's own answer is shown as it came, columns and all.
@@ -76,6 +78,15 @@ export function showTranscript(lines: readonly string[], width: number): Shown[]
   const add = (spans: Span[], indent = 0) => out.push(...wrapSpans(spans, width, indent));
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const folded = given[i]!;
+    if (typeof folded !== 'string' && folded.fold !== undefined) {
+      if (out.length && out.at(-1)!.text) out.push({ text: '', spans: [] });
+      asking = false;
+      out.push({ ...wrapSpans([{ t: `${folded.open ? '▾' : '▸'} ${line}`, c: 'darkgray' }], width)[0]!, fold: folded.fold });
+      continue;
+    }
+    const answered = /^\? (.*) · ([a-z ,]+)$/.exec(line);
+    if (answered) { add([{ t: '? ', c: 'yellow' }, { t: answered[1]!, c: 'gray' }, { t: ` · ${answered[2]}`, c: /refused|stopped/.test(answered[2]!) ? 'red' : 'green' }], 2); continue; }
     if (line.startsWith('you> ') || (asking && line.startsWith('     '))) {
       add([{ t: line.startsWith('you> ') ? `❯ ${line.slice(5)}` : `  ${line.slice(5)}`, c: 'green', bold: true }], 2);
       asking = true;

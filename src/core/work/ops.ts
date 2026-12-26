@@ -17,7 +17,7 @@ export interface Actor {
 
 function find(q: Queue, id: string): Item {
   const item = q.items[id] ?? q.items[`gh-${id.replace(/^#/, '')}`] ?? q.items[id.toUpperCase()];
-  if (!item) throw new WorkError(`no item '${id}'. Items: ${q.order.slice(0, 8).join(', ')}${q.order.length > 8 ? ', ...' : ''}`);
+  if (!item) throw new WorkError(`no item '${id}'. ${q.order.length ? `Items: ${q.order.slice(0, 8).join(', ')}${q.order.length > 8 ? ', ...' : ''}` : 'The work map is empty: onecrew work add "<title>"'}`);
   return item;
 }
 

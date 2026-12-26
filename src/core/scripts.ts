@@ -236,6 +236,7 @@ function composerScripts(dir: string): ScriptDef[] {
 
 // ---- local script files -------------------------------------------------------------------------------------------
 
+// A command names its file from the project's folder, where it runs: it is written into settings other computers read.
 const SCRIPT_DIRS = ['scripts', 'script', 'bin', 'tools'];
 const WIN_RUNNERS: Record<string, (f: string) => string> = {
   '.ps1': (f) => `powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "${f}"`,
@@ -285,7 +286,7 @@ function scriptFiles(dir: string, plat: Platform, hasBash: boolean): ScriptDef[]
       const have = found.get(name);
       if (have && order.indexOf(extname(have.from).toLowerCase()) <= order.indexOf(ext)) continue;
       const detail = describeFile(full);
-      found.set(name, { name, source: 'file', command: run(full), cwd: dir, from: join(d, file), detail: detail || file, service: isService(stem, '') });
+      found.set(name, { name, source: 'file', command: run(`${d}/${file}`), cwd: dir, from: join(d, file), detail: detail || file, service: isService(stem, '') });
     }
   }
   return [...found.values()];

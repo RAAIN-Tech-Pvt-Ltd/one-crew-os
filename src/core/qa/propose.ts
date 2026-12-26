@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { recordRun, RoleStore, type RawFinding } from '../roles/store.ts';
 
-export const QA_ROLE = { name: 'qa-runs', outputs: ['qa-script' as const, 'github-issue' as const], autonomy: { 'qa-script': 'propose' as const, 'github-issue': 'propose' as const } };
+export const QA_ROLE = { name: 'qa-runs', outputs: ['qa-script' as const, 'github-issue' as const, 'agent-rework' as const], autonomy: { 'qa-script': 'propose' as const, 'agent-rework': 'propose' as const, 'github-issue': 'propose' as const } };
 
 export function record(store: RoleStore, f: RawFinding, now: number, trigger = 'run'): { id: string; item?: string } {
   const { log } = recordRun(store, QA_ROLE, { findings: [f] }, { now, trigger });

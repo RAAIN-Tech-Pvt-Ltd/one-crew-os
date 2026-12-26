@@ -19,5 +19,5 @@ test('Home offers the failed project\'s fix', () => {
   const entry = { ...run(['Error: listen EADDRINUSE: address already in use 127.0.0.1:4173']), startedAt: 1, pid: 1 };
   const rows = homeRows({ git: { branch: 'main', ahead: 0, behind: 0, changes: 0 }, repos: [], projects: [{ name: 'repo', gitChanged: 0 }], entries: [entry] } as never);
   assert.deepEqual(rows.filter((r) => /fix repo/.test(r.text)).map((r) => r.text.trim()), ['fix repo:  free repo, then start repo']);
-  assert.ok(rows.some((r) => /^ {2}start +run all default projects/.test(r.text)), 'the often used commands say what they do');
+  assert.ok(rows.some((r) => /repo stopped with an error/.test(r.text)), 'what to try next says why');
 });

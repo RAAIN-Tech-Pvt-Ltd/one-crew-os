@@ -23,6 +23,9 @@ The daily loop from branch to merged pull request, without a separate git client
 | Issues | `onecrew issue list [--assigned\|--mentions]`, `issue view <n>` (with its last ten comments), `issue create`, `issue comment <n> -m <text>`, `issue close <n> [--reason done\|not-planned]`, `issue reopen <n>`, `issue label <n> <label> [--remove]`, `issue assign <n> <login\|@me> [--remove]` |
 | Releases | `onecrew release draft` (notes from change records and commits since the last tag), `release create <tag>` (a draft release) |
 
+**In the browser:** **Code > Changes** in the web app shows the same status and history. **New branch** starts one with your
+changes, **Include** and **Leave out** choose what goes in, and **Commit**, **Pull** and **Push** run the same checks.
+
 ## Safety rules, built in
 
 - **Nothing destructive without an explicit flag.** There is no `reset --hard` and no `clean`. Dropping a stash or aborting a merge needs `--yes`.

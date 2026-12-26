@@ -6,9 +6,9 @@
  *
  * The map from a layout key to a real folder id is kept in `.onecrew/drive.json`, so it changes without a code change.
  */
-import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { Employee, Profile } from '../company/people.ts';
+import { companyFile } from '../company/home.ts';
 
 /** Who passes a rule: anyone matching one of its clauses. An empty rule lets no one in. */
 export interface Rule {
@@ -87,6 +87,6 @@ export interface DriveConfig {
   departments?: string[];
 }
 
-export const configFile = (root: string): string => join(root, '.onecrew', 'drive.json');
-export const readConfig = (root: string): DriveConfig => readJson<DriveConfig>(configFile(root), { version: 1, backend: 'stand-in', folders: {} });
+export const configFile = (root: string): string => companyFile(root, '.onecrew', 'drive.json');
+export const readConfig = (root: string): DriveConfig => readRecord<DriveConfig>(configFile(root), { version: 1, backend: 'stand-in', folders: {} });
 export const writeConfig = (root: string, c: DriveConfig): void => writeJsonAtomic(configFile(root), c);

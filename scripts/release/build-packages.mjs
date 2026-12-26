@@ -45,8 +45,16 @@ export function version(tag) {
   return v;
 }
 
-/** The npm package's own version, kept in its manifest; it moves only when the package is published. */
-export const npmVersion = () => JSON.parse(readFileSync(join(PKG, 'npm', 'package.json'), 'utf8')).version;
+/** The published manifest: the product's version and optional packages, so an update by version always finds its package. */
+export function npmManifest() {
+  const { version: v, optionalDependencies } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const { name, ...rest } = JSON.parse(readFileSync(join(PKG, 'npm', 'package.json'), 'utf8'));
+  return { name, version: v, ...rest, optionalDependencies };
+}
+
+/** What the engine reads at run time and tsc does not copy, relative to src/. The web app is built on its own. */
+export const dataFiles = () => readdirSync(join(ROOT, 'src'), { recursive: true }).map((f) => String(f).replaceAll('\\', '/'))
+  .filter((f) => !f.endsWith('.ts') && !f.startsWith('web/app/') && statSync(join(ROOT, 'src', f)).isFile());
 
 /** Compiled engine: build/engine/{dist,bin/onecrew.js,LICENSE,NOTICE}. Shared by every package. */
 function compile() {
@@ -68,12 +76,7 @@ function compile() {
   rmSync(engine, { recursive: true, force: true });
   mkdirSync(join(engine, 'bin'), { recursive: true });
   cpSync(join(BUILD, 'js'), join(engine, 'dist'), { recursive: true });
-  // tsc does not copy data files the engine reads at run time.
-  for (const m of readdirSync(join(ROOT, 'src', 'modules'))) {
-    const data = join(ROOT, 'src', 'modules', m, 'data');
-    if (existsSync(data)) cpSync(data, join(engine, 'dist', 'modules', m, 'data'), { recursive: true });
-  }
-  cpSync(join(ROOT, 'src', 'core', 'kickstart', 'catalog.json'), join(engine, 'dist', 'core', 'kickstart', 'catalog.json'));
+  for (const file of dataFiles()) cpSync(join(ROOT, 'src', file), join(engine, 'dist', file));
   writeFileSync(join(engine, 'package.json'), '{ "type": "module" }\n');
   cpSync(join(PKG, 'npm', 'onecrew.js'), join(engine, 'bin', 'onecrew.js'));
   for (const f of ['LICENSE', 'NOTICE', 'brand.json', 'brand-icon.png', 'brand-icon-192.png', 'brand-icon-512.png']) cpSync(join(ROOT, f), join(engine, f));
@@ -97,7 +100,7 @@ function npm(engine) {
   rmSync(dir, { recursive: true, force: true });
   cpSync(engine, dir, { recursive: true });
   rmSync(join(dir, 'package.json'));
-  cpSync(join(PKG, 'npm', 'package.json'), join(dir, 'package.json'));
+  writeFileSync(join(dir, 'package.json'), `${JSON.stringify(npmManifest(), null, 2)}\n`);
   cpSync(join(PKG, 'npm', 'README.md'), join(dir, 'README.md'));
   const file = run('npm', ['pack', '--silent', '--pack-destination', OUT], dir).trim().split('\n').pop();
   return join(OUT, file);
@@ -117,7 +120,7 @@ function main() {
     built.push(...[fn(engine, v)].flat());
   };
   step('npm', 'npm', npm);
-  console.log(`version ${v}, npm package ${npmVersion()}; built:\n  ${built.map((f) => f.replace(ROOT + '/', '')).join('\n  ') || 'nothing'}`);
+  console.log(`version ${v}; built:\n  ${built.map((f) => f.replace(ROOT + '/', '')).join('\n  ') || 'nothing'}`);
   if (skipped.length) console.log(`skipped: ${skipped.join(', ')}`);
   if (!existsSync(OUT) || built.length === 0) process.exit(1);
 }

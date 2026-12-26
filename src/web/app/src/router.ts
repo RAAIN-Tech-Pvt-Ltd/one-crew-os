@@ -6,10 +6,11 @@ const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
 window.addEventListener('popstate', notify);
 
-export function navigate(to: string): void {
+/** `replace` leaves no step to come back to, for an address that only leads on. */
+export function navigate(to: string, replace = false): void {
   const url = to.startsWith(BASE) ? to : BASE + to;
   if (url === location.pathname + location.search) return;
-  history.pushState(null, '', url);
+  if (replace) history.replaceState(null, '', url); else history.pushState(null, '', url);
   notify();
 }
 

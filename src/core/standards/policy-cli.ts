@@ -51,7 +51,7 @@ export function policyCommand(sub: string, args: string[], io: PolicyIO): number
       if (r.violations.length) lines.push(rows([['severity', 'rule', 'where', 'detail'], ...r.violations.map((v) => [v.severity, `${v.pack}/${v.rule}`, v.file ? `${v.file}${v.line ? `:${v.line}` : ''}` : '-', v.detail])]));
       for (const w of r.waived) lines.push(`waived ${w.pack}/${w.rule}${w.file ? ` (${w.file})` : ''}: ${cfg.waivers[`${w.pack}/${w.rule}`] ?? cfg.waivers[w.rule]}`);
       const rest = r.violations.length - failing.length;
-      lines.push(`${r.ran} rules from ${chosen.map((p) => p.id).join(', ')}: ${failing.length ? `${failing.length} failing` : 'passing'}${rest ? `, ${rest} warnings or notes` : ''}. onecrew policy explain <rule> says why and how to fix.`);
+      lines.push(`${r.ran} rules from ${chosen.map((p) => p.id).join(', ')}: ${failing.length ? `${failing.length} failing` : 'passing'}${rest ? `, ${rest} warning${rest === 1 ? '' : 's'} or notes` : ''}. onecrew policy explain <rule> says why and how to fix.`);
       io.out(lines.join('\n'));
       return failing.length ? 1 : 0;
     }

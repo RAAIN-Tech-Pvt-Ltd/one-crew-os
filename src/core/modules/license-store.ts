@@ -69,10 +69,15 @@ export class LicenseManager {
     return grants(this.check(), entitlement);
   }
 
-  /** Store a token the platform issued, and the device secret on sign-in. Refuses a token that does not verify. */
+  /**
+   * Store a token the platform issued, and the device secret on sign-in. Refuses a token that does not verify. A token
+   * the platform issued later than any time seen is proof of the time, so a clock that once ran ahead does not hold it back.
+   */
   install(token: string, secret?: string): LicenseCheck {
     const s = this.read();
-    const now = this.now(s);
+    const fresh = verifyLicense(token, { keyring: this.keyring, deviceId: this.deviceId, now: this.clock() });
+    const known = verifyLicense(s.token ?? '', { keyring: this.keyring, deviceId: this.deviceId, now: this.clock() });
+    const now = fresh.state === 'valid' && fresh.claims!.iat > (known.claims?.iat ?? 0) ? this.clock() : this.now(s);
     const check = verifyLicense(token, { keyring: this.keyring, deviceId: this.deviceId, now });
     if (check.state !== 'valid') return check;
     this.write({ token, secret: secret ?? s.secret, lastSeen: now });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { addEmployee } from '../src/core/company/people.ts';
 import { timeCommand, type Io } from '../src/core/company/time-cli.ts';
-import { atLocal, localDate, mondayOf } from '../src/core/company/time.ts';
+import { atLocal, localDate, mondayOf, weekOf } from '../src/core/company/time.ts';
 
 const TZ = 'Asia/Kathmandu';
 const at = (iso: string): Io => ({ now: new Date(iso), tz: TZ });
@@ -162,4 +162,14 @@ test('a storage plan that keeps timesheets in PostgreSQL needs its address, and 
   assert.match(run('clockin', '--as lee', TUE).text, /keeps attendance in PostgreSQL, but ONECREW_RECORDS_URL is not set/);
   plan('sqlite', 'postgres');
   assert.match(run('clockin', '--as lee', TUE).text, /attendance and timesheets are read together/);
+});
+
+test('a correction cannot start a session in the future, and a week is a real date', () => {
+  const c = company();
+  const id = /session (\S+)/.exec(c.run('clockin', '--as lee', TUE).text)?.[1] ?? 'lee.20261215T030000Z';
+  const ahead = c.run('timesheet', `correct ${id} --in 23:00 --reason "typo" --as lee`, TUE_LATER);
+  assert.equal(ahead.code, 1);
+  assert.match(ahead.text, /start in the future/);
+  assert.throws(() => weekOf('2026-02-30'), /is not a date/);
+  assert.equal(weekOf('2026-12-15'), '2026-12-14');
 });

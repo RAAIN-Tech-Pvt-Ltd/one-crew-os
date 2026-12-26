@@ -3,10 +3,10 @@
  * A file with a wrong entry is refused whole: a typo never loosens who approves or what may be said.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { SECRET_ENV } from '../delivery/services.ts';
 import { parseQuiet } from '../schedule/quiet.ts';
 import { PLATFORMS, type Platform } from './types.ts';
+import { companyFile } from '../company/home.ts';
 
 export interface SocialSettings {
   version: 1;
@@ -31,7 +31,7 @@ export interface SocialSettings {
 
 /** Below every platform's own limit, so a mistake is stopped here first. */
 export const DAILY: Record<Platform, number> = { linkedin: 5, x: 10, facebook: 5, instagram: 5, youtube: 3, tiktok: 3 };
-export const settingsFile = (root: string): string => join(root, '.onecrew', 'social.json');
+export const settingsFile = (root: string): string => companyFile(root, '.onecrew', 'social.json');
 const DEFAULTS: SocialSettings = { version: 1, approvers: 1, banned: [], unreleased: [], daily: {} };
 
 const words = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim().length > 1);

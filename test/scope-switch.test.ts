@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { switchCommand } from '../src/core/company/scopes-cli.ts';
 import { addUnit, currentScope, scopeChoices, scopeView } from '../src/core/company/scopes.ts';
-import { headerRows } from '../src/ui/header.ts';
+import { whereBadge } from '../src/core/places.ts';
+import { headerRow } from '../src/ui/header.ts';
 import { navHtml, rolePagesApi } from '../src/web/pages.ts';
 
 const dir = (p: string): string => mkdtempSync(join(tmpdir(), p));
@@ -61,8 +62,7 @@ test('the web pages read the scope, switch it, and empty the inbox outside it', 
 });
 
 test('the header names the scope when one is set', () => {
-  const status = { root: '/w/shop', git: { branch: 'dev', ahead: 0, behind: 0, changes: 0, total: 0 }, daemon: { pid: 1, startedAt: 0, version: '1.2.3' } };
-  const rows = (scope: string): string => headerRows(status, 190, 30, '', 0, undefined, scope).map((r) => r.map((c) => c.t).join('')).join('\n');
-  assert.match(rows('product:portal'), /scope: product:portal/);
-  assert.doesNotMatch(rows(''), /scope:/);
+  const row = (scope: string): string => headerRow({ status: { root: '/w/shop' }, where: whereBadge({}), scope }, 190).map((c) => c.t).join('');
+  assert.match(row('product:portal'), /scope product:portal/);
+  assert.doesNotMatch(row(''), /scope/);
 });

@@ -1,31 +1,16 @@
-// Every page of the app, grouped as the sidebar shows them.
-import { Activity, BookOpen, Bot, ClipboardCheck, FolderGit2, GitBranch, Inbox, KanbanSquare, Megaphone, Plug, Rocket, Route, ScrollText, Server, Settings, Workflow, ShieldCheck, Sparkles, SquareCode, Users, type LucideIcon } from 'lucide-react';
+// Every page of the app: the parts of the seven places that `core/places.ts` lists, which the terminal's menu shows too.
+import { Activity, BookOpen, Bot, CalendarClock, ClipboardCheck, FolderGit2, GitBranch, GitPullRequest, Inbox, KanbanSquare, Megaphone, Plug, Receipt, Rocket, Route, ScrollText, Server, Settings, ShieldCheck, Sparkles, SquareCode, Users, Building2, Code2, type LucideIcon } from 'lucide-react';
+import { MOVED, PLACES, type PlaceId } from '../../../core/places.ts';
 
-export interface PageDef { path: string; title: string; icon: LucideIcon; group: string; keywords?: string }
+export { MOVED, PLACES };
+export interface PageDef { path: string; title: string; icon: LucideIcon; place: PlaceId; group: string; keywords: string }
 
-export const GROUPS = ['Home', 'Company', 'Work', 'Engineering', 'System'] as const;
+export const PLACE_ICONS: Record<PlaceId, LucideIcon> = { inbox: Inbox, agents: SquareCode, work: KanbanSquare, projects: FolderGit2, code: Code2, company: Building2, settings: Settings };
+const ICONS: Record<string, LucideIcon> = {
+  '/inbox': Inbox, '/agents': SquareCode, '/work': KanbanSquare, '/jobs': CalendarClock, '/agent-runs': Activity, '/projects': FolderGit2, '/git': GitBranch, '/pulls': GitPullRequest, '/qa': ClipboardCheck, '/quality': ShieldCheck, '/pipeline': Rocket,
+  '/people': Users, '/decisions': ScrollText, '/roles': Bot, '/briefings': BookOpen, '/runs': Receipt, '/posts': Megaphone, '/settings': Settings, '/connections': Plug, '/models': Route, '/server': Server, '/setup': Sparkles,
+};
 
-export const PAGES: PageDef[] = [
-  { path: '/inbox', title: 'Inbox', icon: Inbox, group: 'Home', keywords: 'findings review approve' },
-  { path: '/people', title: 'People', icon: Users, group: 'Company', keywords: 'employees team onboarding' },
-  { path: '/decisions', title: 'Decisions', icon: ScrollText, group: 'Company', keywords: 'approve propose' },
-  { path: '/briefings', title: 'Briefings', icon: BookOpen, group: 'Company', keywords: 'reports' },
-  { path: '/roles', title: 'Role assistants', icon: Bot, group: 'Company', keywords: 'roles agents ceo cto' },
-  { path: '/runs', title: 'Runs and spend', icon: Activity, group: 'Company', keywords: 'budget cost' },
-  { path: '/posts', title: 'Posts', icon: Megaphone, group: 'Company', keywords: 'social media calendar approve publish linkedin x' },
-  { path: '/projects', title: 'Projects', icon: FolderGit2, group: 'Work', keywords: 'start stop logs services' },
-  { path: '/work', title: 'Work map', icon: KanbanSquare, group: 'Work', keywords: 'tasks claim board' },
-  { path: '/agents', title: 'Coding agents', icon: SquareCode, group: 'Work', keywords: 'sessions approvals rules claude codex' },
-  { path: '/models', title: 'Models', icon: Route, group: 'Work', keywords: 'routing presets providers claude codex gemini opencode' },
-  { path: '/git', title: 'Git and GitHub', icon: GitBranch, group: 'Engineering', keywords: 'commit push pull request issues' },
-  { path: '/qa', title: 'QA', icon: ClipboardCheck, group: 'Engineering', keywords: 'test cases browser evidence live run' },
-  { path: '/quality', title: 'Quality', icon: ShieldCheck, group: 'Engineering', keywords: 'tests checks audit' },
-  { path: '/pipeline', title: 'Test and release', icon: Workflow, group: 'Engineering', keywords: 'pipeline deploy staging production environments go no-go ci cd tests' },
-  { path: '/releases', title: 'Releases', icon: Rocket, group: 'Engineering', keywords: 'version' },
-  { path: '/connections', title: 'Connections', icon: Plug, group: 'System', keywords: 'github slack integrations social linkedin x facebook instagram youtube tiktok' },
-  { path: '/server', title: 'Company server', icon: Server, group: 'System', keywords: 'host self-hosted connect chat agent team jobs' },
-  { path: '/setup', title: 'Setup', icon: Sparkles, group: 'System', keywords: 'set up configure company folders agent rules first run' },
-  { path: '/settings', title: 'Settings', icon: Settings, group: 'System', keywords: 'config preferences' },
-];
+export const PAGES: PageDef[] = PLACES.flatMap((p) => p.parts.filter((x) => x.path).map((x) => ({ path: x.path!, title: p.parts.length > 1 ? x.title : p.title, icon: ICONS[x.path!] ?? PLACE_ICONS[p.id], place: p.id, group: p.title, keywords: `${p.title} ${x.words ?? ''}` })));
 
 export const pageFor = (path: string): PageDef | undefined => PAGES.find((p) => p.path === path);

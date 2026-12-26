@@ -7,18 +7,16 @@ notes and finished work, asks the people who may speak for the company, and publ
 
 ## Connect your accounts
 
-Register an app for your company on each platform, name it in `.onecrew/social.json`, and sign in once:
-
-```json
-{ "version": 1, "apps": { "linkedin": { "clientId": "86abc", "secretEnv": "LINKEDIN_SECRET" } } }
-```
+Register an app for your company on each platform, keep it, and sign in once:
 
 ```
-onecrew social secret set LINKEDIN_SECRET
+onecrew social app                          # where to register each app, and the return address to give it
+onecrew social app set linkedin 86abc       # asks for the app's secret
 onecrew social accounts connect linkedin:acme
 ```
 
-Your browser opens the platform's own sign-in page. You can do the same from **Connections** in the web app. Tokens are
+Your browser opens the platform's own sign-in page. You can do all of it from **Connections** in the web app, on
+your computer or on your company's server, where the platform comes back to the server's own address. Tokens are
 kept in your computer's secret store (Keychain, Secret Service or Windows Credential Manager), never in a file. OneCrew
 renews them, and tells you a week ahead when you have to sign in again yourself.
 

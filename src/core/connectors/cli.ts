@@ -1,7 +1,6 @@
 /** `onecrew company connector`: the tools the company connected, as one person sees them. */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { employees, resolve, verified, type Employee } from '../company/people.ts';
+import { employees, resolve, deciding, type Employee } from '../company/people.ts';
 import { proveActor, SIGN_IN_OWNERS } from '../company/signin-rule.ts';
 import { SECRET_ENV, type Fetch } from '../delivery/services.ts';
 import { connect as connectDrive } from '../drive/cli.ts';
@@ -17,6 +16,7 @@ import { secretNamed, secretStore } from '../storage/vault.ts';
 import { add, auditOf, changes, items, places, read, type Connector, type Resource, type Use } from './connector.ts';
 import { driveConnector } from './drive.ts';
 import { SCOPES, slackConnector } from './slack.ts';
+import { companyFile } from '../company/home.ts';
 
 export const CONNECTOR_HELP = `onecrew company connector list   the tools that can be connected, and which are
 onecrew company connector places <tool> --as <id>   the folders or channels that person may open, asked now
@@ -31,9 +31,16 @@ onecrew company connector audit   who read or wrote what, and what was refused`;
 export interface ConnectorIO { out: (t: string) => void; home?: string; env?: NodeJS.ProcessEnv; fetch?: Fetch; secrets?: SecretStore; api?: GitHubApi; now?: number }
 
 /** What the company allowed, by whom and when. The token is not here, only the name it is kept under. */
-interface Allowed { secretEnv: string; by: string; at: string }
-const fileOf = (root: string): string => join(root, '.onecrew', 'connectors.json');
+interface Allowed { secretEnv: string; by: string; at: string; team?: string }
+const fileOf = (root: string): string => companyFile(root, '.onecrew', 'connectors.json');
 const allowed = (root: string): Record<string, Allowed> => (existsSync(fileOf(root)) ? readJson<{ tools?: Record<string, Allowed> }>(fileOf(root), {}).tools ?? {} : {});
+
+export const slackAllowed = (root: string): Allowed | undefined => allowed(root).slack;
+/** Allows the company's Slack under the name its token is kept by, or no longer when there is none. */
+export function allowSlack(root: string, secretEnv: string | undefined, by: string, team?: string, now = Date.now()): void {
+  const { slack: _, ...others } = allowed(root);
+  writeJsonAtomic(fileOf(root), { version: 1, tools: secretEnv ? { ...others, slack: { secretEnv, by, at: new Date(now).toISOString(), ...(team ? { team } : {}) } } : others });
+}
 
 /** The connectors of this company. One nobody allowed is listed, and refuses before its tool is called. */
 export function connectors(root: string, io: Omit<ConnectorIO, 'out'> = {}): Connector[] {
@@ -75,12 +82,12 @@ export async function connectorCommand(args: string[], root: string, io: Connect
     if (sub === 'connect' || sub === 'disconnect') {
       if (tool === 'drive') throw new Error('the company\'s Drive is connected with ONECREW_DRIVE_KEY and onecrew company drive setup');
       if (tool !== 'slack') throw new Error('only slack is connected this way');
-      const who = verified(root, id)!;
+      const who = deciding(root, id);
       const keep = (outcome: 'ok' | 'refused', detail: string): void => { appendAudit(auditOf(root, io.home), { who: who.employee.id, what: `${sub}ed`, scope: tool, outcome, from: 'this computer', detail }, now); };
       if (!(SIGN_IN_OWNERS as readonly string[]).includes(who.authority)) { keep('refused', who.authority); throw new Error(`refused: only ${SIGN_IN_OWNERS.join(' or ')} may ${sub} a tool; ${who.employee.id} is ${who.authority}`); }
-      const { slack: _, ...others } = allowed(root), name = f.one('secret-env') ?? '';
+      const name = f.one('secret-env') ?? '';
       if (sub === 'connect' && !SECRET_ENV.test(name)) throw new Error('--secret-env is the name the token is kept under, such as SLACK_READ_TOKEN, never the token');
-      writeJsonAtomic(fileOf(root), { version: 1, tools: sub === 'connect' ? { ...others, slack: { secretEnv: name, by: who.employee.id, at: new Date(now).toISOString() } } : others });
+      allowSlack(root, sub === 'connect' ? name : undefined, who.employee.id, undefined, now);
       keep('ok', sub === 'connect' ? name : '');
       out(sub === 'connect' ? `Slack is allowed by ${who.employee.id}. Its app needs only these bot scopes: ${SCOPES.join(', ')}. Keep the token with: onecrew social secret set ${name}` : 'Slack is not connected any more.');
       return 0;

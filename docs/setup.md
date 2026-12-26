@@ -36,6 +36,20 @@ onecrew setup --yes --standards standard   # the defaults, with the standards ki
 onecrew setup --help     # flags that pre-answer steps
 ```
 
+## In the browser
+
+**Settings**, **Setup** asks the same questions as a form. The steps are listed with where you are, choices are ticked instead of
+typed, and what is suggested is filled in already.
+
+| Card | What it goes through |
+| --- | --- |
+| **Your company** | the seven parts of the [company setup](company-os.md), with where each stands. Each is saved by itself, and one can be opened alone |
+| **This repository** | the three short steps above |
+| **Everything on this computer** | all eleven steps |
+
+**Back** returns to the question before. On the last step, **Change** beside a line goes back to the step it came from. A setup
+begun in the browser can be carried on in the terminal, and the other way round.
+
 ## Leaving and coming back
 
 Setup keeps your answers on this computer after each one, so closing the window, pressing Ctrl+C or a sign-in that goes

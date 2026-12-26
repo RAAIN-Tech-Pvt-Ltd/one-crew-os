@@ -4,11 +4,13 @@
  *
  * Each system gets a plan (files to write, commands to run) that can be printed before anything changes.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, posix, win32 } from 'node:path';
 import { workspaceId } from '../paths.ts';
+import { stateDir } from './check-run.ts';
+import { onecrewEntry } from '../entry.ts';
 
 export interface InstallPlan {
   system: 'windows' | 'launchd' | 'systemd' | 'cron';
@@ -131,6 +133,13 @@ export function planInstall(t: InstallTarget): InstallPlan {
   };
 }
 
+/** The plan for this computer: which scheduler it has, and where this copy of onecrew is. */
+export function planHere(root: string, o: { home?: string; node?: string; entry?: string } = {}): InstallPlan {
+  const systemdUser = process.platform === 'linux' && spawnSync('systemctl', ['--user', 'is-system-running'], { windowsHide: true, encoding: 'utf8' }).status !== null
+    && spawnSync('systemctl', ['--user', 'show-environment'], { windowsHide: true, stdio: 'ignore' }).status === 0;
+  return planInstall({ root, node: o.node ?? process.execPath, entry: o.entry ?? onecrewEntry(), stateDir: stateDir(root, o.home), systemdUser });
+}
+
 /** A command, its output, and whether it is allowed to fail (removing what is not there). */
 function run(cmd: string[], mayFail: boolean): string {
   const r = spawnSync(cmd[0] as string, cmd.slice(1), { encoding: 'utf8', windowsHide: true });
@@ -178,4 +187,14 @@ export function installed(p: InstallPlan): boolean {
   if (p.system === 'windows') return spawnSync('schtasks', ['/Query', '/TN', p.name], { windowsHide: true }).status === 0;
   if (p.cronLine) return crontab().includes(p.cronLine.slice(p.cronLine.lastIndexOf('# ')));
   return p.files.every((f) => existsSync(f.path) && (f.utf16 || readFileSync(f.path, 'utf8') === f.text));
+}
+
+/** The same answer without holding up the program that asks: a page waits for it, nothing else does. */
+export async function ticking(root: string, home?: string): Promise<boolean> {
+  const ask = (cmd: string, args: string[]): Promise<string | undefined> => new Promise((ok) => execFile(cmd, args, { windowsHide: true, timeout: 10_000 }, (e, out) => ok(e ? undefined : String(out))));
+  const t = { root, node: process.execPath, entry: onecrewEntry(), stateDir: stateDir(root, home) };
+  if (process.platform === 'win32') return await ask('schtasks', ['/Query', '/TN', planInstall(t).name]) !== undefined;
+  if (process.platform === 'darwin') return existsSync(planInstall(t).files[0]!.path);
+  if (planInstall({ ...t, systemdUser: true }).files.every((f) => existsSync(f.path))) return true;
+  return (await ask('crontab', ['-l']))?.includes(`# ${planInstall(t).name}`) === true;
 }

@@ -1,6 +1,6 @@
 # Getting started
 
-From nothing installed to your projects running, watched and handed to the next session, in nine steps. Each says what to type, what you will see and what to do if it goes wrong.
+From nothing installed to your projects running, watched and handed to the next session, in ten steps. Each says what to type, what you will see and what to do if it goes wrong.
 
 onecrew is one terminal for everything around your code: your running projects, coding agents, checks and tests, git
 and GitHub, the hand-off between work sessions, and the business files and brand assets around a product.
@@ -12,7 +12,8 @@ that. It takes about ten minutes.
 
 ## Before you start
 
-You need two things on your computer. Check them in any terminal:
+The one-line install in step 1 works on any computer: without Node.js 24, npm or git, it brings its own Node.js. With them you also get
+the shell tab and the terminal in the browser, and installing by hand needs them. To see what you have, type in any terminal:
 
 ```
 node --version
@@ -21,8 +22,8 @@ git --version
 
 | You see | Meaning |
 | --- | --- |
-| `v24.0.0` or higher, and a git version | ready |
-| a Node version below 24 | install the current Node.js from nodejs.org, then open a new terminal |
+| `v24.0.0` or higher, and a git version | you have everything |
+| a Node version below 24 | the one-line install still works. For the two extras, install the current Node.js from nodejs.org, then open a new terminal |
 | `command not found` or `not recognized` | that program is not installed, or the terminal was opened before it was |
 
 **Which terminal:** on Windows, PowerShell or Windows Terminal; on macOS, Terminal; on Linux, any.
@@ -31,8 +32,10 @@ git --version
 
 You install onecrew once, and it then works in every project. There are two ways; both end in the same place.
 
-**The easy way.** Paste one line into a terminal. It clones the public repository, checks your computer, installs the
-`onecrew` command, asks for your project folder, and carries on with steps 3 and 4 below for you.
+**The easy way.** Paste one line into a terminal. It checks your computer, installs the `onecrew` command, asks for your project
+folder, and carries on with the setup. Where it had to bring its own Node.js, it stops after installing: carry on with step 2.
+
+On Windows, in PowerShell:
 
 ```
 irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.ps1 | iex
@@ -54,7 +57,7 @@ npm link
 onecrew --version
 ```
 
-You should see `onecrew 0.1.0` (or a later version). If `onecrew` is not found, open a new terminal and try again;
+You should see `onecrew 0.1.1` (or a later version). If `onecrew` is not found, open a new terminal and try again;
 `npm link` changes your PATH for terminals opened after it. Keep this folder: onecrew runs from it, and
 [Updating](updating.md) pulls new versions into it.
 
@@ -249,12 +252,14 @@ down
 
 `onecrew help` lists the commands most days need, by what they are for: run projects, hand work over, check work and use
 agents. Once your workspace keeps a company, it adds `company setup`, `role` and `inbox`. Every other command is listed by
-area under `onecrew help advanced`.
+area under `onecrew help advanced`. `onecrew help start`, or `onecrew start --help`, says what one command takes and
+runs nothing.
 
 ## What to read next
 
 | You want to | Read |
 | --- | --- |
+| set up a company, a server for it and its people | [Choose your setup](choose-your-setup.md) |
 | understand each setup question | [Guided setup](setup.md) |
 | run any script, like an editor's task list | [Projects and scripts](projects-and-scripts.md) |
 | see every command of the workspace terminal | [The workspace terminal](workspace-terminal.md) |

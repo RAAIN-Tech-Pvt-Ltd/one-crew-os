@@ -56,11 +56,11 @@ test('the tab switches sessions by command, asks through a background job, and o
   await pane.handle('window', 'claude', 'claude', client as never, (p) => opened.push(p));
   assert.deepEqual(opened, ['claude']);
   const rows = pane.rows('claude', 'claude', 100, 8, ['agent:s1']);
-  assert.ok(rows.some((r) => r.right.startsWith('> s1 ')));
-  assert.ok(!rows.some((r) => r.session === 's2'), 'a blank session that is not open is not listed');
+  assert.ok(rows.some((r) => r.nav?.session === 's1' && r.nav.t.startsWith('▌')));
+  assert.ok(!rows.some((r) => r.nav?.session === 's2'), 'a blank session that is not open is not listed');
 });
 
-test('a long conversation scrolls back, and the open session lists its sub-agents', () => {
+test('a long conversation scrolls back, and the details list its sub-agents', () => {
   const store = new PaneStore(temp(), temp());
   const pane = new AgentPane('.', store);
   const s = pane.current('claude', 'claude');
@@ -69,7 +69,8 @@ test('a long conversation scrolls back, and the open session lists its sub-agent
   assert.equal(pane.rows('claude', 'claude', 100, 5, [], 10)[4]!.left, 'line 40');
   // Under the session's two title rows.
   assert.equal(pane.rows('claude', 'claude', 100, 5, [], 999)[2]!.left, '● Task(search the tests)');
-  assert.ok(pane.rows('claude', 'claude', 100, 16, []).some((r) => r.right.includes('1 search the')));
+  pane.toggle('info');
+  assert.ok(pane.rows('claude', 'claude', 100, 24, []).some((r) => r.info?.t.includes('1 search the')));
 });
 
 test('only a signed-in agent counts as set up', () => {

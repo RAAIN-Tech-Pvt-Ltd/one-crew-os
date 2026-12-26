@@ -30,7 +30,7 @@ function CaseView({ run, c, live }: { run: string; c: QaCaseRun; live: boolean }
   const next = c.steps.find((s) => s.state === 'running') ?? c.steps.find((s) => s.state === 'waiting');
   const files = c.evidence.filter((e) => !['screenshot', 'video', 'trace'].includes(e.kind));
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)] xl:items-start">
+    <div className="grid gap-4 @5xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)] @5xl:items-start">
       <Card className="overflow-hidden">
         <div className="flex items-center gap-2 border-b px-4 py-2 text-sm text-muted-foreground">{live ? <><Eye className="size-4" aria-hidden />Live, as it happens</> : shot ? `After step ${shot.step}` : 'No picture was kept'}</div>
         {live ? <img src={`/api/qa-live?run=${encodeURIComponent(run)}&case=${encodeURIComponent(c.id)}`} alt={`The screen of ${c.name}, live`} className="block min-h-48 w-full bg-muted/40 object-contain" />

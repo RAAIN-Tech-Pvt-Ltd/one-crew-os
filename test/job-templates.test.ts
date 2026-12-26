@@ -21,6 +21,7 @@ test('every built-in template is a valid agent job once it has a name and a time
   for (const [name, t] of Object.entries(BUILT_IN)) {
     const { description, ...rest } = t;
     assert.ok(description, `${name} says what it is for`);
+    assert.doesNotMatch(JSON.stringify(rest), /bin\/onecrew\.js/, `${name} runs in a repository that is not onecrew's own`);
     const needsSource = !rest.fromCheck && !rest.files && !rest.item && !rest.issues && !rest.prompt;
     const job = { id: 'x', at: 'daily 02:00', ...rest, ...(needsSource ? { prompt: 'a placeholder source' } : {}) } as Job;
     const v = validate({ version: 1, jobs: [job] });

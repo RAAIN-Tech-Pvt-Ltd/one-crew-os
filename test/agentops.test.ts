@@ -353,6 +353,7 @@ test('telemetry events from Claude Code become usage records and the receiver st
   assert.equal(res.status, 200);
   assert.equal((await fetch(`http://127.0.0.1:${addr.port}/v1/logs`, { method: 'POST', body: 'not json' })).status, 400);
   assert.equal((await fetch(`http://127.0.0.1:${addr.port}/v1/logs`)).status, 405);
+  assert.equal((await fetch(`http://127.0.0.1:${addr.port}/v1/logs`, { method: 'POST', headers: { origin: 'https://evil.test' }, body: JSON.stringify(payload) })).status, 403, 'a web page cannot report use');
   server.close();
   assert.deepEqual(got, [1]);
 });

@@ -5,7 +5,7 @@
  */
 import type { BranchInfo, GitStatus } from '../core/git/git.ts';
 import type { Update } from '../core/git/updates.ts';
-import { blank, heading, line, summary, table, type Action, type TableRow, type ViewRow } from './table.ts';
+import { blank, line, summary, table, type Action, type TableRow, type ViewRow } from './table.ts';
 
 export interface GitData {
   status: GitStatus;
@@ -154,32 +154,4 @@ const NO_REPOSITORY = (w: number): ViewRow[] => [line('This workspace is not a g
 export function gitSectionRows(section: GitSection, d: GitData | null, w: number): GitRow[] {
   if (!d) return NO_REPOSITORY(w);
   return section === 'changes' ? changes(d.status, w) : section === 'history' ? history(d, w) : section === 'branches' ? branches(d, w) : pulls(d, w);
-}
-
-/** One line on the overview: how many pull requests are open, how many fail their checks, and what is new. */
-function overviewLine(d: GitData): string {
-  const open = d.pulls ?? [];
-  const failing = open.filter((p) => p.checks === 'fail').length;
-  const parts = [`Open pull requests: ${open.length}`];
-  if (failing) parts.push(`${failing} failing checks`);
-  if (d.updates?.length && !d.updatesFirst) parts.push(`${d.updates.length} new since you last looked`);
-  if (d.issues?.length) parts.push(`${d.issues.length} issue(s) assigned to you`);
-  return `${parts.join('  ·  ')}${parts.length > 1 ? '  (Pull requests)' : ''}`;
-}
-
-/** The overview: where the branch stands, what changed, the latest commits and the pull requests. */
-export function gitRows(d: GitData | null, w: number, height: number): GitRow[] {
-  if (!d) return NO_REPOSITORY(w);
-  const s = d.status;
-  const files = fileRows(s);
-  const MOST = 6;
-  const rows: GitRow[] = [
-    ...head(s, [{ label: 'Pull', command: 'git pull' }, { label: 'Push', command: 'git push' }, { label: 'Commit', command: 'git commit -m ""' }], w),
-    blank(),
-    ...(files.length ? table([{ head: 'STATE', width: 18 }, { head: 'FILE' }], files.slice(0, MOST), w) : [line('Working tree clean.', 'darkgray', w)]),
-    ...(files.length > MOST ? [line(`  and ${files.length - MOST} more on Changes`, 'darkgray', w)] : []),
-    blank(), heading('Latest commits', w), ...history(d, w, 5),
-    ...(d.pulls === undefined ? [] : [blank(), line(d.pulls === null ? 'Pull requests: not shown; they need the gh program, signed in to GitHub' : overviewLine(d), 'darkgray', w)]),
-  ];
-  return rows.slice(0, Math.max(2, height));
 }

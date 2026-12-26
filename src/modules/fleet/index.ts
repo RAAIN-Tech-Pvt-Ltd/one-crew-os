@@ -22,6 +22,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { type Ctx, args, command, onecrewArgv, onecrewJson, dataHome, git, out, readJson, repoRoot, sh, sha256, table, UsageError, writeJson, writeText, workDir } from '../_shared/kit.ts';
+import { sparesTemplate } from '../../core/standards/env-files.ts';
 
 interface WorkItem {
   id: string;
@@ -187,11 +188,11 @@ function judge(job: Job, base: string, r: Rules, maxFiles: number, check: string
   const dirty = git(job.worktree, ['status', '--porcelain'], { allowFail: true }).trim();
   if (!commits) return { state: 'nothing', reason: dirty ? 'the agent changed files but committed nothing' : 'the agent made no change', files: [] };
   if (dirty) return { state: 'rejected', reason: 'it left uncommitted changes, so the branch is not what was checked', files: [] };
-  const files = git(job.worktree, ['diff', '--name-only', `${base}...HEAD`]).split(/\r?\n/).filter(Boolean);
+  const files = git(job.worktree, ['diff', '--name-only', '-z', '--no-renames', `${base}...HEAD`]).split('\0').filter(Boolean);
   if (files.length > maxFiles) return { state: 'rejected', reason: `it changed ${files.length} files; the limit is ${maxFiles}`, files };
   for (const f of files) {
     if (GUARD_RAILS.some((g) => globRe(g).test(f))) return { state: 'rejected', reason: `it changed ${f}, which holds the rules and checks`, files };
-    const p = r.protectedPaths.find((x) => globRe(x.glob).test(f));
+    const p = r.protectedPaths.find((x) => globRe(x.glob).test(f) && !sparesTemplate(x.glob, f));
     if (p) return { state: 'rejected', reason: `it changed ${f}, which is ${p.why}`, files };
   }
   const command = check ?? (r.installed ? `${r.onecrewCommand} standards check --tier full` : null);
@@ -406,7 +407,7 @@ export function activate(ctx: Ctx): void {
       run.jobs.push({ repo, item: item.id, title: item.title, ...wt, log: join(logDir, `${basename(repo)}-${item.id}.log`), state: 'pending' });
     }
     saveRun(run);
-    out(`Run ${id}: ${run.jobs.length} items, ${parallel} at a time (${run.agent}).`);
+    out(`Run ${id}: ${run.jobs.length} item${run.jobs.length === 1 ? '' : 's'}, ${parallel} at a time (${run.agent}).`);
     await pool(run.jobs, parallel, async (job) => {
       job.state = 'running';
       job.startedAt = new Date().toISOString();

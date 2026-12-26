@@ -61,13 +61,14 @@ test('a session is headed by its title, apart from what was said in it', () => {
   assert.ok(rows[0]!.spans!.some((s) => s.bold));
 });
 
-test('the account’s email, plan, limits and context are beside the conversation, not in its tab', () => {
+test('the account’s email, plan, limits and context are in the details, not in its tab', () => {
   const store = new PaneStore(mkdtempSync(join(tmpdir(), 'crew-about-')), mkdtempSync(join(tmpdir(), 'crew-about-home-')));
   const pane = new AgentPane(store.root, store);
   const s = pane.current('claude', 'claude');
   store.save({ ...s, context: { used: 50_000, window: 200_000 } });
   pane.accounts = [{ id: 'claude', provider: 'claude', own: true, name: 'a@example.test', plan: 'pro' }];
-  const side = pane.rows('claude', 'claude', 120, 30, []).map((r) => r.right).join('\n');
+  pane.toggle('info');
+  const side = pane.rows('claude', 'claude', 120, 30, []).map((r) => r.info?.t).join('\n');
   assert.match(side, /Account · claude[\s\S]*a@example\.test[\s\S]*plan +pro[\s\S]*5 hours[\s\S]*week[\s\S]*context +50k \/ 200k \(25%\)/);
-  assert.match(side, /Sub-agents of s1/);
+  assert.match(side, /Changed files[\s\S]*This run[\s\S]*Account · claude/);
 });

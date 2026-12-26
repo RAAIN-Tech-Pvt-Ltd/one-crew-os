@@ -55,6 +55,12 @@ export function sessionStart(file: string, id: string, now = Date.now()): number
   return read(file).sessions.find((x) => x.hash === h && live(x, now))?.created;
 }
 
+/** Whose live session this is. Moves no clock. */
+export function sessionPerson(file: string, id: string, now = Date.now()): string | undefined {
+  const h = hashOf(id);
+  return read(file).sessions.find((x) => x.hash === h && live(x, now))?.employee;
+}
+
 export function endSession(file: string, id: string): boolean {
   const s = read(file);
   const before = s.sessions.length;
@@ -94,6 +100,8 @@ export class RateLimit {
   private readonly windowMs: number;
   constructor(limit = 5, windowMs = 60_000) { this.limit = limit; this.windowMs = windowMs; }
   allow(key: string, now = Date.now()): boolean {
+    // Whoever asks from many addresses must not fill the memory with them.
+    if (this.hits.size > 10_000) for (const [k, at] of this.hits) if (now - at.at(-1)! >= this.windowMs) this.hits.delete(k);
     const recent = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
     if (recent.length >= this.limit) { this.hits.set(key, recent); return false; }
     recent.push(now);

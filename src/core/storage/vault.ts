@@ -4,7 +4,7 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { KeychainSecrets, SECRET_NAME } from './keychain.ts';
 import type { SecretStore } from './types.ts';
 
@@ -20,7 +20,7 @@ export class VaultSecrets implements SecretStore {
     this.key = Buffer.from(key.trim(), 'base64');
     if (this.key.length !== 32) throw new Error(`${SECRETS_KEY} must be 32 random bytes in base64, such as the output of: openssl rand -base64 32`);
   }
-  private items(): Record<string, Sealed> { return readJson<{ items?: Record<string, Sealed> }>(this.file, {}).items ?? {}; }
+  private items(): Record<string, Sealed> { return readRecord<{ items?: Record<string, Sealed> }>(this.file, {}).items ?? {}; }
   get(name: string): string | undefined {
     const s = Object.entries(this.items()).find(([k]) => k === name)?.[1];
     if (!s) return undefined;

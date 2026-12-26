@@ -38,7 +38,7 @@ test('one finding for the same failure, one issue on approval, and the case agai
 
   // Nothing is filed before a person approves it, and then with its steps and its evidence.
   const gh = github(), [item] = inboxEntries(where);
-  assert.match(item!.wouldWrite.join('\n'), /would file in acme\/shop/);
+  assert.match(item!.wouldWrite.join('\n'), /would file a bug in acme\/shop/);
   setConnection(s.root, 'github-issue', true);
   await answerItem(where, item!.id, 'approve', { api: gh.api });
   const filed = gh.calls.find((c) => c.method === 'POST')!.body!;

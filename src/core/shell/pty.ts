@@ -9,7 +9,7 @@ import { INSTALL_ARGS } from '../product-packages.ts';
 
 const PRODUCT = fileURLToPath(new URL('../../..', import.meta.url));
 
-interface Pty { onData(f: (d: string) => void): void; onExit(f: () => void): void; write(d: string): void; resize(c: number, r: number): void; kill(): void }
+interface Pty { onData(f: (d: string) => void): void; onExit(f: (e?: { exitCode?: number }) => void): void; write(d: string): void; resize(c: number, r: number): void; kill(): void }
 interface Screen {
   write(d: string, done?: () => void): void;
   resize(c: number, r: number): void;

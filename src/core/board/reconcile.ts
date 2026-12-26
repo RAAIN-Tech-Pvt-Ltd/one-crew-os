@@ -33,9 +33,11 @@ export interface Snapshot {
   pulls: PullSnapshot[];
   /** The Status options the project really has, once they have been read; null when the caller did not read them. */
   statuses: string[] | null;
+  /** Issues whose work item someone holds, with who: from this computer's work map. */
+  claims?: ReadonlyMap<number, string>;
 }
 
-export type Event = 'merged' | 'checks-failed' | 'checks-passed' | 'pull-request' | 'closed' | 'by-hand';
+export type Event = 'claimed' | 'qa-passed' | 'released' | 'merged' | 'checks-failed' | 'checks-passed' | 'pull-request' | 'closed' | 'by-hand';
 
 export interface Drift {
   issue: number;
@@ -85,6 +87,22 @@ export function checkState(rollup: unknown): { state: CheckState; failing: strin
 }
 
 /**
+ * What proves a state, for a move an agent makes by hand: nothing moves on an agent's word alone. Returns what is
+ * missing, or null when the evidence is there.
+ */
+export function missingEvidence(snapshot: Snapshot, issue: IssueSnapshot, role: Role | undefined): string | null {
+  const pulls = snapshot.pulls.filter((p) => p.issues.includes(issue.number) && p.state !== 'CLOSED');
+  const open = pulls.filter((p) => p.state === 'OPEN' && !p.draft);
+  switch (role) {
+    case 'inProgress': return snapshot.claims?.has(issue.number) ? null : 'a started work item for this issue (onecrew work start)';
+    case 'prReview': return open.length ? null : 'an open pull request that names the issue and is not a draft';
+    case 'rework': return open.some((p) => p.checks === 'fail') ? null : 'a failed check on its pull request';
+    case 'readyForQA': return pulls.some((p) => p.state === 'MERGED') || open.some((p) => p.checks === 'pass' && p.approved) ? null : 'a merged pull request, or one whose checks pass and whose review approved it';
+    default: return 'a person, who makes this move';
+  }
+}
+
+/**
  * The moves the board is missing. A move is only ever to a later status in the configured order, so an issue that is
  * already at or past the target is left alone and a person's own move is never undone.
  */
@@ -100,6 +118,8 @@ export function drift(snapshot: Snapshot, config: BoardConfig): Report {
   const rework = nameOf('rework');
   const readyForQA = rankOfRole('readyForQA');
   const prReview = rankOfRole('prReview');
+  const inProgress = rankOfRole('inProgress');
+  const passed = rankOfRole('readyForStaging');
 
   const byIssue = new Map<number, PullSnapshot[]>();
   for (const pr of snapshot.pulls) {
@@ -148,6 +168,10 @@ export function drift(snapshot: Snapshot, config: BoardConfig): Report {
       });
     };
 
+    if (passed !== undefined && readyForQA !== undefined && here >= readyForQA && here < passed && issue.labels.some((l) => l.toLowerCase() === config.labels.qaPassed.toLowerCase())) {
+      push('readyForStaging', 'qa-passed', `it carries the ${config.labels.qaPassed} label`);
+      continue;
+    }
     if (merged && readyForQA !== undefined && here < readyForQA) {
       push('readyForQA', 'merged', `pull request #${merged.number} merged`);
       continue;
@@ -163,7 +187,10 @@ export function drift(snapshot: Snapshot, config: BoardConfig): Report {
     }
     if (ready && prReview !== undefined && here < prReview) {
       push('prReview', 'pull-request', `pull request #${ready.number} is ready for review`);
+      continue;
     }
+    const holder = snapshot.claims?.get(issue.number);
+    if (holder && inProgress !== undefined && here < inProgress) push('inProgress', 'claimed', `${holder} started its work item`);
   }
 
   const unmapped = [...unmappedCounts.entries()].map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count);

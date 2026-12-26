@@ -68,7 +68,7 @@ export function lastExchange(store: PaneStore, id: string): { asked: string; sai
   const lines = store.transcript(id, 400);
   const at = lines.map((l) => l.startsWith('you> ')).lastIndexOf(true);
   const asked = at < 0 ? '' : lines[at]!.slice(5).trim();
-  const said = lines.slice(at + 1).reverse().find((l) => l.trim() && !l.startsWith('  ') && !l.startsWith('>'))?.trim() ?? '';
+  const said = lines.slice(at + 1).reverse().find((l) => l.trim() && !l.startsWith('  ') && !/^(>|-- |\? )/.test(l))?.trim() ?? '';
   return { asked: asked.slice(0, 120), said: said.slice(0, 120) };
 }
 

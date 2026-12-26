@@ -102,8 +102,8 @@ test('a rename moves the folder, the GitHub repository and every saved path, and
   const h = home();
   const product = repo(parent, 'acme-app', 'https://github.com/Acme/acme-app.git');
   const from = repo(parent, 'acme-internal', 'https://github.com/Acme/acme-internal.git');
-  registerWorkspace(product, [from], h, null);
-  saveCompany({ owner: 'Acme', name: 'Acme', slug: 'acme', os: from, products: [], renamed: [] }, h, null);
+  registerWorkspace(product, [from], h);
+  saveCompany({ owner: 'Acme', name: 'Acme', slug: 'acme', os: from, products: [], renamed: [] }, h);
   const run = fake();
   const plan = planRename(from, 'acme-os', run);
   assert.deepEqual(plan.problems, []);

@@ -9,6 +9,7 @@ import { workspacePaths } from '../src/core/paths.ts';
 import { runSetup } from '../src/core/setup.ts';
 import { describeQuestion } from '../src/core/setup-session.ts';
 import { setupPageApi } from '../src/web/setup-page.ts';
+import type { GitHubApi } from '../src/core/roles/github.ts';
 
 const repo = (): string => {
   const root = mkdtempSync(join(tmpdir(), 'web-setup-'));
@@ -72,5 +73,92 @@ test('setup runs in the browser as the same questions the terminal asks, and eit
     // `again` is the terminal's own way of saying: the folder is set up, or has answers kept.
     await runSetup({ say: () => undefined, ask: async (_q, key) => { seen.push(key); if (key === 'resume') throw new Error('stop here'); return ''; }, ...quiet, progress: (await import('../src/core/setup-progress.ts')).fileProgress(home, left) }, { cwd: left, yes: false, scope: 'repository' }).catch(() => undefined);
     assert.ok(seen.includes('resume'), 'the terminal offers to continue what the browser left');
+  });
+});
+
+test('the company is set up as parts with forms: each is saved by itself, one can be opened alone, and a wrong answer is said', async () => {
+  const root = repo(), home = mkdtempSync(join(tmpdir(), 'web-setup-home-')), saved: number[] = [];
+  const api: GitHubApi = { call: (method, path) => {
+    assert.equal(method, 'GET');
+    const p = path.replace(/[?&]per_page=100&page=\d+$/, '');
+    if (p === 'user') return { id: 7, login: 'dana' };
+    if (/page=([2-9]|10)$/.test(path)) return [];
+    if (p === 'orgs/acme/teams') return [{ slug: 'eng' }];
+    if (p.endsWith('/members')) return [{ id: 7, login: 'dana' }];
+    if (p.endsWith('/repos')) return [];
+    throw new Error(`unexpected ${path}`);
+  } };
+  const repos = { list: () => [{ id: 1, fullName: 'acme/shop', private: true, readme: 'npm install; src/ holds the app' }, { id: 2, fullName: 'acme/handbook', private: true, description: 'Company handbook and policies' }], teams: () => [] };
+  const page = setupPageApi({ root, home, hosted: () => ({ api, repos }), companySaved: () => { saved.push(1); return []; } });
+  type V = ReturnType<typeof page.session.view>;
+  const answer = async (v: V, a: string): Promise<V> => (await page.actions['setup-answer']!.run({ answer: a, seq: v.question!.seq })) as V;
+  await withHome(home, async () => {
+    assert.deepEqual(page.session.view().offers, ['company-os'], 'a server has no repository of its own to set up');
+    const before = ((await page.endpoints['setup-parts']!(new URLSearchParams())) as { parts: V['parts'] }).parts;
+    assert.equal(before.length, 7);
+    assert.ok(before.every((p) => p.state !== 'done'));
+
+    let v = (await page.actions['setup-start']!.run({ scope: 'repository' })) as V;
+    assert.equal(v.saves, 'each');
+    assert.deepEqual(v.parts.map((p) => p.state), ['now', 'later', 'later', 'later', 'later', 'later', 'later']);
+    assert.deepEqual([v.question!.form!.kind, v.question!.form!.label], ['yesno', 'Add yourself (GitHub dana) as the company owner?']);
+    v = await answer(v, 'y');
+    v = await answer(v, 'dana');
+    v = await answer(v, 'not an address');
+    assert.match(v.question!.problem!, /"not an address" is not an email address/);
+    v = await answer(v, 'dana@acme.test');
+    assert.equal(v.question!.problem, undefined);
+    v = await answer(v, 'leadership');
+    v = await answer(v, 'Founder');
+    assert.equal(v.parts[0]!.state, 'set');
+    assert.equal(v.parts[1]!.state, 'now');
+    assert.deepEqual(v.question!.form!.skip, { value: 'skip', label: 'Not now' });
+    assert.equal(saved.length, 0);
+    v = (await page.actions['setup-cancel']!.run({})) as V;
+    assert.equal(v.status, 'cancelled');
+    assert.equal(saved.length, 1, 'what is done is saved when the person leaves');
+
+    // One part alone: the others are read and not asked.
+    v = (await page.actions['setup-start']!.run({ part: 2 })) as V;
+    assert.equal(v.question!.key, 'company:org');
+    v = await answer(v, 'acme');
+    v = await answer(v, 'y');
+    assert.equal(v.status, 'done', v.error);
+    v = (await page.actions['setup-start']!.run({ part: 3 })) as V;
+    v = await answer(v, 'y');
+    const form = v.question!.form!;
+    assert.equal(form.kind, 'names');
+    assert.deepEqual(form.options!.map((o) => [o.label, o.note]), [['acme/shop', 'shop']]);
+    v = await answer(v, '1=webshop');
+    assert.equal(v.status, 'done', v.error);
+    const { tree } = await import('../src/core/company/scopes.ts');
+    assert.deepEqual(tree(root).products.map((p) => p.id), ['webshop']);
+    v = (await page.actions['setup-start']!.run({ part: 4 })) as V;
+    assert.deepEqual([v.question!.form!.kind, v.question!.form!.value, v.question!.form!.none], ['checks', '1', 'none']);
+    await page.actions['setup-cancel']!.run({});
+    await assert.rejects(async () => page.actions['setup-start']!.run({ scope: 'other' }), /scope is/);
+  });
+});
+
+test('every question of the whole setup is a form, and the last one shows what was chosen with a way to change it', async () => {
+  const root = repo(), home = mkdtempSync(join(tmpdir(), 'web-setup-home-')), page = setupPageApi({ root, home, io: quiet });
+  type V = ReturnType<typeof page.session.view>;
+  await withHome(home, async () => {
+    let v = (await page.actions['setup-start']!.run({ scope: 'company' })) as V, last = v.question!;
+    for (let i = 0; i < 80 && v.status === 'waiting'; i++) {
+      last = v.question!;
+      assert.ok(last.form, `${last.key} has no form`);
+      assert.doesNotMatch(`${last.form.label} ${last.form.help ?? ''}`, /Enter|y\/n/, last.key);
+      if (last.key === 'confirm') break;
+      v = (await page.actions['setup-answer']!.run({ answer: '', seq: last.seq })) as V;
+    }
+    assert.equal(last.key, 'confirm');
+    assert.equal(v.parts.length, 11);
+    assert.equal(v.parts[10]!.state, 'now');
+    assert.ok(last.form!.review!.some((r) => r.step === 6 && r.label === 'test command'));
+    v = (await page.actions['setup-answer']!.run({ answer: '6', seq: last.seq })) as V;
+    assert.equal(v.parts[5]!.state, 'now');
+    assert.equal(v.question!.key, 'check');
+    await page.actions['setup-cancel']!.run({});
   });
 });

@@ -5,7 +5,7 @@
  * the work is in the finding's history. Nothing is closed, deleted or merged here.
  */
 import { spawnSync } from 'node:child_process';
-import type { Finding } from './store.ts';
+import type { Finding, IssueType } from './store.ts';
 
 export interface GitHubApi { call(method: 'GET' | 'POST' | 'PATCH' | 'PUT', path: string, body?: unknown): unknown }
 
@@ -42,6 +42,25 @@ export function issueBody(f: Finding, map: IssueMapping): string {
   return [...map.headings.map((h) => `### ${h}\n\n${(given[h] ?? fallback[h])!.trim()}`), marker(f)].join('\n\n');
 }
 
+/** What repositories call each kind of issue, in the order they are looked for. */
+const NAMES: Record<IssueType, RegExp[]> = {
+  bug: [/^(type[:/ ]*)?bug$/i, /^defect$/i], improvement: [/^(type[:/ ]*)?improvement$/i, /^(type[:/ ]*)?enhancement$/i, /^(feature|user story)$/i],
+  gap: [/^gap$/i, /^(type[:/ ]*)?(improvement|enhancement)$/i, /^(feature|user story)$/i, /^task$/i], feature: [/^(type[:/ ]*)?(feature|user story)$/i, /^enhancement$/i], task: [/^(type[:/ ]*)?task$/i, /^chore$/i],
+};
+const first = (names: readonly string[], kind: IssueType): string | undefined => { for (const re of NAMES[kind]) { const n = names.find((x) => re.test(x)); if (n) return n; } return undefined; };
+/** The type and the label of a kind of issue, among those the repository already has. None is ever created. */
+export function chooseKind(kind: IssueType, types: readonly string[], labels: readonly string[]): { type?: string; label?: string } {
+  const type = first(types, kind), label = first(labels, kind);
+  return { ...(type ? { type } : {}), ...(label ? { label } : {}) };
+}
+function kindOn(api: GitHubApi, repo: string, kind: IssueType): { type?: string; label?: string } {
+  const names = (path: string): string[] => { const r = api.call('GET', path); return Array.isArray(r) ? r.map((x: { name?: unknown }) => String(x.name ?? '')) : []; };
+  let types: string[] = [];
+  // Only an organization has issue types, and a personal account answers that there are none.
+  try { types = names(`orgs/${repo.split('/')[0]}/issue-types`); } catch { /* no types there */ }
+  return chooseKind(kind, types, names(`repos/${repo}/labels?per_page=100`));
+}
+
 interface Issue { number: number; state: string; html_url?: string; body?: string | null }
 
 /** Files the finding's proposal, or comments on the issue it already has. Returns what happened, for the Inbox. */
@@ -59,9 +78,10 @@ export function fileIssue(api: GitHubApi, f: Finding, map: IssueMapping = DEFAUL
     : ((api.call('GET', `search/issues?q=${encodeURIComponent(`repo:${repo} is:issue "onecrew-finding:${f.fingerprint}" in:body`)}`) as { items?: Issue[] }).items ?? []).find((i) => (i.body ?? '').includes(marker(f)));
   if (existing?.state === 'open') return comment(existing.number, existing.html_url);
   if (existing) throw new Error(`${repo}#${existing.number} was closed for this finding; it is not reopened. Reopen it on GitHub, or reject this item`);
+  const kind = f.proposal.type ? kindOn(api, repo, f.proposal.type) : {}, type = map.type ?? kind.type, labels = [...new Set([...(map.labels ?? []), ...(kind.label ? [kind.label] : [])])];
   const created = api.call('POST', `repos/${repo}/issues`, {
     title: f.proposal.title, body: issueBody(f, map),
-    ...(map.type ? { type: map.type } : {}), ...(map.labels?.length ? { labels: map.labels } : {}), ...(map.milestone ? { milestone: map.milestone } : {}),
+    ...(type ? { type } : {}), ...(labels.length ? { labels } : {}), ...(map.milestone ? { milestone: map.milestone } : {}),
   }) as Issue;
   return { ref: `${repo}#${created.number}`, ...(created.html_url ? { url: created.html_url } : {}), note: `filed ${repo}#${created.number}` };
 }

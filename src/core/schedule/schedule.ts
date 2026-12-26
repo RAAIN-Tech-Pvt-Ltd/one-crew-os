@@ -37,6 +37,8 @@ export interface Job {
   /** The environment the cases run on; this computer's own app when absent. */
   on?: string;
   fixes?: boolean;
+  /** Every open pull request whose newest commit is not tested yet. */
+  pulls?: boolean;
   /** When: `hourly`, `every 30m`, `every 6h`, `daily 02:00`, `weekdays 09:00`, `weekly mon 08:00`, `monthly 1 03:00`. Local time. */
   at: string;
   /** File a work-map item when the job finds something [true]. */
@@ -64,6 +66,8 @@ export interface Job {
   prompt?: string;
   /** A check only reports: it records what it found and files a work item. An agent job is `report` (keeps nothing, says what it would change) or `propose` (opens a draft pull request) [report]. */
   mode?: 'report' | 'propose' | 'branch' | 'push';
+  /** The commit the work starts from; the newest of this checkout when absent. */
+  from?: string;
   /** For mode `push`: the branch to push straight to. */
   target?: string;
   /** Skip the repository checks and the commit and push hooks for this job. It is written in the change record, the commit and the pull request. Secrets, protected paths and the file limit are never skipped. */
@@ -269,6 +273,7 @@ export function validate(file: unknown): { ok: true; file: ScheduleFile } | { ok
       if (j.prompt !== undefined && !(typeof j.prompt === 'string' && j.prompt.trim().length > 0 && j.prompt.length <= 4000)) problems.push(`${where}: prompt is 1 to 4000 characters`);
       if (j.fromCheck && !(j.fromCheck in CHECKS)) problems.push(`${where}: fromCheck must be one of ${Object.keys(CHECKS).join(', ')}`);
       if (typeof j.budgetUsd !== 'number' || !(j.budgetUsd >= 0)) problems.push(`${where}: an agent job needs "budgetUsd", the most it may spend (0 for no limit)`);
+      if (j.from !== undefined && !(typeof j.from === 'string' && /^[0-9a-f]{40}$/.test(j.from))) problems.push(`${where}: from is a whole commit id`);
       if (j.mode !== undefined && !['report', 'propose', 'branch', 'push'].includes(j.mode)) problems.push(`${where}: mode is report, propose, branch or push`);
       if (j.mode === 'push' && !(typeof j.target === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$/.test(j.target) && !j.target.includes('..'))) problems.push(`${where}: mode push needs "target", the branch to push to`);
       if (j.mode !== 'push' && j.target !== undefined) problems.push(`${where}: target is only for mode push`);
@@ -295,7 +300,7 @@ export function validate(file: unknown): { ok: true; file: ScheduleFile } | { ok
     } else if (j.check === 'role') {
       if (typeof j.role !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(j.role)) problems.push(`${where}: a role job needs "role": "<name>"`);
     } else if (j.check === 'qa') {
-      if ((typeof j.cases === 'string' && /^[\w:./#-]+( [\w:./#-]+)*$/.test(j.cases) && !/(^| )-/.test(j.cases)) === (j.fixes === true)) problems.push(`${where}: a qa job needs "cases", such as "tag:smoke", or "fixes": true`);
+      if (j.pulls === true ? j.cases !== undefined || j.fixes !== undefined : (typeof j.cases === 'string' && /^[\w:./#-]+( [\w:./#-]+)*$/.test(j.cases) && !/(^| )-/.test(j.cases)) === (j.fixes === true)) problems.push(`${where}: a qa job needs "cases", such as "tag:smoke", or "fixes": true, or "pulls": true`);
       if (j.on !== undefined && !(typeof j.on === 'string' && /^[a-z0-9][a-z0-9-]{0,30}$/.test(j.on))) problems.push(`${where}: on is the name of an environment, such as staging`);
     } else if (j.check !== 'role-events' && j.check !== 'social' && !(j.check in CHECKS)) {
       problems.push(`${where}: check must be one of ${[...Object.keys(CHECKS), 'command'].join(', ')}`);
@@ -348,7 +353,7 @@ export function commandFor(job: Job): { onecrew: string[] } | { shell: string } 
   if (job.check === 'agent') throw new Error(`${job.id} is an agent job; it is run by runAgentJob`);
   if (job.check === 'role') return { onecrew: ['role', 'run', job.role ?? '', '--trigger', 'schedule'] };
   if (job.check === 'role-events') return { onecrew: ['role', 'watch'] };
-  if (job.check === 'qa') return { onecrew: job.fixes ? ['qa', 'verify', '--post'] : ['qa', 'run', ...job.cases!.split(' '), ...(job.on ? ['--on', job.on] : [])] };
+  if (job.check === 'qa') return { onecrew: job.pulls ? ['qa', 'pr', '--open', '--post', ...(job.on ? ['--on', job.on] : [])] : job.fixes ? ['qa', 'verify', '--post'] : ['qa', 'run', ...job.cases!.split(' '), ...(job.on ? ['--on', job.on] : [])] };
   if (job.check === 'social') return { onecrew: ['social', 'tick'] };
   return job.check === 'command' ? { shell: job.run ?? '' } : { onecrew: [...CHECKS[job.check].args] };
 }

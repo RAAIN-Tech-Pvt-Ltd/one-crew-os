@@ -1,7 +1,7 @@
 /** `onecrew social`: post plans and the posts made from them. */
 import { proveActor } from '../company/signin-rule.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
-import { accessToken, beginConnect, disconnect, finishConnect } from './accounts.ts';
+import { accessToken, appFor, appHelp, beginConnect, disconnect, finishConnect, setApp } from './accounts.ts';
 import { approvePost, askForChange, editPost, preview, rejectPost, type AnswerInput } from './approval.ts';
 import { planFrom, upcoming } from './plans.ts';
 import { openAddress, waitForReturn } from './loopback.ts';
@@ -35,6 +35,8 @@ onecrew social accounts connect <account> [--page <id>] [--by <your id>]   sign 
       --paste        when the browser is on another computer: then onecrew social accounts finish "<the address it ended on>"
 onecrew social accounts check <account>   whether it still works; it is renewed when it is about to end
 onecrew social accounts disconnect <account> [--by <your id>]
+onecrew social app             the company's own app on each platform: where to register it, and its return address
+onecrew social app set <platform> <client id> [--by <your id>]   keep it; its secret is read from the terminal or a pipe
 onecrew social secret set <NAME> | remove <NAME>   keep an app's secret in this computer's secret store; it is read from the terminal or a pipe
 onecrew social retry <P-n>     send a post again to the accounts it did not reach
 onecrew social look <P-n>      whether a published post is still there on each platform
@@ -99,7 +101,7 @@ export async function socialCommand(args: string[], root: string, io: SocialIO):
     const json = f.has('json');
     if (sub === 'help') { out(SOCIAL_HELP); return args.length ? 0 : 2; }
     store = new SocialStore(root, io.home);
-    const deps = (): Deps => ({ root, store: store!, now, ...(io.home ? { home: io.home } : {}), ...(io.writer ? { writer: io.writer } : {}), ...(io.probe ? { probe: io.probe } : {}), ...(io.media ? { media: io.media } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), ...(io.hub ? { hub: io.hub } : {}), ...(io.env ? { env: io.env } : {}), ...(io.secrets ? { secrets: io.secrets } : {}), ...(io.sleep ? { sleep: io.sleep } : {}) });
+    const deps = (): Deps => ({ root, store: store!, now, ...((io.env ?? process.env).ONECREW_SERVER ? { origin: (io.env ?? process.env).ONECREW_SERVER! } : {}), ...(io.home ? { home: io.home } : {}), ...(io.writer ? { writer: io.writer } : {}), ...(io.probe ? { probe: io.probe } : {}), ...(io.media ? { media: io.media } : {}), ...(io.fetch ? { fetch: io.fetch } : {}), ...(io.hub ? { hub: io.hub } : {}), ...(io.env ? { env: io.env } : {}), ...(io.secrets ? { secrets: io.secrets } : {}), ...(io.sleep ? { sleep: io.sleep } : {}) });
     if (sub === 'write') {
       const p = store.post(rest[0] ?? '');
       if (!['drafting', 'blocked', 'waiting'].includes(p.state)) throw new Error(`${p.id} is ${p.state}, so it is not written again`);
@@ -145,6 +147,7 @@ export async function socialCommand(args: string[], root: string, io: SocialIO):
     }
     if (sub === 'plan') return planCommand(rest, f, store, root, io, json);
     if (sub === 'accounts') return await accountsCommand(rest, f, deps(), root, io, json);
+    if (sub === 'app') return await appCommand(rest, f, deps(), root, io);
     if (sub === 'secret') return await secretCommand(rest, deps(), io);
     if (sub === 'retry') { out(postLines(retryPost(deps(), rest[0] ?? '')).join('\n')); out('It goes out at the next look, within 15 minutes, or now with: onecrew social tick'); return 0; }
     if (sub === 'look') { const all = await lookPost(deps(), rest[0] ?? ''); for (const l of all) out(`${l.account}: ${l.is === 'there' ? 'still there' : 'gone from the platform'}`); if (!all.length) out('it is not published anywhere'); return 0; }
@@ -283,6 +286,23 @@ async function secretLine(): Promise<string> {
     }
   } finally { input.setRawMode(false); process.stdout.write('\n'); }
   return text.trim();
+}
+async function appCommand([what, platform = '', clientId = '']: string[], f: Flags, d: Deps, root: string, io: SocialIO): Promise<number> {
+  if (what === undefined || what === 'list') {
+    for (const p of PLATFORMS) {
+      const h = appHelp(d, p);
+      let state = 'ready';
+      try { appFor(d, p); } catch { state = 'not set'; }
+      io.out(`${p.padEnd(10)} ${state.padEnd(8)} register at ${h.register}; return address ${h.redirect}`);
+    }
+    return 0;
+  }
+  const p = PLATFORMS.find((x) => x === platform);
+  if (what !== 'set' || !p || !clientId) throw new Error(`onecrew social app set <platform> <client id>, with a platform of ${PLATFORMS.join(', ')}`);
+  const by = person(root, f, io), secret = await (io.secretLine ?? secretLine)();
+  setApp(d, p, { clientId, ...(secret ? { secret } : {}) }, by ? { id: by } : undefined);
+  io.out(`The ${p} app is kept. Connect an account with: onecrew social accounts connect ${p}:<name>`);
+  return 0;
 }
 async function secretCommand([what, name = '']: string[], d: Deps, io: SocialIO): Promise<number> {
   if (!SECRET_ENV.test(name) || (what !== 'set' && what !== 'remove')) throw new Error('onecrew social secret set <NAME> or remove <NAME>, with the name your settings use, such as LINKEDIN_SECRET');

@@ -69,7 +69,7 @@ test('conversations held outside the product are listed for this workspace and c
   pane.finder = async (p) => listOutside(p, root, {}, home);
   const client = { root, call: async () => ({ entries: [] }) } as never;
   assert.match((await pane.handle('/resume', 'claude', 'claude', client))!, /o1 {2}fix the build {3}\(outside\)/);
-  assert.ok(pane.rows('claude', 'claude', 120, 24, []).some((r) => r.action === 'outside:abc-1'));
+  assert.ok((pane.fold('outside'), pane.rows('claude', 'claude', 120, 24, []).some((r) => r.nav?.action === 'outside:abc-1')));
   assert.match((await pane.handle('/resume o1', 'claude', 'claude', client))!, /continues: fix the build/);
   assert.equal(pane.current('claude', 'claude').resume, 'abc-1');
   assert.deepEqual(pane.outsideOf('claude').map((o) => o.id), ['abc-1'], 'once opened it stays where it was listed');

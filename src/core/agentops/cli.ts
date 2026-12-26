@@ -787,7 +787,9 @@ async function usage(args: string[], json: boolean, io: OpsIO): Promise<number> 
   const html = (): string => dashboardHtml('onecrew usage', sections, io.now(), skipped ? `${skipped} unreadable line(s) were skipped.` : undefined);
   if (sub === 'dashboard') {
     const port = Number(p.flags.get('port') ?? 7433);
-    const server = createServer(async (_req, res) => {
+    const server = createServer(async (req, res) => {
+      // A page of another site can point its own name at this computer; it then asks for that name.
+      if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host ?? '')) { res.writeHead(421).end(); return; }
       const fresh = filterRecords(priceRecords((await ledger.readAll()).records, store.prices()), filter);
       const s2 = sections.map((s) => ({ ...s, rows: s.title === 'Tokens per day' ? aggregate(fresh, [], 'day') : aggregate(fresh, s.by.filter((b) => (DIMENSIONS as readonly string[]).includes(b)) as Dimension[], s.by.includes(bucket) && bucket !== 'none' ? bucket : 'none') }));
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });

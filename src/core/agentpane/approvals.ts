@@ -1,8 +1,8 @@
 /**
  * The requests waiting for a person, across the sessions of one workspace or of every workspace on this computer, and
- * the two safe answers to them. The
- * terminal answers in the session itself; the web page uses this. It offers only yes and no: remembering an answer for
- * the session, changing the request or stopping the session stay in the terminal, where the whole request is on screen.
+ * the answers to them. A list offers only yes and no. The open session, where the whole request is on screen, also
+ * offers what the terminal's card does: allowing a tool for the session, which a high risk never gets, and asking for
+ * another way.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -12,6 +12,7 @@ import { PaneStore } from './sessions.ts';
 export interface Approval { session: string; provider: string; account: string; tool: string; detail: string; tier?: string }
 
 export const WEB_ANSWERS: readonly Answer[] = ['yes', 'no'];
+export const SESSION_ANSWERS: readonly Answer[] = ['yes', 'no', 'always', 'modify'];
 
 function readAsk(store: PaneStore, id: string): { tool: string; detail?: string; tier?: string } | undefined {
   try { return JSON.parse(readFileSync(askFile(store, id), 'utf8')) as { tool: string; detail?: string; tier?: string }; } catch { return undefined; }
@@ -25,10 +26,11 @@ export function pendingApprovals(store: PaneStore): Approval[] {
 }
 
 /** Answers the request a session is waiting on. A session with nothing pending is an error, so a stale button does nothing. */
-export function answerApproval(store: PaneStore, session: string, answer: string): string {
-  if (!(WEB_ANSWERS as readonly string[]).includes(answer)) throw new Error(`the web page answers yes or no only; "${answer}" is answered in the terminal`);
+export function answerApproval(store: PaneStore, session: string, answer: string, whole = false): string {
+  if (!((whole ? SESSION_ANSWERS : WEB_ANSWERS) as readonly string[]).includes(answer)) throw new Error(`${whole ? `the answers are ${SESSION_ANSWERS.join(', ')}` : 'a list answers yes or no only; open the session for the others'}`);
   const ask = readAsk(store, session);
   if (!ask) throw new Error(`session ${session} is not waiting for an answer`);
+  if (answer === 'always' && ask.tier === 'high') throw new Error('a high risk is allowed once, never for the whole session');
   answerAsk(store, session, answer as Answer);
   return `${session}: ${answer} to ${ask.tool}`;
 }
@@ -61,9 +63,9 @@ export function pendingAcross(current: PaneStore): WorkspaceApproval[] {
 }
 
 /** Answers a request in this workspace, or in another one on this computer that `pendingAcross` lists. */
-export function answerAcross(current: PaneStore, workspace: string | undefined, session: string, answer: string): string {
-  if (workspace === undefined || workspace === current.root) return answerApproval(current, session, answer);
+export function answerAcross(current: PaneStore, workspace: string | undefined, session: string, answer: string, whole = false): string {
+  if (workspace === undefined || workspace === current.root) return answerApproval(current, session, answer, whole);
   const store = paneStores(current).find((s) => s.root === workspace);
   if (!store) throw new Error(`no agent sessions are known in ${workspace}`);
-  return `${basename(store.root)} ${answerApproval(store, session, answer)}`;
+  return `${basename(store.root)} ${answerApproval(store, session, answer, whole)}`;
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { redact } from '../agentops/failures.ts';
 import type { Case, Check } from './cases.ts';
 import { said, type Tool, type ToolResult } from './mcp.ts';
-import type { CaseRun } from './runs.ts';
+import { FOUND, type CaseRun, type Found } from './runs.ts';
 import type { Script } from './script.ts';
 
 /** A screen under test: a browser page, an Android device, an iOS simulator. */
@@ -37,6 +37,9 @@ const VISION_CODE = /page\.mouse\.|^- (tapOn:\n {4}point|swipe:\n {4}start):/;
 
 const STEP: Tool = { name: 'step_done', description: 'Ends the current step, whether it worked or not. Say what is on the screen now. A step that did not work ends the case.', inputSchema: { type: 'object', additionalProperties: false, required: ['step', 'worked', 'saw'], properties: { step: { type: 'integer', minimum: 1 }, worked: { type: 'boolean' }, saw: { type: 'string', description: 'What the screen shows after it, or what stopped it' } } } };
 const JUDGE: Tool = { name: 'judge', description: 'Judges one expectation against what the screen really shows, after the last step. When it is met, name the words that prove it, so the next run can check them without you.', inputSchema: { type: 'object', additionalProperties: false, required: ['expectation', 'met', 'saw'], properties: { expectation: { type: 'integer', minimum: 1 }, met: { type: 'boolean' }, saw: { type: 'string', description: 'The words or things on the screen that show it' }, shown: { type: 'string', description: 'The exact words on the screen that prove it, as they would be the next time too' }, gone: { type: 'string', description: 'Or the exact words that must not be there' } } } };
+const REPORT: Tool = { name: 'report', description: 'Tells the team about something wrong or poor that the case does not ask about: a bug (it does not work, or shows an error), an improvement (it works, and is confusing, slow or hard to use) or a gap (something a person needs there is missing). It does not end the step.', inputSchema: { type: 'object', additionalProperties: false, required: ['type', 'title', 'saw', 'better', 'severity'], properties: { type: { enum: [...FOUND] }, title: { type: 'string', description: 'The problem in one plain sentence' }, saw: { type: 'string', description: 'What the screen shows, and where' }, better: { type: 'string', description: 'What it should do instead' }, severity: { enum: ['high', 'medium', 'low'] } } } };
+/** More than this from one case is a list nobody reads. */
+const MOST_FOUND = 5;
 const DRAWN: Tool = { name: 'drawn', description: 'Says that what this step needs is drawn on the screen, such as a map, a chart or a game, and is not in the list of elements. From then on, and for this step only, the tools that take a place in a picture work.', inputSchema: { type: 'object', additionalProperties: false, required: ['what'], properties: { what: { type: 'string', description: 'What is drawn and not listed' } } } };
 const CASE: Tool = { name: 'case', description: 'The case, and which step is next.', inputSchema: { type: 'object', additionalProperties: false, properties: {} }, annotations: { readOnlyHint: true } };
 
@@ -55,7 +58,7 @@ export class Carrier {
     this.c = o.case; this.run = o.run; this.driver = o.driver; this.dir = o.dir; this.save = o.save; this.word = o.word; this.secrets = o.secrets;
     mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   }
-  get tools(): Tool[] { return [CASE, STEP, JUDGE, ...(this.c.driver === 'vision' ? [] : [DRAWN]), ...this.driver.tools]; }
+  get tools(): Tool[] { return [CASE, STEP, JUDGE, REPORT, ...(this.c.driver === 'vision' ? [] : [DRAWN]), ...this.driver.tools]; }
 
   private get step() { return this.run.steps.find((s) => s.state === 'waiting' || s.state === 'running'); }
   private get broken(): boolean { return this.run.steps.some((s) => s.state === 'failed'); }
@@ -89,6 +92,7 @@ export class Carrier {
     if (this.over) return said('This case is over. Stop here.', true);
     if (name === 'step_done') return this.endStep(args);
     if (name === 'judge') return this.judge(args);
+    if (name === 'report') return this.report(args);
     const s = this.step;
     if (s && s.state === 'waiting') { s.state = 'running'; s.at = Date.now(); this.save(); }
     if (name === 'drawn') {
@@ -106,6 +110,17 @@ export class Carrier {
       if (code.length) this.save();
     }
     return r;
+  }
+  private async report(a: Record<string, unknown>): Promise<ToolResult> {
+    const all = this.run.found ??= [], type = FOUND.find((t) => t === a.type), title = this.clean(a.title).slice(0, 110), saw = this.clean(a.saw), better = this.clean(a.better);
+    if (!type || !title || !saw || !better) return said('Say its type, a title, what the screen shows and what it should do instead.', true);
+    if (all.some((f) => f.title.toLowerCase() === title.toLowerCase())) return said('That is on the list already. Go on with the case.');
+    if (all.length >= MOST_FOUND) return said(`${MOST_FOUND} are kept, which is the most for one case. Go on with the case.`);
+    const step = this.step?.n ?? this.run.steps.length;
+    all.push({ type, title, saw, better, severity: (['high', 'medium', 'low'] as const).find((s) => s === a.severity) ?? 'medium', step } satisfies Found);
+    try { await this.driver.capture(join(this.dir, `found-${all.length}`)); } catch (e) { this.run.notes.push(`no picture of "${title}": ${this.clean((e as Error).message)}`); }
+    this.save();
+    return said('It is kept. Go on with the case.');
   }
   private secretFree(t: string): string { return Object.entries(this.secrets).reduce((x, [n, v]) => (v.length > 2 ? x.split(v).join(n) : x), t); }
 
@@ -205,6 +220,7 @@ export function carryPrompt(c: Case, rules: readonly string[] = []): string {
     '1. Look at the list of elements, then do only what the step says, the way a person would. Take a picture only when the list does not show what you need.',
     '2. Call `step_done` with what the screen shows. When a step cannot be done as it is written, say so with worked: false and what stopped you. Never work around it, and never go on as if it had worked.',
     'After the last step, look once more and call `judge` for every expectation. Judge what is really on the screen, not what should be there. When you cannot see it, it is not met.',
+    'When you see something on the way that a tester would tell the team, such as an error, a broken picture, a button that does nothing or words nobody can understand, call `report` once for it and go on. Report only what the screen really shows, and nothing the case already judges.',
     'When the case says that steps are already done, go on from the one that is next.',
     '',
     'Rules:',

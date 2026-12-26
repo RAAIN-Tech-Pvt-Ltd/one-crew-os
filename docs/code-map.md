@@ -62,6 +62,7 @@ replaced by the next command.
 | `git` | git, GitHub and pull requests |
 | `release` | versions, releases, rollbacks and feature flags |
 | `tools` | `audit`, `insights`, `deps`, `clean` and other reports |
+| `update` | which releases are newer, moving a copy to one, and the versions a company server keeps |
 | `repo` | the engine's interface for a repository, and its commands |
 | `workflows` | ready-made workflows and the runs of them |
 | `knowledge` | the word index behind `search` |

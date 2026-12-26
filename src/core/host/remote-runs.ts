@@ -23,7 +23,7 @@ export const ALLOWED: Record<Allows, string> = {
 export interface Task { id: string; action: string; body: Record<string, unknown> }
 export type Act = (body: Record<string, unknown>) => unknown;
 
-const TESTS = ['qa-start', 'qa-stop', 'release-plan', 'inbox-approve'];
+const TESTS = ['qa-start', 'qa-stop', 'qa-pull', 'qa-rework', 'release-plan', 'inbox-approve'];
 const PRODUCTION = ['release-no-go', 'release-rollback', 'release-abandon'];
 /** What the server may name at all; the rest of the page is arranged on the computer. */
 export const REMOTE = [...TESTS, 'release-step', ...PRODUCTION];

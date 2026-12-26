@@ -11,9 +11,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { readPlan, PROVIDERS, type Provider } from '../storage/plan.ts';
 import { inventory as repoInventory, links as repoLinks } from './repos.ts';
+import { companyRecord } from './home.ts';
 
 export type Kind = 'decision-approved' | 'decision-proposed' | 'requirement' | 'task' | 'policy' | 'meeting-note' | 'research' | 'project-doc' | 'historical' | 'obsolete';
 export type Access = 'public' | 'private' | 'unknown';
@@ -175,10 +176,10 @@ export const fileNameOf = (a: Asset): string => {
 };
 
 interface Links { version: 1; records: Record<string, { to: string; sourceVersion: string; at: string; decision?: string }> }
-const linksFile = (root: string): string => join(root, '.onecrew', 'company', 'migration-links.json');
-export const migrationLinks = (root: string): Links => readJson<Links>(linksFile(root), { version: 1, records: {} });
-export const inventoryFile = (root: string): string => join(root, '.onecrew', 'company', 'asset-inventory.json');
-export const readInventory = (root: string): Inventory | undefined => readJson<Inventory | null>(inventoryFile(root), null) ?? undefined;
+const linksFile = (root: string): string => companyRecord(root, 'migration-links.json');
+export const migrationLinks = (root: string): Links => readRecord<Links>(linksFile(root), { version: 1, records: {} });
+export const inventoryFile = (root: string): string => companyRecord(root, 'asset-inventory.json');
+export const readInventory = (root: string): Inventory | undefined => readRecord<Inventory | null>(inventoryFile(root), null) ?? undefined;
 export const saveInventory = (root: string, inv: Inventory): void => writeJsonAtomic(inventoryFile(root), inv);
 
 /** Classification, findings and the proposed action for every asset. */

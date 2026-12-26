@@ -55,20 +55,34 @@ export function answererFor(root: string, home: string, server: boolean, over: P
   const usable = chatAccounts(root, home, server);
   if (!usable.length) return undefined;
   return async (prompt) => {
-    const ops = opsOf(home), set = chatAgent(home);
-    const account = usable.some((a) => a.id === set.account) ? set.account : undefined;
-    const cwd = mkdtempSync(join(tmpdir(), 'onecrew-chat-'));
-    try {
-      const r = await runTask({ store: ops, ledger: new LedgerStore(ops.ledgerRoot(), machineName()), ...over }, {
-        prompt, cwd, itemId: 'chat', title: 'Answer a question', signals: { kind: 'chat' }, readOnly: true, brief: true,
-        providers: [...new Set(usable.map((a) => a.provider))],
-        ...(account ? { account } : {}), ...(account && set.model ? { model: set.model } : {}), ...(set.effort ? { effort: set.effort } : {}),
-        argsFor: (p) => NO_TOOLS[p] ?? (server ? refuse(p) : p === 'other' || p === 'opencode' ? [] : READ_ONLY_ARGS[p]),
-      });
-      if (r.status === 'done') return r.text;
-      throw new Error(r.status === 'queued' || r.status === 'not-queued' ? `the agent is at its limit until ${new Date(r.until).toISOString().slice(0, 16).replace('T', ' ')} UTC` : r.reason);
-    } finally { try { rmSync(cwd, { recursive: true, force: true }); } catch { /* the system clears its temporary folder */ } }
+    const set = chatAgent(home), account = usable.some((a) => a.id === set.account) ? set.account : undefined;
+    return (await askApart(home, usable, server, prompt, {
+      itemId: 'chat', title: 'Answer a question', signals: { kind: 'chat' }, brief: true,
+      ...(account ? { account } : {}), ...(account && set.model ? { model: set.model } : {}), ...(set.effort ? { effort: set.effort } : {}),
+    }, over)).text;
   };
+}
+
+type About = Pick<Parameters<typeof runTask>[1], 'itemId' | 'title' | 'signals' | 'phase' | 'brief' | 'account' | 'model' | 'effort'>;
+
+/** One question in an empty folder, to an agent that gets only what the prompt holds. */
+async function askApart(home: string, usable: ReturnType<typeof chatAccounts>, server: boolean, prompt: string, about: About, over: Partial<Deps>): Promise<{ text: string; costUsd?: number }> {
+  const ops = opsOf(home), cwd = mkdtempSync(join(tmpdir(), 'onecrew-chat-'));
+  try {
+    const r = await runTask({ store: ops, ledger: new LedgerStore(ops.ledgerRoot(), machineName()), ...over }, {
+      ...about, prompt, cwd, readOnly: true, providers: [...new Set(usable.map((a) => a.provider))],
+      argsFor: (p) => NO_TOOLS[p] ?? (server ? refuse(p) : p === 'other' || p === 'opencode' ? [] : READ_ONLY_ARGS[p]),
+    });
+    if (r.status === 'done') return { text: r.text, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}) };
+    throw new Error(r.status === 'queued' || r.status === 'not-queued' ? `the agent is at its limit until ${new Date(r.until).toISOString().slice(0, 16).replace('T', ' ')} UTC` : r.reason);
+  } finally { try { rmSync(cwd, { recursive: true, force: true }); } catch { /* the system clears its temporary folder */ } }
+}
+
+/** For an assistant on a company server: an agent with every tool off, which knows only the evidence in the prompt. */
+export async function askWithoutTools(root: string, home: string, prompt: string, about: About, over: Partial<Deps> = {}): Promise<{ text: string; costUsd?: number }> {
+  const usable = chatAccounts(root, home, true);
+  if (!usable.length) throw new Error('no coding agent that can run without tools is signed in here');
+  return askApart(home, usable, true, prompt, about, over);
 }
 
 function refuse(p: string): never { throw new Error(`${p} cannot be started without tools, so it does not answer on a server`); }

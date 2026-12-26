@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 export interface ProcInfo {
   pid: number;
@@ -78,10 +79,16 @@ export function sameProcess(table: ProcInfo[], id: Identity, toleranceMs = 3000)
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
+    return !ended(pid);
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+/** Whether a process has ended and only waits for its parent to read that. A container's first process can take long. */
+function ended(pid: number): boolean {
+  if (process.platform !== 'linux') return false;
+  try { return / \(.*\) Z /s.test(readFileSync(`/proc/${pid}/stat`, 'latin1')); } catch { return false; }
 }
 
 export function descendants(table: ProcInfo[], pid: number): ProcInfo[] {
@@ -99,13 +106,15 @@ export function descendants(table: ProcInfo[], pid: number): ProcInfo[] {
   return out;
 }
 
-async function waitGone(pid: number, ms: number): Promise<boolean> {
+const waitGone = (pid: number, ms: number): Promise<boolean> => waitAllGone([pid], ms);
+
+async function waitAllGone(pids: number[], ms: number): Promise<boolean> {
   const until = Date.now() + ms;
   while (Date.now() < until) {
-    if (!isAlive(pid)) return true;
+    if (!pids.some(isAlive)) return true;
     await new Promise((r) => setTimeout(r, 100));
   }
-  return !isAlive(pid);
+  return !pids.some(isAlive);
 }
 
 export interface KillResult {
@@ -115,13 +124,14 @@ export interface KillResult {
 }
 
 /**
- * Stop a process and everything it started. Asks first (graceful), then forces after `graceMs`.
+ * Stop a process and everything it started. Asks first (graceful), then forces what is left after `graceMs`.
  * Windows: `taskkill /T`. POSIX: the process group (the child was started detached, so it leads its own group).
  */
 export async function killTree(pid: number, graceMs: number): Promise<KillResult> {
   if (!isAlive(pid)) return { method: 'already-gone', survivors: [] };
   const before = descendants(await getProcessTable(), pid).map((p) => p.pid);
   let method: KillResult['method'] = 'graceful';
+  const asked = Date.now();
   if (process.platform === 'win32') {
     const soft = await run('taskkill', ['/PID', String(pid), '/T']);
     if (soft.code !== 0 || !(await waitGone(pid, graceMs))) {
@@ -136,6 +146,12 @@ export async function killTree(pid: number, graceMs: number): Promise<KillResult
     }
   }
   const gone = await waitGone(pid, 3000);
+  // The first process can end before the ones it started: give those the rest of the same time, then force the group.
+  if (gone && !(await waitAllGone(before, Math.max(0, asked + graceMs - Date.now())))) {
+    if (process.platform !== 'win32') { try { process.kill(-pid, 'SIGKILL'); method = 'forced'; } catch { /* each left the group, and is reported */ } }
+    // A forced process still takes a moment to go, longer on a busy computer. Only what stays after that is left over.
+    await waitAllGone(before, 2000);
+  }
   const survivors = before.filter((p) => isAlive(p));
   return { method: gone ? method : 'failed', survivors };
 }

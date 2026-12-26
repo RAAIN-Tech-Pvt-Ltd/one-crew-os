@@ -7,6 +7,11 @@
 !brand-icon.png
 !bin/
 !src/
+!deploy/
+deploy/*
+!deploy/company/
+deploy/company/*
+!deploy/company/start.mjs
 !apps/
 apps/*
 !apps/onecrew-website/

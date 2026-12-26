@@ -39,7 +39,7 @@ test('account add with no provider asks on Home, at the product prompt', async (
     process.stdin.emit('keypress', undefined, { name: 'return' });
     await wait();
     const screen = written.join('');
-    assert.match(screen, /\[ Inbox \]/);
+    assert.match(screen, /\[Inbox\]/);
     assert.match(screen, /Which provider\?[\s\S]*Claude Code[\s\S]*provider number or name/);
     process.stdin.emit('keypress', undefined, { name: 'escape' });
     await wait();

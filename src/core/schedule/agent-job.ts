@@ -83,7 +83,7 @@ export function summaryLines(job: Job, outcome: RunRecord['outcome'], tail: read
 export const MAX_ATTEMPTS = 4;
 
 /** A run waiting for an account's window to reset: its worktree and branch are kept so it continues where it stopped. */
-export interface Waiting { dir: string; branch: string; until: number; attempts: number; /** Set while a run is going: if it is still set when the schedule next looks, that run died (a crash, a power cut, a closed laptop). */ running?: boolean; /** The plan, when its stage is done, so a continued run does not plan again. */ plan?: string; /** Dollars already spent by this run's earlier attempts and stages. */ spent?: number }
+export interface Waiting { dir: string; branch: string; until: number; attempts: number; /** Set while a run is going: if it is still set when the schedule next looks, that run died (a crash, a power cut, a closed laptop). */ running?: boolean; /** The plan, when its stage is done, so a continued run does not plan again. */ plan?: string; /** Dollars already spent by this run's earlier attempts and stages. */ spent?: number; /** The commit the work started from. */ base?: string }
 
 const waitingFile = (d: RunDeps): string => join(stateDir(d.root, d.home), 'waiting.json');
 export const readWaiting = (d: RunDeps): Record<string, Waiting> => readJson<Record<string, Waiting>>(waitingFile(d), {});
@@ -139,6 +139,36 @@ const gitIn = (args: string[], cwd: string): { code: number; out: string } => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   return { code: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 };
+
+/** Every path that differs from the last commit, new files too, as it is: a name with a space or an accent is not quoted. */
+const changedIn = (git: AgentSeams['git'], dir: string): string[] =>
+  // The branch line comes first, so each path after it stands after its two letters and a space.
+  git(['status', '--porcelain', '--branch', '-z', '--no-renames', '--untracked-files=all'], dir).out.split('\0').slice(1).map((l) => l.slice(3)).filter(Boolean);
+
+/**
+ * What an agent committed itself goes back to being a change, so it is counted, scanned and delivered like the rest and
+ * nothing it committed goes out unseen.
+ */
+const uncommit = (git: AgentSeams['git'], dir: string, base: string | undefined): void => {
+  if (base && git(['rev-parse', 'HEAD'], dir).out !== base) git(['reset', '-q', '--soft', base], dir);
+};
+const headOf = (git: AgentSeams['git'], dir: string): string | undefined => { const r = git(['rev-parse', 'HEAD'], dir); return r.code === 0 ? r.out : undefined; };
+/** The working copy of the job's nth other repository, beside its own, so a run that continues finds it again. */
+const besideOf = (dir: string, n: number): string => `${dir}__${n + 1}`;
+
+/** Takes a run's working copies away, and its branch unless the work is kept there. */
+function clearRun(job: Job, d: RunDeps, dir: string, branch: string, keepBranch: boolean, git: AgentSeams['git']): void {
+  for (const [i, spec] of (job.repos ?? []).entries()) {
+    const beside = besideOf(dir, i);
+    release(spec, d.root, beside, branch, keepBranch, git);
+    if (existsSync(beside)) rmSync(beside, { recursive: true, force: true });
+  }
+  if (job.repo) release(job.repo, d.root, dir, branch, keepBranch, git);
+  else git(['worktree', 'remove', '--force', dir], d.root);
+  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  if (!job.repo && !keepBranch) git(['branch', '-D', branch], d.root);
+  setWaiting(d, job.id, undefined);
+}
 
 export const realSeams: AgentSeams = {
   async finding(job, d) {
@@ -225,14 +255,12 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
   // A run that waited for a reset continues in its own worktree; the finding is read again so the prompt is current.
   const found = await seams.finding(job, d);
   if (!found.found) {
-    if (resume) { seams.git(['worktree', 'remove', '--force', resume.dir], d.root); seams.git(['branch', '-D', resume.branch], d.root); setWaiting(d, job.id, undefined); }
+    if (resume) clearRun(job, d, resume.dir, resume.branch, false, seams.git);
     return rec('passed', [`nothing to do: ${found.text.split('\n')[0] ?? 'no finding'}`.slice(0, 200)]);
   }
 
   if (resume?.running && priorAttempts >= MAX_ATTEMPTS) {
-    seams.git(['worktree', 'remove', '--force', resume.dir], d.root);
-    seams.git(['branch', '-D', resume.branch], d.root);
-    setWaiting(d, job.id, undefined);
+    clearRun(job, d, resume.dir, resume.branch, false, seams.git);
     return rec('failed', [`the run was interrupted ${priorAttempts} times (a crash or a shutdown each time); nothing was kept`]);
   }
   const tag = `${job.id}-${stamp(startedAt)}`;
@@ -243,31 +271,37 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
     if (job.repo) {
       try { prepare(job.repo, d.root, dir, branch, seams.git); } catch (e) { return rec('failed', [(e as Error).message]); }
     } else {
-      const added = seams.git(['worktree', 'add', '-b', branch, dir, 'HEAD'], d.root);
+      const added = seams.git(['worktree', 'add', '-b', branch, dir, job.from ?? 'HEAD'], d.root);
       if (added.code !== 0) return rec('failed', [`could not make a worktree: ${added.out.slice(-200)}`]);
     }
   }
   // Marked before the agent starts, cleared when the run ends: a record left behind is how the next start finds a dead run.
-  setWaiting(d, job.id, { dir, branch, until: startedAt, attempts: priorAttempts, running: true });
+  const base = resume?.base ?? headOf(seams.git, dir), from = base ? { base } : {};
+  setWaiting(d, job.id, { dir, branch, ...from, until: startedAt, attempts: priorAttempts, running: true, ...(resume?.plan ? { plan: resume.plan } : {}), ...(resume?.spent !== undefined ? { spent: resume.spent } : {}) });
   let keepBranch = false;
   let waiting = false;
-  const extras: { spec: string; dir: string }[] = [];
+  const extras: { spec: string; dir: string; base?: string }[] = [];
   try {
     for (const [i, spec] of (job.repos ?? []).entries()) {
-      try { extras.push({ spec, dir: prepare(spec, d.root, join(stateDir(d.root, d.home), 'worktrees', `${tag}__${i + 1}`), branch, seams.git).dir }); } catch (e) { return rec('failed', [(e as Error).message]); }
+      try { const at = prepare(spec, d.root, besideOf(dir, i), branch, seams.git).dir, b = headOf(seams.git, at); extras.push({ spec, dir: at, ...(b ? { base: b } : {}) }); } catch (e) { return rec('failed', [(e as Error).message]); }
     }
     const dirs = extras.map((e) => e.dir);
     const minutes = job.timeoutMinutes ?? 30;
     let plan = resume?.plan;
     let cost: number | undefined = resume?.spent;
     const add = (c: number | undefined): void => { if (c !== undefined) cost = (cost ?? 0) + c; };
+    const budget = job.budgetUsd ?? 0;
+    const over = (): boolean => cost !== undefined && budget > 0 && cost > budget;
+    // Nothing more is started on a budget that is already gone.
+    const broke = (next: string): RunRecord | undefined => (over() ? rec('failed', [`parked, needs a person: $${cost!.toFixed(2)} is spent before ${next}; the budget is $${budget}. Nothing was kept`]) : undefined);
     const stageLine = (stage: Stage, ran: { account?: string; model?: string }): string => `${stage} with ${ran.model ?? showRoute(routeFor(job, stage))}${ran.account ? ` on account ${ran.account}` : ''}`;
     // One way out for every stage: every account at its limit, or the network down, waits and continues; anything else ends the run.
-    const stop = (ran: { code: number; waitUntil?: number; note?: string }, what: string): RunRecord | undefined => {
+    const stop = (ran: { code: number; waitUntil?: number; note?: string; costUsd?: number }, what: string): RunRecord | undefined => {
+      add(ran.costUsd);
       if (ran.waitUntil !== undefined) {
         const attempts = priorAttempts + 1;
         if (attempts >= MAX_ATTEMPTS) return rec('failed', [`${ran.note ?? 'every account was at its limit'} on ${attempts} attempts in a row; nothing was kept`]);
-        setWaiting(d, job.id, { dir, branch, until: ran.waitUntil, attempts, ...(plan ? { plan } : {}), ...(cost !== undefined ? { spent: cost } : {}) });
+        setWaiting(d, job.id, { dir, branch, ...from, until: ran.waitUntil, attempts, ...(plan ? { plan } : {}), ...(cost !== undefined ? { spent: cost } : {}) });
         waiting = true;
         return rec('waiting', [`${ran.note ?? 'every account is at its limit'}; this run continues by itself at ${new Date(ran.waitUntil).toISOString().slice(0, 16).replace('T', ' ')} UTC (attempt ${attempts} of ${MAX_ATTEMPTS})`]);
       }
@@ -283,27 +317,28 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
       const planned = await seams.agent(planPrompt(job, found.text, found.task, extra), dir, minutes, d, job, 'plan', dirs);
       const out = stop(planned, 'the planning step');
       if (out) return out;
-      add(planned.costUsd);
       plan = (planned.text ?? '').trim().slice(0, 6000);
       // A planning step only reads. Whatever it left behind is undone.
       seams.git(['checkout', '--', '.'], dir);
       seams.git(['clean', '-fdq'], dir);
-      setWaiting(d, job.id, { dir, branch, until: startedAt, attempts: priorAttempts, running: true, plan, ...(cost !== undefined ? { spent: cost } : {}) });
+      setWaiting(d, job.id, { dir, branch, ...from, until: startedAt, attempts: priorAttempts, running: true, plan, ...(cost !== undefined ? { spent: cost } : {}) });
       facts.plan = plan;
       facts.stages = [...(facts.stages ?? []), stageLine('plan', planned)];
     } else if (plan) facts.plan = plan;
 
     const prompt = agentPrompt(job, found.text, found.task, plan, othersFor(stateDir(d.root, d.home), job.id, startedAt), extra) + (resume ? '\n\nAn earlier attempt may have left changes in this worktree. Continue from them; do not start over.' : '');
+    const gone = broke('the work started');
+    if (gone) return gone;
     const ran = await seams.agent(prompt, dir, minutes, d, job, 'implement', dirs);
     const out = stop(ran, 'the agent');
     if (out) return out;
-    add(ran.costUsd);
     if (ran.account) facts.account = ran.account;
     facts.stages = [...(facts.stages ?? []), stageLine('implement', ran)];
-    const status = seams.git(['status', '--porcelain', '--untracked-files=all'], dir);
-    const files = status.out.split(/\r?\n/).map((l) => l.replace(/^\s*\S+\s+/, '').trim()).filter(Boolean);
+    uncommit(seams.git, dir, base);
+    for (const e of extras) uncommit(seams.git, e.dir, e.base);
+    let files = changedIn(seams.git, dir);
     facts.files = files;
-    const changedExtras = extras.map((e) => ({ ...e, files: seams.git(['status', '--porcelain', '--untracked-files=all'], e.dir).out.split(/\r?\n/).map((l) => l.replace(/^\s*\S+\s+/, '').trim()).filter(Boolean) })).filter((e) => e.files.length);
+    const changedExtras = extras.map((e) => ({ ...e, files: changedIn(seams.git, e.dir) })).filter((e) => e.files.length);
     for (const e of changedExtras) facts.stages = [...(facts.stages ?? []), `also changed ${e.spec}: ${e.files.length} file(s)`];
     // Each other repository the agent changed is checked for secrets, committed and delivered on its own branch or as its own draft pull request; never pushed to a target.
     const shipExtras = (mode: string): string[] => changedExtras.map((e) => {
@@ -328,9 +363,14 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
     // A limit that is reached parks the job with its work kept on a branch for a person; it does not throw the work away. 0 is no limit.
     const parked: string[] = [];
     const limit = job.maxFiles ?? DEFAULT_MAX_FILES;
-    if (limit > 0 && files.length > limit) parked.push(`the agent changed ${files.length} files; the limit is ${limit}`);
-    const blocked = files.filter((f) => protectedBy(d.root, f).length > 0);
-    if (blocked.length) return rec('failed', [`the agent changed protected files: ${blocked.join(', ')}. Nothing was kept`]);
+    const tooMany = (): string | undefined => (limit > 0 && files.length > limit ? `the agent changed ${files.length} files; the limit is ${limit}` : undefined);
+    const guarded = (): RunRecord | undefined => {
+      const blocked = files.filter((f) => protectedBy(d.root, f).length > 0);
+      return blocked.length ? rec('failed', [`the agent changed protected files: ${blocked.join(', ')}. Nothing was kept`]) : undefined;
+    };
+    if (tooMany()) parked.push(tooMany()!);
+    const refused = guarded();
+    if (refused) return refused;
     // An independent read of the change, by the route chosen for review; it informs the person and never blocks the change.
     // The repository checks start now and run while the review is read: nothing waits on a slow check.
     let early: Promise<boolean> | undefined;
@@ -341,44 +381,54 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
       seams.git(['reset', '-q'], dir);
       startChecks();
       const reviewed = await seams.agent(reviewPrompt(job, diff), dir, minutes, d, job, 'review', dirs);
+      add(reviewed.costUsd);
       if (reviewed.code === 0 && reviewed.waitUntil === undefined) {
-        add(reviewed.costUsd);
         facts.review = (reviewed.text ?? '').trim();
         facts.stages = [...(facts.stages ?? []), stageLine('review', reviewed)];
       } else facts.stages = [...(facts.stages ?? []), `review did not run: ${reviewed.note ?? `exit ${reviewed.code}`}`];
     }
     startChecks();
-    if (cost !== undefined && job.budgetUsd && cost > job.budgetUsd) parked.push(`the agent spent $${cost.toFixed(2)}; the budget is $${job.budgetUsd}`);
-    const spent = `${ran.account ? `account ${ran.account}; ` : ''}${cost === undefined ? `spend not reported; limited by the ${job.timeoutMinutes ?? 30} minute timeout` : `spent $${cost.toFixed(2)}${job.budgetUsd ? ` of $${job.budgetUsd}` : ' (no budget set)'}`}`;
+    if (over()) parked.push(`the agent spent $${cost!.toFixed(2)}; the budget is $${budget}`);
+    const spent = (): string => `${ran.account ? `account ${ran.account}; ` : ''}${cost === undefined ? `spend not reported; limited by the ${job.timeoutMinutes ?? 30} minute timeout` : `spent $${cost.toFixed(2)}${job.budgetUsd ? ` of $${job.budgetUsd}` : ' (no budget set)'}`}`;
 
-    facts.spend = spent.replace(/^account [^;]*; /, '');
+    facts.spend = spent().replace(/^account [^;]*; /, '');
     if ((job.mode ?? 'report') === 'report') {
       if (parked.length) return rec('failed', [`${parked.join('; ')}. Report mode keeps nothing`]);
-      return rec('found', [`proposed change to ${files.length} file(s), not kept (report mode): ${files.slice(0, 10).join(', ')}`, spent]);
+      return rec('found', [`proposed change to ${files.length} file(s), not kept (report mode): ${files.slice(0, 10).join(', ')}`, spent()]);
     }
 
     // The one check no setting skips: nothing that looks like a secret is committed or pushed.
-    const leaked = secretsIn(dir, files);
-    if (leaked.length) return rec('failed', [`the change looks like it holds a secret (${leaked.join('; ')}). Nothing was kept`]);
+    const leaks = (): RunRecord | undefined => { const l = secretsIn(dir, files); return l.length ? rec('failed', [`the change looks like it holds a secret (${l.join('; ')}). Nothing was kept`]) : undefined; };
+    const leaked = leaks();
+    if (leaked) return leaked;
     let mode = parked.length ? 'branch' : job.mode ?? 'report';
     // A direct push over files another job changed lately is held to a branch, for a person to put together.
     const clash = mode === 'push' ? recentClash(stateDir(d.root, d.home), job.id, files, startedAt) : undefined;
     if (clash && mode === 'push') { mode = 'branch'; facts.stages = [...(facts.stages ?? []), `not pushed to ${job.target}: ${clash}; pushed as a branch instead`]; }
     if (job.unchecked) facts.unchecked = true;
     else {
+      let fixes = 0;
       let ok = await (early ?? seams.checks(dir, d));
       // A bounded loop: the agent is told the checks fail and given another go, a few times, and then the job is parked.
       for (let n = 1; !ok && n <= (job.fixAttempts ?? DEFAULT_FIX_ATTEMPTS); n++) {
         const fixed = await seams.agent(fixPrompt(job, n), dir, minutes, d, job, 'implement', dirs);
+        fixes += 1;
         const halted = stop(fixed, `fix attempt ${n}`);
         if (halted) return halted;
-        add(fixed.costUsd);
         facts.stages = [...(facts.stages ?? []), `fix attempt ${n}: ${fixed.note ?? 'the agent was asked to make the checks pass'}`];
-        if (cost !== undefined && job.budgetUsd && cost > job.budgetUsd) { parked.push(`the fix attempts brought the spend to $${cost.toFixed(2)}; the budget is $${job.budgetUsd}`); break; }
+        if (over()) { parked.push(`the fix attempts brought the spend to $${cost!.toFixed(2)}; the budget is $${budget}`); break; }
         ok = await seams.checks(dir, d);
       }
       facts.checks = ok ? 'passed' : 'failed';
-      if (!ok) return rec('failed', [`parked, needs a person: the repository checks still fail after ${job.fixAttempts ?? DEFAULT_FIX_ATTEMPTS} fix attempt(s); nothing was delivered`, spent]);
+      if (!ok) return rec('failed', [`parked, needs a person: the repository checks still fail after ${job.fixAttempts ?? DEFAULT_FIX_ATTEMPTS} fix attempt(s); nothing was delivered`, spent()]);
+      // A fix is a change like the first one, so it is held to the same limits.
+      if (fixes) {
+        uncommit(seams.git, dir, base);
+        files = facts.files = changedIn(seams.git, dir);
+        const no = guarded() ?? leaks();
+        if (no) return no;
+        if (tooMany() && !parked.length) { parked.push(tooMany()!); mode = 'branch'; }
+      }
     }
     const title = `Scheduled ${job.id}: ${describeSources(job)}`.slice(0, 120);
     const date = new Date(startedAt).toISOString();
@@ -396,23 +446,16 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
       facts.pr = pr.url ?? branch;
       facts.delivered = `draft pull request ${facts.pr}`;
       if (more.length) facts.delivered += `; ${more.join('; ')}`;
-      return rec(trouble(more) ? 'failed' : 'found', [`draft pull request: ${pr.url ?? branch}`, ...more, spent]);
+      return rec(trouble(more) ? 'failed' : 'found', [`draft pull request: ${pr.url ?? branch}`, ...more, spent()]);
     }
     const sent = seams.deliver(dir, branch, mode === 'push' ? job.target : undefined, noVerify);
     if (sent.problem) return rec('failed', [sent.problem]);
     keepBranch = mode === 'branch';
     facts.delivered = mode === 'push' ? `pushed to ${job.target}` : `pushed as branch ${branch}`;
     if (more.length) facts.delivered += `; ${more.join('; ')}`;
-    if (parked.length) return rec('failed', [`parked, needs a person: ${parked.join('; ')}. The work is kept: ${facts.delivered}`, spent]);
-    return rec(trouble(more) ? 'failed' : 'found', [facts.delivered, spent]);
+    if (parked.length) return rec('failed', [`parked, needs a person: ${parked.join('; ')}. The work is kept: ${facts.delivered}`, spent()]);
+    return rec(trouble(more) ? 'failed' : 'found', [facts.delivered, spent()]);
   } finally {
-    if (!waiting) {
-      for (const e of extras) { release(e.spec, d.root, e.dir, branch, keepBranch, seams.git); if (existsSync(e.dir)) rmSync(e.dir, { recursive: true, force: true }); }
-      if (job.repo) release(job.repo, d.root, dir, branch, keepBranch, seams.git);
-      else seams.git(['worktree', 'remove', '--force', dir], d.root);
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-      if (!job.repo && !keepBranch) seams.git(['branch', '-D', branch], d.root);
-      setWaiting(d, job.id, undefined);
-    }
+    if (!waiting) clearRun(job, d, dir, branch, keepBranch, seams.git);
   }
 }

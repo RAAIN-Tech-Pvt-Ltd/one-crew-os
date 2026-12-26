@@ -31,7 +31,7 @@ test('in an agent tab Escape closes the command list first, then the tab; adding
     assert.doesNotMatch(await press({ name: 'escape' }), /Ask Claude anything/, 'a second Escape leaves the tab');
 
     await type('tab agents');
-    const asking = await type('account add');
+    const asking = await type('/account add');
     assert.match(asking, /provider number or name/, 'the question is asked');
     assert.match(asking, /Which provider\?[\s\S]*Claude Code/, 'with its choices in view, on the agents tab');
     await press({ ctrl: true, name: 'right' });
@@ -62,7 +62,7 @@ test('after an add-account question on the agents tab, a click on a template gro
     const done = runDash({ root, call: async () => status, onEvent: () => () => undefined } as never, { run: async (c: string) => { ran.push(c); }, agents: [{ id: 'claude', provider: 'claude' }] } as never);
     await wait();
     await type('tab agents');
-    assert.match(await type('account add'), /provider number or name/);
+    assert.match(await type('/account add'), /provider number or name/);
     process.stdin.emit('keypress', undefined, { ctrl: true, name: 'left' });
     await wait();
     const screen = rows(await type('tab templates fixes'));

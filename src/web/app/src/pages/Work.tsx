@@ -1,5 +1,5 @@
 // The work pages: Projects (start, stop, logs), Work map (claim, note, done) and Coding agents (sessions, approvals, rules).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bot, ChevronRight, Copy, FolderGit2, KanbanSquare, MessageSquare, Play, RotateCw, ScrollText, ShieldQuestion, Square, SquareCode, StickyNote, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { act, get, useApi, when, can } from '../api.ts';
@@ -8,25 +8,15 @@ import { Badge, toneOf } from '../components/ui/badge.tsx';
 import { navigate } from '../router.ts';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../components/ui/card.tsx';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, SheetContent } from '../components/ui/dialog.tsx';
+import { Dialog, DialogTitle, SheetContent } from '../components/ui/dialog.tsx';
 import { Input, Textarea } from '../components/ui/input.tsx';
 import { Switch, Table, TBody, TD, TH, THead, TR } from '../components/ui/misc.tsx';
 import { FormAction } from '../components/forms.tsx';
-import { SessionSheet, StartSession } from './Session.tsx';
+import { Listed } from '../components/list.tsx';
+import { StartSession } from './Session.tsx';
+import { Confirm } from '../components/Confirm.tsx';
+import { usePanel } from '../components/SidePanel.tsx';
 import { EmptyState, Loader, Notice, PageHeader, Section, StatCard, Stats, perform } from '../components/app.tsx';
-
-/** Asks before an action that stops something or speaks for the person; the action runs only on the button press. */
-function Confirm({ title, body, button, destructive, onConfirm, onClose }: { title: string; body: string; button: string; destructive?: boolean; onConfirm: () => Promise<boolean>; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent><DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{body}</DialogDescription></DialogHeader>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant={destructive ? 'destructive' : 'default'} disabled={busy} onClick={async () => { setBusy(true); if (await onConfirm()) onClose(); setBusy(false); }}>{button}</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-export { Confirm };
 
 /** Text read on demand, such as a log or a diff, shown in a monospace box. */
 function Lazy({ load, empty }: { load: () => Promise<string>; empty: string }) {
@@ -53,9 +43,9 @@ export function ProjectsPage() {
         const running = entries.filter((e) => e.state === 'running').length;
         return <>
           <Stats><StatCard label="Projects" value={projects.length} icon={FolderGit2} /><StatCard label="Running" value={running} tone={running ? 'success' : undefined} /><StatCard label="Stopped" value={projects.length - running} /><StatCard label="Need attention" value={entries.filter((e) => e.state === 'lost' || (e.state === 'exited' && e.exitCode)).length} /></Stats>
-          <Card className="overflow-hidden"><Table>
+          <Card className="overflow-hidden"><Listed items={projects} text={(p) => `${p.name} ${p.dir}`} label="projects" filter={{ label: 'State', of: (p) => entries.find((x) => x.name === p.name)?.state ?? 'stopped' }}>{(shown) => <Table>
             <THead><TR className="hover:bg-transparent"><TH>Project</TH><TH className="hidden sm:table-cell">State</TH><TH className="hidden sm:table-cell">Since</TH><TH className="text-right">Actions</TH></TR></THead>
-            <TBody>{projects.map((p) => {
+            <TBody>{shown.map((p) => {
               const e = entries.find((x) => x.name === p.name);
               const state = e?.state ?? 'stopped';
               const failed = state === 'lost' || (state === 'exited' && Boolean(e?.exitCode));
@@ -73,7 +63,7 @@ export function ProjectsPage() {
                   </div></TD>
                 </TR>);
             })}</TBody>
-          </Table></Card>
+          </Table>}</Listed></Card>
         </>;
       }}</Loader>
       {ask ? <Confirm title={ask.what === 'stop' ? `Stop ${ask.p}?` : `Restart ${ask.p}?`} body={ask.what === 'stop' ? 'It stops serving until you start it again.' : 'It is stopped first, then started again.'} button={ask.what === 'stop' ? 'Stop' : 'Restart'} destructive={ask.what === 'stop'}
@@ -123,25 +113,26 @@ function AddWork({ label, variant, onDone }: { label: string; variant?: 'default
 }
 
 export function WorkPage() {
-  const data = useApi<{ items: WorkItem[]; next?: { item?: { id: string; title: string } } }>('work');
+  const data = useApi<{ items: WorkItem[]; next?: { item?: { id: string; title: string } }; /** Why this person may not read it, on a company server. */ closed?: string }>('work');
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
-      <PageHeader icon={KanbanSquare} title="Work map" description="Open work, who holds each item, and what to pick up next." actions={<AddWork label="Add work" variant="default" onDone={data.reload} />} />
-      <Loader loaded={data}>{({ items, next }) => {
+      <PageHeader icon={KanbanSquare} title="Tasks" description="Open work, who holds each item, and what to pick up next." actions={data.data?.closed ? null : <AddWork label="Add work" variant="default" onDone={data.reload} />} />
+      <Loader loaded={data}>{({ items, next, closed }) => {
+        if (closed) return <Card><EmptyState icon={KanbanSquare} title="The work map is not open to you">{closed}</EmptyState></Card>;
         if (!items.length) return <Card><EmptyState icon={KanbanSquare} title="Nothing open in the work map" action={<AddWork label="Add the first item" onDone={data.reload} />}>Work items keep people and coding agents from doing the same thing twice.</EmptyState></Card>;
         const columns = [['Ready', items.filter((i) => !i.claim && i.status !== 'blocked')], ['In progress', items.filter((i) => i.claim && i.status !== 'blocked')], ['Blocked', items.filter((i) => i.status === 'blocked')]] as const;
         const item = items.find((i) => i.id === open);
         return <>
           {next?.item ? <button onClick={() => setOpen(next.item!.id)} className="mb-5 flex w-full cursor-pointer items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-left"><span className="rounded-md bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">Next</span><span className="font-medium">{next.item.title}</span><span className="font-mono text-xs text-muted-foreground">{next.item.id}</span><ChevronRight className="ml-auto size-4 text-muted-foreground" /></button> : null}
-          <div className="grid gap-4 lg:grid-cols-3">{columns.map(([name, list]) => (
+          <div className="grid gap-4 @3xl:grid-cols-3">{columns.map(([name, list]) => (
             <section key={name} className="flex flex-col gap-3 rounded-xl bg-muted/50 p-3" aria-label={name}>
               <h2 className="flex items-center gap-2 px-1 text-sm font-medium">{name}<span className="rounded-full bg-card px-2 text-xs text-muted-foreground">{list.length}</span></h2>
-              {list.map((it) => (
+              <Listed items={list} text={(it) => `${it.id} ${it.title} P${it.priority}`} label={`${name.toLowerCase()} items`} size={15} loose>{(shown) => <div className="grid gap-3">{shown.map((it) => (
                 <button key={it.id} onClick={() => setOpen(it.id)} className="cursor-pointer rounded-lg border bg-card p-3 text-left shadow-xs transition-shadow hover:shadow-md">
                   <div className="font-medium leading-snug">{it.title}</div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"><span className="font-mono">{it.id}</span><Badge variant="outline">P{it.priority}</Badge>{it.claim ? <span className="flex items-center gap-1"><Bot className="size-3" aria-hidden />{it.claim.session === 'web' ? 'you' : it.claim.agent}</span> : null}</div>
-                </button>))}
+                </button>))}</div>}</Listed>
               {!list.length ? <p className="px-1 py-4 text-center text-xs text-muted-foreground">Nothing here</p> : null}
             </section>))}</div>
           {item ? <WorkSheet it={item} onClose={() => setOpen(null)} onDone={data.reload} /> : null}
@@ -163,18 +154,24 @@ export function AgentsPage() {
   const rules = useApi<{ rules: Rule[] }>('rules');
   const reload = () => { sessions.reload(); approvals.reload(); rules.reload(); };
   const [allow, setAllow] = useState<Approval | null>(null);
-  const [talk, setTalk] = useState<string | null>(null);
-  const started = (id: string) => { setTalk(id); reload(); };
+  const { panel, open } = usePanel();
+  const shown = panel?.kind === 'session' ? panel.id : undefined;
+  const talk = (id: string) => open({ kind: 'session', id });
+  const started = (id: string) => { talk(id); reload(); };
+  // The list follows what the open conversation and running sessions do.
+  const running = sessions.data?.sessions.some((s) => s.state === 'running') === true;
+  useEffect(() => { reload(); }, [shown]);
+  useEffect(() => { if (!running && !shown) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, shown]);
   return (
     <>
-      <PageHeader icon={SquareCode} title="Coding agents" description="Agent sessions in this workspace, what waits for your answer, and the rules every session is told." actions={<StartSession variant="default" onStarted={started} />} />
+      <PageHeader icon={SquareCode} title="Agents" description="Agent sessions in this workspace, what waits for your answer, and the rules every session is told." actions={<StartSession variant="default" onStarted={started} />} />
       {approvals.data?.approvals.length ? <div className="mb-6 grid gap-3">{approvals.data.approvals.map((a) => (
         <Card key={a.session + a.tool} className="border-warning/40 bg-warning/5"><CardHeader><div className="flex items-start gap-3"><ShieldQuestion className="mt-0.5 size-5 text-warning" aria-hidden /><div className="flex-1"><CardTitle>{a.provider} wants to use {a.tool}</CardTitle><CardDescription>Session {a.session.slice(0, 8)} · {a.account}{a.here === false ? ` · in ${a.name}` : ''}{a.tier ? ` · ${a.tier}` : ''}</CardDescription></div>
           <div className="flex gap-2"><Button size="sm" onClick={() => setAllow(a)}>Allow</Button><Button size="sm" variant="outline" onClick={() => void perform(() => act('approve', { session: a.session, workspace: a.workspace, answer: 'no', confirm: true }), reload)}>Deny</Button></div></div></CardHeader>
           {a.detail ? <CardContent className="pt-3"><pre className="whitespace-pre-wrap rounded-lg border bg-card p-3 font-mono text-xs">{a.detail}</pre></CardContent> : null}</Card>))}</div> : null}
-      <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
-        <Loader loaded={sessions}>{({ sessions: list }) => list.length ? <div className="grid gap-4">{list.map((s) => (
-          <Card key={s.id}>
+      <div className="grid items-start gap-6 @5xl:grid-cols-[1fr_380px]">
+        <Loader loaded={sessions}>{({ sessions: list }) => list.length ? <Listed items={list} text={(s) => `${s.title ?? ''} ${s.provider} ${s.account} ${s.project} ${s.context.model ?? ''} ${s.context.asked ?? ''}`} label="sessions" size={10} filter={{ label: 'State', of: (s) => s.state }} loose>{(some) => <div className="grid gap-4">{some.map((s) => (
+          <Card key={s.id} className={cn(shown === s.id && 'border-primary ring-1 ring-primary')}>
             <CardHeader><div className="flex items-start gap-3"><span className={cn('grid size-9 place-items-center rounded-lg', s.state === 'running' ? 'bg-success/12 text-success' : 'bg-muted text-muted-foreground')}><Bot className="size-5" aria-hidden /></span>
               <div className="min-w-0 flex-1"><CardTitle>{s.title || `${s.provider} session`}</CardTitle><CardDescription>{s.provider} · {s.account} · {s.project === '.' ? 'the workspace' : s.project}{s.context.model ? ` · ${s.context.model}` : ''}</CardDescription></div>
               <Badge variant={toneOf(s.state)} className="capitalize">{s.state}</Badge></div></CardHeader>
@@ -189,13 +186,13 @@ export function AgentsPage() {
             </CardContent>
             <CardFooter>{s.resume ? <><code className="truncate font-mono text-xs text-muted-foreground">{s.resume}</code>
               <Button size="sm" variant="ghost" onClick={async () => { await navigator.clipboard.writeText(s.resume!); toast.success('Copied the command'); }}><Copy />Copy</Button></> : null}
-              <Button size="sm" variant="outline" className="ml-auto" onClick={() => setTalk(s.id)}><MessageSquare />{s.resume ? 'Continue' : 'Open'}</Button></CardFooter>
-          </Card>))}</div> : <Card><EmptyState icon={SquareCode} title="No agent sessions yet" action={<StartSession onStarted={started} />}>Sessions you start in OneCrew show here with what they changed.</EmptyState></Card>}</Loader>
+              <Button size="sm" variant="outline" className="ml-auto" aria-pressed={shown === s.id} onClick={() => talk(s.id)}><MessageSquare />{s.resume ? 'Continue' : 'Open'}</Button></CardFooter>
+          </Card>))}</div>}</Listed> : <Card><EmptyState icon={SquareCode} title="No agent sessions yet" action={<StartSession onStarted={started} />}>Sessions you start in OneCrew show here with what they changed.</EmptyState></Card>}</Loader>
         <Card><CardHeader><CardTitle>Your rules</CardTitle><CardDescription>Told to every session you start, after the repository's own rules. Kept outside every repository.</CardDescription></CardHeader>
           <CardContent className="grid gap-2 pt-3">
-            <Loader loaded={rules}>{({ rules: list }) => list.length ? <ul className="divide-y rounded-lg border">{list.map((r) => (
+            <Loader loaded={rules}>{({ rules: list }) => list.length ? <Listed items={list} text={(r) => `${r.id} ${r.text} ${r.reach} ${r.state}`} label="rules" size={10} loose>{(shown) => <ul className="divide-y rounded-lg border">{shown.map((r) => (
               <li key={r.id} className="flex items-start gap-3 p-3 text-sm"><div className="min-w-0 flex-1"><p className={cn(r.state !== 'on' && 'text-muted-foreground')}>{r.text}</p><p className="mt-1 text-xs text-muted-foreground">{r.id} · {r.reach}{r.until ? ` · ${r.until}` : ''}</p></div>
-                {r.state === 'expired' ? <Badge>expired</Badge> : <Switch checked={r.state === 'on'} aria-label={(r.state === 'on' ? 'Turn off ' : 'Turn on ') + r.id} onCheckedChange={(on) => void perform(() => act('rule', { id: r.id, on }), reload)} />}</li>))}</ul>
+                {r.state === 'expired' ? <Badge>expired</Badge> : <Switch checked={r.state === 'on'} aria-label={(r.state === 'on' ? 'Turn off ' : 'Turn on ') + r.id} onCheckedChange={(on) => void perform(() => act('rule', { id: r.id, on }), reload)} />}</li>))}</ul>}</Listed>
               : <p className="text-sm text-muted-foreground">No rules yet.</p>}</Loader>
             <div><FormAction action="rule-add" label="Add a rule" title="Add a rule" submit="Add" onDone={rules.reload} description="Told to every session it reaches, from its next request. The repository's own rules come first."
               fields={[
@@ -206,7 +203,6 @@ export function AgentsPage() {
               ]} /></div>
           </CardContent></Card>
       </div>
-      {talk ? <SessionSheet id={talk} onClose={() => { setTalk(null); reload(); }} /> : null}
       {allow ? <Confirm title={`Allow ${allow.tool}?`} body={`The ${allow.provider} session ${allow.session.slice(0, 8)}${allow.here === false ? ` in ${allow.name}` : ''} can then use it. Remembering this answer stays in the terminal.`} button="Allow"
         onConfirm={() => perform(() => act('approve', { session: allow.session, workspace: allow.workspace, answer: 'yes', confirm: true }), reload)} onClose={() => setAllow(null)} /> : null}
     </>

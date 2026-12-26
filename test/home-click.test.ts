@@ -24,10 +24,10 @@ test('Home shows the next work item, and a click on a project line opens its tab
     process.stdin.emit('keypress', '\r', { name: 'return' });
     await wait();
     const screen = written.join('');
-    const row = Number([...screen.matchAll(/\u001b\[(\d+);1H([^\u001b]*(?:\u001b\[[\d;]*m[^\u001b]*)*)/g)].find((m) => /○ web +stopped/.test(m[2]!))![1]);
+    const row = Number([...screen.matchAll(/\u001b\[(\d+);1H([^\u001b]*(?:\u001b\[[\d;]*m[^\u001b]*)*)/g)].find((m) => / web +stopped/.test(m[2]!))![1]);
     written.length = 0;
-    process.stdin.emit('data', Buffer.from(`\u001b[<0;6;${row}M\u001b[<0;6;${row}m`));
-    await wait();
+    // The first click chooses the project, the second opens it.
+    for (let i = 0; i < 2; i++) { process.stdin.emit('data', Buffer.from(`\u001b[<0;6;${row}M\u001b[<0;6;${row}m`)); await wait(); }
     assert.match(written.join(''), /\[ ?Projects ?\][\s\S]*\┌─ web /);
     process.stdin.emit('keypress', undefined, { name: 'escape' });
     process.stdin.emit('keypress', undefined, { name: 'escape' });

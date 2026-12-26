@@ -220,3 +220,17 @@ test('a server without a secret store keeps secrets in a file that says nothing 
   assert.throws(() => new VaultSecrets(s.home, 'short'), /32 random bytes/);
   s.store.close();
 });
+
+test('an app is kept from the terminal: its id in the settings, its secret only in the secret store', async (t) => {
+  const s = social();
+  t.after(() => s.store.close());
+  const secrets = memorySecrets(), said: string[] = [];
+  const io = { out: (x: string) => { said.push(x); }, home: s.home, now: s.now, env: {}, secrets, secretLine: async () => 'tt-secret' } as never;
+  assert.equal(await socialCommand(['app'], s.root, io), 0);
+  assert.match(said.join('\n'), /tiktok +not set +register at developers\.tiktok\.com.*return address http:\/\/127\.0\.0\.1:8914\/callback/);
+  assert.equal(await socialCommand(['app', 'set', 'tiktok', 'tt-app'], s.root, io), 0, said.join('\n'));
+  const kept = readFileSync(join(s.root, '.onecrew', 'social.json'), 'utf8');
+  assert.match(kept, /tt-app/);
+  assert.ok(!kept.includes('tt-secret'));
+  assert.equal(secrets.get('TIKTOK_SECRET'), 'tt-secret');
+});

@@ -2,7 +2,7 @@
 
 Stop in one coding agent and carry on in the other without telling it the story again, with onecrew or with two plain files.
 
-Tested with onecrew 0.1.0 on 2026-12-24, on Windows. The commands were run with stand-ins for the two agents, so what a
+Tested with onecrew 0.1.1 on 2026-12-25, on Linux. The commands were run with stand-ins for the two agents, so what a
 real agent answers is not part of the test.
 
 You start a fix in Claude Code, and then want Codex to finish it. Codex has not seen the chat, so you explain everything

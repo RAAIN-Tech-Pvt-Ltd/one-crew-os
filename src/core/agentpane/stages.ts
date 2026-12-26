@@ -52,7 +52,7 @@ export async function runStaged(request: string, s: PaneSession, root: string, h
   const lines: string[] = [];
   const stop = (stage: Stage, note: string): StagedResult => { ran.push({ stage, note }); lines.push(`${stage} did not finish: ${note}`); return close({ text: lines.join('\n'), ok: false, stages: ran }); };
   // The run record is what the web run view and the history read, so each stage is written into it as it starts and ends.
-  const run = runs?.create({ session: s.id, provider: s.provider, account: s.account ?? s.provider, request, pid: process.pid, decided: kindOf('', { stage: 'plan' }) });
+  const run = runs?.create({ session: s.id, provider: s.provider, account: s.account ?? s.provider, dir, request, pid: process.pid, decided: kindOf('', { stage: 'plan' }) });
   const begin = (stage: Stage) => { if (!run) return; runs!.patch(run.id, { kind: stage }); runs!.move(run.id, STAGE_STATE[stage], `${stage} stage`); };
   const end = (stage: Stage, r: { code: number; account?: string; model?: string; note?: string }) => {
     if (run) runs!.event(run.id, 'stage', { stage, ok: r.code === 0, ...(r.account ? { account: r.account } : {}), ...(r.model ? { model: r.model } : {}), ...(r.note ? { note: r.note } : {}) });

@@ -1,4 +1,8 @@
 /** `onecrew host`: run one onecrew for the whole company, and connect a person's own computer to it. */
+import { VERSION } from '../daemon/supervisor.ts';
+import { settle } from '../update/job.ts';
+import { checkReleases } from '../update/releases.ts';
+import { confirmVersion, readCurrent, START_AGAIN } from '../update/server-version.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createServer as createHttps } from 'node:https';
@@ -12,6 +16,7 @@ import { dataHome } from '../paths.ts';
 import { saveCompany } from './company-git.ts';
 import { resolve as personOf } from '../company/people.ts';
 import { adoptCompany, firstRun, hostState, setupCode } from './first-run.ts';
+import { CompanyView, describe, fields, type CompanySession, type Fetch } from './company-view.ts';
 import { ServerConnection } from './relay.ts';
 import { ALLOWED, ALLOWS, allows, setAllows } from './remote-runs.ts';
 
@@ -21,11 +26,13 @@ onecrew host init [--from <owner/name>] [--company <name> --login <github user> 
 onecrew host status   whether this folder's company server is set up, and the server this computer is connected to
 onecrew host connect https://<address>   connect this computer to your company's server, signing in with GitHub
 onecrew host runs [off|tests|all]   whether tests and release steps can be started on this computer from the company server: none, those before production, or every one
+onecrew host show [<page>] [<name>=<value>...] [--json]   what the company server holds, read from here as you: people, decisions, roles, inbox, runs, github-repos and more; without a page it lists them
+onecrew host do [<action>] [<name>=<value>...] [--yes]   do what you may do on the company server from here; without an action it lists them, and what changes something asks first
 onecrew host disconnect   end the connection and its sign-in`;
 
 const flag = (a: readonly string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 && a[i + 1] !== undefined && !a[i + 1]!.startsWith('--') ? a[i + 1] : undefined; };
 
-export interface HostDeps { http?: Http; home?: string; /** Asks for what no flag gave; null refuses instead, for a screen that owns the keyboard. */ ask?: ((q: string) => Promise<string>) | null; env?: NodeJS.ProcessEnv }
+export interface HostDeps { http?: Http; /** Replaced in tests: the calls to the company server's pages. */ server?: Fetch; home?: string; /** Asks for what no flag gave; null refuses instead, for a screen that owns the keyboard. */ ask?: ((q: string) => Promise<string>) | null; env?: NodeJS.ProcessEnv }
 
 /** A certificate for the stretch between the proxy and this server. The public one stays with the proxy. */
 function ownCertificate(home: string): { cert: string; key: string } {
@@ -57,12 +64,40 @@ export async function hostCommand(args: string[], root: string, out: (t: string)
       return 0;
     }
     if (sub === 'runs') { const now = ALLOWED[allows(home)]; out(args[1] ? setAllows(home, args[1]) : `${now[0]!.toUpperCase()}${now.slice(1)}. Change it: onecrew host runs ${ALLOWS.join('|')}`); return 0; }
+    if (sub === 'show' || sub === 'do') return await there(sub, args.slice(1), home, out, deps);
     if (sub === 'disconnect') { await new ServerConnection(home, deps.http).disconnect(); out('This computer is no longer connected to a company server.'); return 0; }
     if (sub === 'init') return await init(args, root, home, out, deps);
     if (sub === 'serve') return await serve(args, root, home, env, out, deps);
     out(HOST_HELP);
     return sub === undefined || sub === 'help' ? 0 : 2;
   } catch (e) { out((e as Error).message); return 1; }
+}
+
+/** The company server's pages and actions, from this computer. */
+async function there(sub: 'show' | 'do', args: string[], home: string, out: (t: string) => void, deps: HostDeps): Promise<number> {
+  const view = new CompanyView(home, deps.server), words = args.filter((a) => !a.startsWith('--')), name = words[0], given = fields(words.slice(1));
+  const s = await view.take<CompanySession>('GET', 'read/session');
+  if (!name) { out(sub === 'show' ? `Pages of ${s.host.company}: ${s.reads.join(', ')}` : `What ${s.host.you} may do on ${s.host.company}: ${s.actions.map((a) => a.name).join(', ')}`); return 0; }
+  if (!/^[\w-]+$/.test(name)) { out(HOST_HELP); return 2; }
+  if (sub === 'show') {
+    if (!s.reads.includes(name)) { out(`There is no page '${name}' for you there. There are: ${s.reads.join(', ')}`); return 2; }
+    const data = await view.take('GET', `read/${name}?${new URLSearchParams(Object.entries(given).map(([k, v]) => [k, String(v)]))}`);
+    out(args.includes('--json') ? JSON.stringify(data, null, 2) : describe(data).join('\n'));
+    return 0;
+  }
+  const action = s.actions.find((a) => a.name === name);
+  if (!action) { out(`You cannot do '${name}' there. You can: ${s.actions.map((a) => a.name).join(', ')}`); return 2; }
+  if (action.confirm && !args.includes('--yes')) {
+    const q = `${name} on ${new URL(view.address()!).host}${words.length > 1 ? `, with ${words.slice(1).join(' ')}` : ''}`;
+    if (deps.ask === null || (deps.ask === undefined && !process.stdin.isTTY)) { out(`This changes the company server: ${q}. Add --yes to do it.`); return 2; }
+    const rl = deps.ask ? undefined : createInterface({ input: process.stdin, output: process.stdout });
+    const said = await (deps.ask ?? ((t: string) => rl!.question(t)))(`${q}? (y/n) `);
+    rl?.close();
+    if (!/^y(es)?$/i.test(said.trim())) { out('Nothing was changed.'); return 0; }
+  }
+  const r = await view.take<{ result?: { said?: string; result?: string } | null }>('POST', `do/${name}`, { ...given, ...(action.confirm ? { confirm: true } : {}) });
+  out(r.result?.said ?? r.result?.result ?? 'Done.');
+  return 0;
 }
 
 async function init(args: string[], root: string, home: string, out: (t: string) => void, deps: HostDeps): Promise<number> {
@@ -109,9 +144,17 @@ async function serve(args: string[], root: string, home: string, env: NodeJS.Pro
   if (!hostState(root).ready) out(`It is not set up yet. Open ${origin} and type this setup code: ${setupCode(home)}`);
   const no = site.members.why();
   if (no) out(`People's own jobs are off here: ${no}.`);
+  const versions = env.ONECREW_APP_DIR;
+  void checkReleases();
+  setInterval(() => void checkReleases(), 60 * 60_000).unref();
+  if (versions) { confirmVersion(versions); settle(versions); }
   return new Promise((ok) => {
-    const stop = (): void => { void site.stop().then(() => { server.closeAllConnections(); server.close(() => ok(0)); }); };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+    let ending = false;
+    const stop = (code = 0): void => { if (ending) return; ending = true; void site.stop().then(() => { server.closeAllConnections(); server.close(() => ok(code)); }); };
+    // Another version was chosen, on the page or in a terminal: end, and `start.mjs` begins that one.
+    const chosen = (): boolean => { const c = versions ? readCurrent(versions) : undefined; return c?.trial === true && c.version !== VERSION; };
+    if (versions) setInterval(() => { if (!ending && chosen()) { out(`Restarting with ${readCurrent(versions)!.version}.`); stop(START_AGAIN); } }, 1000).unref();
+    process.once('SIGINT', () => stop());
+    process.once('SIGTERM', () => stop());
   });
 }

@@ -43,9 +43,12 @@ export function mondayOf(date: string): string {
   return t.toISOString().slice(0, 10);
 }
 
+/** Whether YYYY-MM-DD is a day of the calendar: 2026-02-30 is not, though a Date takes it for March. */
+const realDate = (text: string): boolean => { const t = Date.parse(`${text}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === text; };
+
 /** Checks a week given on the command line: any date in it, answered as its Monday. */
 export function weekOf(text: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(`${text}T00:00:00Z`))) throw new Error(`'${text}' is not a date; give the week as YYYY-MM-DD, any day in it`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || !realDate(text)) throw new Error(`'${text}' is not a date; give the week as YYYY-MM-DD, any day in it`);
   return mondayOf(text);
 }
 
@@ -174,6 +177,7 @@ export function correctSession(store: Storage, root: string, by: string, session
       next.corrections.push({ at: iso(clock.now), by, field, from: s[field] ?? null, to, reason: reason.trim() });
       next[field] = to;
     }
+    if (Date.parse(next.in) > clock.now.getTime()) throw new Error(`refused: the session would start in the future (${next.in})`);
     if (next.out) {
       const ms = Date.parse(next.out) - Date.parse(next.in);
       if (ms <= 0) throw new Error(`refused: the session would end (${next.out}) at or before it starts (${next.in}). For a shift past midnight give the full time, e.g. --out ${localDate(new Date(Date.parse(next.in) + 864e5), s.tz)}T02:00`);

@@ -358,7 +358,10 @@ test('the timeline groups what was recorded into phases, numbers the tools, and 
     assert.match(tool, /changed file: a\.ts/);
     assert.match(tool, /result and duration: not recorded for this call/);
     assert.match(tool, /output: not recorded for this call/);
-    assert.match(tool, /working directory, retries and artifacts: not recorded/);
+    assert.match(tool, /environment: claude on \S+/);
+    assert.match(tool, /working directory: not recorded for this run/);
+    assert.match(tool, /made: a\.ts/);
+    assert.doesNotMatch(tool, /retry|tried again/);
     assert.equal(toolLines(store.get(r.id)!, store.events(r.id, 0, 1000), 9), undefined);
 
     const out: string[] = [];
@@ -531,6 +534,22 @@ test('a run shows its cached tokens, and says whether its cost was reported or n
     const line = usageLine(store.get(r.id)!);
     assert.match(line, /tokens in 100 out 20 \(cached: 5000 read, 300 written\)/);
     assert.match(line, /cost \$0\.2500, the provider's own figure, an estimate/);
+  } finally { done(); }
+});
+
+test('a tool call says where it ran, what it made, and which attempt it was', () => {
+  const { store, done } = fresh();
+  try {
+    const r = store.create({ session: 's1', provider: 'claude', account: 'work', model: 'sonnet', dir: '/repo/api', request: 'fix it' });
+    const rec = new RunRecorder(store, r.id, () => undefined);
+    rec.start();
+    for (const [id, ok] of [['a', false], ['b', false], ['c', true]] as const) { rec.on({ kind: 'tool', name: 'Bash', detail: 'npm test', id }); rec.on({ kind: 'tool-end', id, ok }); }
+    rec.on({ kind: 'tool', name: 'Bash', detail: 'npm run lint', id: 'd' });
+    const show = (n: number) => toolLines(store.get(r.id)!, store.events(r.id, 0, 1000), n)!.join('\n');
+    assert.match(show(3), /environment: claude on work, sonnet\nworking directory: \/repo\/api\nretry: attempt 3, after #1, #2 failed/);
+    assert.match(show(1), /tried again as #2/);
+    assert.match(show(3), /made: no file recorded/);
+    assert.doesNotMatch(show(4), /retry|tried again/);
   } finally { done(); }
 });
 

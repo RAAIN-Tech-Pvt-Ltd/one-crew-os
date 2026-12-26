@@ -1,4 +1,5 @@
 /** `onecrew company decision ...`: the decision register. The acting person is `--as <id>`; a person is human unless `--agent` is given. */
+import { helpFor, unknownOption } from '../usage.ts';
 import { reposCommand, REPOS_HELP } from './repos-cli.ts';
 import { assetsCommand, ASSETS_HELP } from './assets-cli.ts';
 import { scopeCommand, SCOPE_HELP } from './scopes-cli.ts';
@@ -6,23 +7,38 @@ import { approvedOffboarding, completeOffboarding, startOffboarding } from './of
 import { revokeDrive } from './offboard-drive.ts';
 import { onboard, onboardingOf, parseRepoGrant } from './onboard.ts';
 import { proveActor } from './signin-rule.ts';
-import { actingEmployee, CHANNELS, employees, importSnapshot, resolve, PROFILES, setContact, verified, type Contact, type Profile } from './people.ts';
+import { actingEmployee, CHANNELS, employees, importSnapshot, resolve, PROFILES, setContact, deciding, type Contact, type Profile } from './people.ts';
 import { hire } from './hiring.ts';
+import { addDepartment, changeDepartment, departments, movePerson, removeDepartment } from './departments.ts';
+import { inviteByEmail, syncLine, syncOrg } from './github-sync.ts';
 import { fetchSnapshot, signedInEmployee } from './github-org.ts';
 import { connectorCommand, CONNECTOR_HELP } from '../connectors/cli.ts';
 import { driveCommand, driveOf, DRIVE_HELP } from '../drive/cli.ts';
 import { cappedLine } from './access.ts';
+import { companySettings, setCompanySetting } from './settings.ts';
 import { proveArgs, setSignInRequired, signInSetting, SIGN_IN_OWNERS } from './signin-rule.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
 import { readFileSync } from 'node:fs';
 import { addObjective, objectives, updateObjective } from './objectives.ts';
-import { approve, archive, authorities, authorityFile, authorityFor, effective, find, importHistorical, list, propose, reject, supersede, type Actor } from './decisions.ts';
+import { approve, archive, authorities, authorityFile, authorityFor, effective, find, hiringRule, importHistorical, list, propose, reject, setHiringApprovals, supersede, type Actor } from './decisions.ts';
+import { movedLine, moveToCompany, recordsLines, recordsState } from './home.ts';
 
 const SIGNIN_HELP = `onecrew company signin status   whether people must prove who they are
 onecrew company signin require --as me   from now on every company command, timesheet, leave, me, search, Inbox answer and hub view takes only --as me (${SIGN_IN_OWNERS.join(' or ')}, proven by your GitHub sign-in)
 onecrew company signin optional --as me   accept a typed --as <id> again`;
 
-export const COMPANY_SETUP_LINE = 'onecrew company setup [--yes]   set up Company OS step by step: you as owner, your GitHub organization, departments, company knowledge repositories, the sign-in rule, the company Drive and where records live; each part is saved when done, so running it again carries on (--yes only shows where each part stands)';
+const RECORDS_HELP = `onecrew company records   where the company's records are kept, and which are still in this product
+onecrew company records move --yes   move them to the company repository; nothing is committed`;
+
+const HIRING_HELP = `onecrew company hiring status|one --as <id>|two --as <id>   how many people a hire needs: any one company owner (the default), or one who proposes and another who approves`;
+
+const DEPARTMENT_HELP = `onecrew company department list|show <id>   each department with its lead, people and products
+onecrew company department add "<name>" [--lead <id>] [--person <id>]... --as <id>   a new department, with the people who move into it
+onecrew company department rename <id> "<name>" --as <id>   the id stays, so what is filed under it stays
+onecrew company department lead <id> <person|none> --as <id>   who leads it
+onecrew company department remove <id> [--move-to <id>] --as <id>   its people and products go to another department first`;
+
+export const COMPANY_SETUP_LINE = 'onecrew company setup [--yes] [--part <1-7>]   set up Company OS step by step: you as owner, your GitHub organization, departments, company knowledge repositories, the sign-in rule, the company Drive and where records live; each part is saved when done, so running it again carries on (--part opens one part alone, --yes only shows where each part stands)';
 
 export const COMPANY_HELP = `${COMPANY_SETUP_LINE}
 onecrew company decision propose "<title>" --action <policy|budget|external-communication|hiring|compensation|other> [--artifact <file>] [--source <ref>] --as <id> [--agent]   record a proposal
@@ -34,12 +50,19 @@ onecrew company decision list|show <id>|archive <id>   an approval is shown as s
 An agent (--agent) can propose and import; it never approves or rejects.
 onecrew company people contact <id> [--slack <member id>] [--telegram <user id>] [--teams <Entra object id>] [--whatsapp <+number>] --as <id>   who they are in each chat service, so an answer given there is theirs; none forgets it
 onecrew company people add <id> --github-id <number> --login <login> --email <email> --department <name> --position <title> --authority <profile> [--manager <id>] [--as <id> --decision <D-id>]
-  Once the registry has a company owner, adding a person is hiring: --as must be an active employee who may approve hiring, and --decision an approved hiring decision used for no one else.
+  Once the registry has a company owner, adding a person is hiring: --as must be an active employee who may approve hiring, and --decision an approved hiring decision used for no one else. A company owner leaves --decision out unless the company asks for two people (onecrew company hiring), and so does the only person who may approve hiring.
 onecrew company people list|show <login|id>|import <org-snapshot.json> [--as <id>]
+onecrew company people move <id> [--department <id>] [--position <title>] [--manager <id|none>] --as <id>   where a person sits; their authority and access do not change
+${DEPARTMENT_HELP}
+onecrew company people sync --org <org> --department <d> --position <p> [--authority <profile>] --as <id>   read the organization, add each member who is not here yet and onboard those whose teams are known
+onecrew company people invite <email> --org <org> --department <d> --position <p> [--authority <profile>] [--team <slug>]... [--repo owner/name=<permission>]... --as <id>   GitHub emails the invitation with those teams; sync adds them once they accept
 onecrew company people import --org <org> [--as <id>]   read the teams, their members and repositories from GitHub with your gh sign-in
 onecrew company people whoami   the employee your GitHub sign-in belongs to
 --as me, anywhere --as is taken, is the employee your GitHub sign-in belongs to: GitHub vouches for it, where a typed id is only a record
 ${SIGNIN_HELP}
+${HIRING_HELP}
+${RECORDS_HELP}
+onecrew company settings [set <key> "<value>"... --as <id>]   the company's name, its rules for people and what its assistants work from
 onecrew company people onboard <id> --team <slug>... --repo owner/name=<permission>... --as <id> [--decision <D-id>]   grant GitHub org, team and direct repository access on the person's approved hiring decision, read each grant back, and list the steps the person does themself; run it again after they accept the invitations
 onecrew company people offboard <id> --as <id> [--transfer-to <id>]   propose it; nothing is revoked
 onecrew company people offboard <id> --decision <D-id>   after the decision is approved: pass their open issues to --transfer-to, revoke what the company Drive shares with them by name, the GitHub teams and direct repository access, then check each answer   people are matched by GitHub user id; access comes from the imported teams
@@ -53,6 +76,14 @@ ${SCOPE_HELP}
 onecrew company authority   who approves each kind of decision here: the defaults, and any action the company file .onecrew/company/authority.json changes
 With an employee registry, an approval's authority is the registry's, and --as must be an active employee. Profiles: ${PROFILES.join(', ')}.`;
 
+function recordsCommand(args: string[], root: string, out: (t: string) => void): number {
+  if (args[0] === 'move' && args.includes('--yes')) { try { out(movedLine(moveToCompany(root))); return 0; } catch (e) { out((e as Error).message); return 1; } }
+  if (args[0] !== undefined && args[0] !== 'move') { out(RECORDS_HELP); return 2; }
+  for (const l of recordsLines(recordsState(root))) out(l);
+  return 0;
+}
+
+const SETTINGS_HELP = `onecrew company settings   the company's name, its rules for people and what its assistants work from\nonecrew company settings set <key> "<value>"... --as <id>   change one; a list takes each entry as its own value, and no value clears it`;
 const flag = (a: string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
 const strip = (a: string[]): string[] => { const out: string[] = []; for (let i = 0; i < a.length; i++) { if (a[i]!.startsWith('--')) { if (a[i] !== '--agent') i++; } else out.push(a[i]!); } return out; };
 
@@ -62,6 +93,7 @@ export function companyCommand(args: string[], root: string, out: (t: string) =>
   if (args[0] === 'signin') return signinCommand(args.slice(1), root, out, api);
   try { args = proveArgs(root, args, api); } catch (e) { out((e as Error).message); return 1; }
   if (args[0] === 'people') return peopleCommand(args.slice(1), root, out, api);
+  if (args[0] === 'department' || args[0] === 'departments') return departmentCommand(args.slice(1), root, out);
   // Anything that asks the Drive or another service answers later, so runCompany below runs it; here it only prints its help.
   if (args[0] === 'drive') { out(DRIVE_HELP); return 2; }
   if (args[0] === 'connector') { out(CONNECTOR_HELP); return 2; }
@@ -69,6 +101,9 @@ export function companyCommand(args: string[], root: string, out: (t: string) =>
   if (args[0] === 'assets') { out(ASSETS_HELP); return 2; }
   if (args[0] === 'scope' || args[0] === 'scopes') return scopeCommand(args.slice(1), root, out);
   if (args[0] === 'objective' || args[0] === 'objectives') return objectiveCommand(args.slice(1), root, out);
+  if (args[0] === 'settings') return settingsCommand(args.slice(1), root, out, api);
+  if (args[0] === 'records') return recordsCommand(args.slice(1), root, out);
+  if (args[0] === 'hiring') return hiringCommand(args.slice(1), root, out);
   if (args[0] === 'authority') return authorityCommand(root, out);
   if (args[0] !== 'decision') { out(COMPANY_HELP); return 2; }
   const rest = args.slice(1);
@@ -141,6 +176,47 @@ function signinCommand(rest: string[], root: string, out: (t: string) => void, a
   return 2;
 }
 
+/** `company settings`: the rules everyone works under, listed and changed one at a time. */
+function settingsCommand(rest: string[], root: string, out: (t: string) => void, api: GitHubApi): number {
+  const [sub = 'list', key, ...values] = strip(rest);
+  try {
+    if (sub === 'list') {
+      let group = '';
+      for (const s of companySettings(root)) {
+        if (s.group !== group) out(group = s.group);
+        out(`  ${s.key.padEnd(14)} ${s.value.split('\n').join(', ') || 'not set'}`);
+        out(`  ${' '.repeat(14)} ${s.label}. ${s.options ? s.options.map((o) => `${o.value}: ${o.label.toLowerCase()}`).join('; ') : s.about}`);
+      }
+      return 0;
+    }
+    if (sub === 'set' && key) { out(setCompanySetting(root, key, values.join('\n'), flag(rest, 'as'), api)); return 0; }
+  } catch (e) { out((e as Error).message); return 1; }
+  out(SETTINGS_HELP);
+  return 2;
+}
+
+/** `company hiring`: whether one company owner is enough to add a person. */
+function hiringCommand(rest: string[], root: string, out: (t: string) => void): number {
+  const [sub = 'status'] = strip(rest);
+  const says = (n: 1 | 2): string => (n === 1 ? 'Any one company owner may add people; each hire is still recorded.' : 'A hire needs two people: one proposes it and another approves it.');
+  try {
+    if (sub === 'status') {
+      const s = hiringRule(root), last = s.history.at(-1);
+      out(says(s.approvals));
+      if (last) out(`Set by ${last.by} at ${last.at}.`);
+      return 0;
+    }
+    if (sub === 'one' || sub === 'two') {
+      const as = flag(rest, 'as');
+      if (!as) throw new Error('refused: say who you are with --as <your id>');
+      out(says(setHiringApprovals(root, sub === 'one' ? 1 : 2, as).approvals));
+      return 0;
+    }
+  } catch (e) { out((e as Error).message); return 1; }
+  out(HIRING_HELP);
+  return 2;
+}
+
 /** Who approves each action here, and whether the company file or the default says so. */
 function authorityCommand(root: string, out: (t: string) => void): number {
   try {
@@ -174,6 +250,33 @@ function objectiveCommand(rest: string[], root: string, out: (t: string) => void
   return 2;
 }
 
+function departmentCommand(rest: string[], root: string, out: (t: string) => void): number {
+  const [sub = 'list', first, second] = strip(rest), as = flag(rest, 'as'), lead = flag(rest, 'lead');
+  try {
+    const all = departments(root);
+    if (sub === 'list') {
+      for (const d of all) out(`${d.id.padEnd(18)} ${d.name.padEnd(24)} ${String(d.people.length).padStart(3)} ${d.people.length === 1 ? 'person' : 'people'}${d.lead ? `   lead ${d.lead}` : ''}`);
+      if (!all.length) out('no departments yet: onecrew company department add "<name>"');
+      return 0;
+    }
+    if (!first) { out(DEPARTMENT_HELP); return 2; }
+    if (sub === 'show') {
+      const d = all.find((x) => x.id === first);
+      if (!d) { out(`no department ${first}`); return 1; }
+      out(`${d.name} (${d.id})${d.lead ? `, led by ${d.lead}` : ', no lead'}`);
+      for (const p of d.people) out(`  ${p.id.padEnd(16)} ${p.position}`);
+      if (d.products.length) out(`products: ${d.products.join(', ')}`);
+      return 0;
+    }
+    if (sub === 'add') { const d = addDepartment(root, { name: first, ...(lead ? { lead } : {}), people: rest.flatMap((a, i) => (a === '--person' && rest[i + 1] ? [rest[i + 1]!] : [])) }, as); out(`${d.name} (${d.id}) is added with ${d.people.length} ${d.people.length === 1 ? 'person' : 'people'}.`); return 0; }
+    if (sub === 'rename' && second) { out(`${first} is now called ${changeDepartment(root, first, { name: second }, as).name}.`); return 0; }
+    if (sub === 'lead' && second) { const d = changeDepartment(root, first, { lead: second === 'none' ? '' : second }, as); out(d.lead ? `${d.lead} leads ${d.name}.` : `${d.name} has no lead.`); return 0; }
+    if (sub === 'remove') { out(removeDepartment(root, first, flag(rest, 'move-to'), as)); return 0; }
+  } catch (e) { out((e as Error).message); return 1; }
+  out(DEPARTMENT_HELP);
+  return 2;
+}
+
 function peopleCommand(rest: string[], root: string, out: (t: string) => void, api: GitHubApi = ghApi): number {
   const [sub = 'list', first] = strip(rest);
   try {
@@ -189,11 +292,18 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       if (ob) out(ob.completedAt ? `onboarded ${ob.completedAt.slice(0, 10)} by ${ob.by} under ${ob.decision}` : `onboarding started ${ob.startedAt.slice(0, 10)}; not complete: run onecrew company people onboard ${r.employee.id} --as <id> again once the invitations are accepted`);
       return 0;
     }
+    if (sub === 'move') {
+      const department = flag(rest, 'department'), position = flag(rest, 'position'), manager = flag(rest, 'manager');
+      if (!first || (department === undefined && position === undefined && manager === undefined)) { out('onecrew company people move <id> [--department <id>] [--position <title>] [--manager <id|none>] --as <your id>'); return 2; }
+      const e = movePerson(root, first, { ...(department !== undefined ? { department } : {}), ...(position !== undefined ? { position } : {}), ...(manager !== undefined ? { manager: manager === 'none' ? '' : manager } : {}) }, flag(rest, 'as'));
+      out(`${e.id}: ${e.position}, ${e.department}${e.manager ? `, reports to ${e.manager}` : ''}`);
+      return 0;
+    }
     if (sub === 'contact') {
       const given = Object.fromEntries(CHANNELS.flatMap((c) => { const v = flag(rest, c); return v === undefined ? [] : [[c, v === 'none' ? '' : v]]; })) as Contact;
       if (!first || !Object.keys(given).length) { out(`onecrew company people contact <id> [${CHANNELS.map((c) => `--${c} <their id>|none`).join('] [')}] --as <your id>`); return 2; }
       // Whoever sets these ids decides whose answer a chat message is, so it takes the people who run the company's sign-in.
-      const by = verified(root, proveActor(root, flag(rest, 'as'), api))!;
+      const by = deciding(root, proveActor(root, flag(rest, 'as'), api));
       if (!['company_owner', 'system_administrator'].includes(by.authority)) throw new Error(`refused: a person's chat ids are set by a company_owner or system_administrator; ${by.employee.id} is ${by.authority}`);
       const e = setContact(root, first, given);
       out(`${e.id}: ${Object.entries(e.contact ?? {}).map(([c, v]) => `${c} ${v}`).join(', ') || 'no chat ids'}`);
@@ -237,6 +347,15 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       out(org ? `Org snapshot imported from GitHub: ${snap.teams.length} team${snap.teams.length === 1 ? '' : 's'}, ${Object.keys(snap.logins ?? {}).length} members, ${new Set(snap.teams.flatMap((t: { repos: { repo: string }[] }) => t.repos.map((r) => r.repo))).size} repositories.` : 'Org snapshot imported.');
       return 0;
     }
+    if (sub === 'sync' || sub === 'invite') {
+      const need = (n: string): string => { const v = flag(rest, n); if (!v) throw new Error(`--${n} is required`); return v; };
+      const many = (n: string): string[] => rest.flatMap((x, i) => (x === `--${n}` ? [rest[i + 1]!] : []));
+      const as = need('as'), details = { department: need('department'), position: need('position'), authority: (flag(rest, 'authority') ?? 'employee') as Profile };
+      if (sub === 'sync') { out(syncLine(syncOrg(root, need('org'), as, details, api))); return 0; }
+      if (!first) { out(COMPANY_HELP); return 2; }
+      out(inviteByEmail(root, need('org'), first, as, details, { teams: many('team'), repos: many('repo') }, api));
+      return 0;
+    }
     if (sub === 'add') {
       const need = (n: string): string => { const v = flag(rest, n); if (!v) throw new Error(`--${n} is required`); return v; };
       if (!first) { out(COMPANY_HELP); return 2; }
@@ -267,7 +386,12 @@ async function offboard(root: string, id: string, decision: string, out: (t: str
 }
 
 /** Every `onecrew company ...` command, with the sign-in rule applied to --as; setup, which asks questions, runs on its own. */
-export async function runCompany(args: string[], root: string, out: (t: string) => void, api: GitHubApi = ghApi): Promise<number> {
+export async function runCompany(args: string[], root: string, say: (t: string) => void, api: GitHubApi = ghApi): Promise<number> {
+  const typed = ['company', ...args];
+  // The whole help is long: a line that is nearly right gets the part that is about it.
+  const out = (t: string): void => say(t === COMPANY_HELP ? helpFor(COMPANY_HELP, typed) : t);
+  const odd = unknownOption(COMPANY_HELP, typed, ['--as', '--agent', '--json', '--yes', '--help']);
+  if (odd) { say(`unknown option ${odd}; nothing was changed\n${helpFor(COMPANY_HELP, typed)}`); return 2; }
   if (args[0] === 'connector') return connectorCommand(args.slice(1), root, { out });
   const decision = args[0] === 'people' && args[1] === 'offboard' ? flag(args, 'decision') : undefined;
   if (!decision && !['drive', 'assets'].includes(args[0] ?? '')) return companyCommand(args, root, out, api);

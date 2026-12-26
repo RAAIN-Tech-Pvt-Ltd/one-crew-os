@@ -6,6 +6,9 @@ This guide follows one small company from its first person to its first hire and
 is a command that works today. Where a step has not been tried against a real GitHub organization or a live database, the
 guide says so. The examples use a company called acme with a CEO, Dana, and a new engineer, Lee.
 
+New here? [Choose your setup](choose-your-setup.md) has the steps in order, with a server and your team. This page is the detail
+of each command.
+
 ## Set it up in one pass
 
 ```
@@ -16,19 +19,19 @@ walks through the parts below in order: you as the company owner, your GitHub or
 repositories that hold company knowledge, the sign-in rule, the company Google Drive and where records live. Each part
 shows what is already recorded and offers only what is missing, and each is saved as soon as it is done, so you can stop
 with `quit` and carry on later. GitHub is only read. Creating folders in your Drive is asked separately.
-`onecrew company setup --yes` only shows where each part stands. `onecrew setup` offers the same thing as its Company OS
+`onecrew company setup --yes` only shows where each part stands, and `--part 4` opens one part alone. In the browser it is a form
+under **Settings**, **Setup**. `onecrew setup` offers the same thing as its Company OS
 step, right after your other choices are saved. The steps that follow are the commands it runs, for when you want to do
 one part by hand.
 
-To connect a Google Drive, make a service account in Google Cloud and download its key file, share the folder for company
-files with the service account's email as an editor, and set `ONECREW_DRIVE_KEY` to the key file's path. Keep the key file
-out of every repository. Then `onecrew company setup` (or `onecrew company drive setup --root <folder-id>`) creates the
-missing folders: knowledge, policies, legal, each department and HR.
+[Connect Google Drive](google-drive.md) shows each click. onecrew makes the missing folders there (knowledge, policies, legal,
+finance, HR and each department) and does not change who may open them in Google Drive, so read that guide before you share
+the top folder.
 
 ## 1. Add yourself and read your organization
 
 Until the company has an owner, anyone can be added, so add yourself first as `company_owner`. After that, adding a
-person is a hire and needs an approved decision (step 5). People are matched by their GitHub user id, so a renamed login
+person is a hire (step 5). People are matched by their GitHub user id, so a renamed login
 still finds them.
 
 ```
@@ -73,11 +76,14 @@ onecrew company authority
 
 lists who approves each kind of decision: policy, budget, hiring, external communication, compensation, offboarding,
 timesheets and leave. A company changes any of them in `.onecrew/company/authority.json`. Three rules hold everywhere: an
-agent never approves, nobody approves their own proposal, and an auditor never decides.
+agent never approves, nobody approves their own proposal (except an owner's hire, step 5), and an auditor never decides.
+Whoever may approve a decision may reject it while it waits, and its proposer may take it back.
 
 ## 5. Hire someone
 
-A hire starts as a decision, and the decision is approved by someone other than the person who proposed it.
+A company owner adds people directly: leave `--decision` out and the decision is recorded for you. Anyone else proposes a hire,
+and someone who may approve it does. To ask for two people every time, run `onecrew company hiring two --as me`. To add everyone in your GitHub
+organization at once, see [Bring your team in](onboard-your-team.md).
 
 ```
 onecrew company decision propose "Hire Lee as a backend engineer" --action hiring --artifact offers/lee.md --as hr-assistant --agent
@@ -129,8 +135,8 @@ can actually reach. `onecrew search "launch price" --as me` searches only what t
 teams, the repositories they may reach and whether onboarding is complete; it shows no email address. The Decisions page
 lists decisions newest first with their state and who may approve them, and approves (after asking you to confirm) or
 rejects an open one with a reason. It calls the same approval the terminal does, so every rule above holds, and with the
-sign-in required the person deciding is the GitHub sign-in on that computer. Adding people, onboarding and proposing
-decisions stay in the terminal, which also runs inside the browser.
+sign-in required the person deciding is the GitHub sign-in on that computer. People are added, synced from GitHub, invited and
+onboarded on the People page, and decisions are proposed on the Decisions page.
 
 ## 9. Where the records live
 
@@ -163,7 +169,8 @@ A private channel is open to its members only, and a restricted document to the 
 answered with "there is no such thing here, or you may not open it", so nobody learns that it exists. Direct messages are
 never read. Nothing can be deleted or changed, and `onecrew company connector audit` shows who opened or wrote what.
 
-Google Drive is connected as in the first section. For Slack, a company owner or system administrator allows it with
+For Google Drive, follow [Connect Google Drive](google-drive.md). On a company server, [connect Slack](connect-slack.md) with a
+button. On a computer, a company owner or system administrator allows it with
 `onecrew company connector connect slack --secret-env SLACK_READ_TOKEN --as me`, which also names the few permissions
 its Slack app needs.
 
@@ -174,7 +181,8 @@ onecrew company people offboard lee --as me --transfer-to dana
 onecrew company people offboard lee --decision D-0002
 ```
 
-The first command proposes an offboarding decision and revokes nothing. Once someone with the authority approves it, the
+The first command proposes an offboarding decision and revokes nothing. From then on Lee can still read and record hours,
+and approves, rejects, hires and changes nothing. Once someone with the authority approves it, the
 second passes Lee's open issues and pull requests to Dana, ends what the company Drive shares
 with Lee by name, removes Lee from their teams and as a direct collaborator, and reads each change back. No file is
 deleted. Lee is marked offboarded only when nothing remains, and the command names what only you can end, such as Lee's
@@ -185,8 +193,8 @@ their name.
 
 - Making a Google Workspace account or changing a Google group: onboarding and offboarding say what to do there.
 - A real GitHub organization, Google Drive and Slack: all three are tested against stand-ins.
-- Proposing decisions, adding people, onboarding and offboarding in the web pages: they run in the terminal.
-- Requiring the sign-in on a computer with no `gh` sign-in of its own, such as a shared server: there people sign in to the
-  company hub instead.
+- Offboarding in the web pages: it runs in the terminal.
+- Requiring the sign-in on a computer with no `gh` sign-in of its own. For a shared server, use a
+  [company server](company-server.md), where each person signs in with GitHub.
 
 The technical detail behind each step is in the project records: the [employee registry](https://onecrewos.com/records/docs/features/employee-registry.md), the [decision register](https://onecrewos.com/records/docs/features/decision-register.md), [company scopes](https://onecrewos.com/records/docs/features/company-scopes.md), [timesheets](https://onecrewos.com/records/docs/features/timesheets.md), [leave](https://onecrewos.com/records/docs/features/leave.md) and the [storage plan](https://onecrewos.com/records/docs/features/storage-plan.md).

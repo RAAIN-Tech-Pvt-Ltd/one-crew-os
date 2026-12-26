@@ -103,7 +103,7 @@ test('a Drive document is refused with the reason, and a document needs its outp
   const drive = pack('inbox, drive-doc', '  drive-doc: propose\n');
   const w = workspace(drive, ['drive-doc']);
   const id = run(w, drive, { proposal: { output: 'drive-doc', title: 'Q1 plan' } });
-  await assert.rejects(answerItem(w, id, 'approve', { api: fakeRepo() }), /Drive documents are not built yet/);
+  await assert.rejects(answerItem(w, id, 'approve', { api: fakeRepo() }), /cannot write documents to Google Drive yet/);
   assert.equal(inboxEntries(w).find((i) => i.id === id)!.status, 'failed', 'the finding stays in the Inbox');
 
   const off = workspace(REPO_DOC, []);

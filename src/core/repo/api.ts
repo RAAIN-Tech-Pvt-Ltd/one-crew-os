@@ -22,7 +22,11 @@ import { checkSteps } from '../testing/steps.ts';
 import { PACKS, PRESETS, applyPreset, defaultOptions, loadOptions, saveOptions } from '../standards/options.ts';
 import type { PackId, Preset, StandardsOptions, Step } from '../standards/options.ts';
 import { changeBase, changeFingerprint } from '../evidence/ledger.ts';
-import { coverageFloor, readCoverage, type Coverage } from '../testing/affected.ts';
+import { allTestFiles, coverageFloor, readCoverage, type Coverage } from '../testing/affected.ts';
+import { readLedger, type Ledger } from '../testing/ledger.ts';
+import { defaultJobs, Passes } from '../testing/passes.ts';
+import { gaps, ledgerFile, openLedger, sinceLast } from '../testing/repeat.ts';
+import { testReport } from '../testing/report.ts';
 import * as t from '../testing/tests.ts';
 import type { Selection } from '../testing/tests.ts';
 import { audit, governance, pause, repoMap, review, standup, todos } from '../tools/toolbox.ts';
@@ -94,7 +98,7 @@ function ghFor(root: string): Gh {
 function remoteRepo(root: string): string {
   const url = (() => { try { return g.runGit(root, ['remote', 'get-url', 'origin']).trim(); } catch { return ''; } })();
   const m = /github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
-  if (!m?.[1]) throw new g.GitError('origin is not a GitHub repository (git remote get-url origin)');
+  if (!m?.[1]) throw new g.GitError('this repository is not on GitHub: its origin remote is missing or somewhere else (git remote -v shows it)');
   return m[1];
 }
 
@@ -123,7 +127,7 @@ const SETTABLE: Record<string, 'bool' | 'string' | 'number' | 'list'> = {
   forbidAgentSignatures: 'bool', agentPointers: 'bool', sessionHook: 'bool', slowChecks: 'string', approvalGate: 'bool', commitOnlyWhenAsked: 'bool', docsImpact: 'bool', directToBase: 'bool', sensitive: 'bool',
   baseBranch: 'string', onecrewCommand: 'string', workDir: 'string', rulesBudgetBytes: 'number',
   boundaryTerms: 'list', ruleEnforcers: 'list', ruleEnforcersCommand: 'string', 'work.source': 'string', 'work.repo': 'string', 'work.labels': 'list', 'work.assignee': 'string', 'work.markdownFile': 'string',
-  'tests.retries': 'number', 'tests.timeoutMinutes': 'number', 'tests.e2e.needs': 'list', 'tests.e2e.url': 'string', 'tests.e2e.timeoutSec': 'number',
+  'tests.retries': 'number', 'tests.timeoutMinutes': 'number', 'tests.escalate': 'list', 'tests.untested': 'list', 'tests.steps': 'number', 'tests.rotate': 'number', 'tests.jobs': 'number', 'tests.e2e.needs': 'list', 'tests.e2e.url': 'string', 'tests.e2e.timeoutSec': 'number',
   'ollama.host': 'string', 'ollama.model': 'string',
 };
 
@@ -164,12 +168,13 @@ export function setOption(root: string, key: string, values: string[]): Standard
   return options(root) as StandardsOptions;
 }
 
-async function check(root: string, p: { tier?: Tier; staged?: boolean; message?: string; messageFile?: string; only?: string[]; files?: string[] }): Promise<RunReport & { installed: boolean }> {
+async function check(root: string, p: { tier?: Tier; staged?: boolean; message?: string; messageFile?: string; only?: string[]; files?: string[]; noCache?: boolean; affected?: boolean }): Promise<RunReport & { installed: boolean }> {
   const o = options(root);
   if (!o) return { tier: p.tier ?? 'fast', results: [], ok: true, files: 0, installed: false };
   const message = p.message ?? (p.messageFile ? readFileSync(resolve(root, p.messageFile), 'utf8') : undefined);
-  const r = await runChecks(root, o, { tier: p.tier ?? 'fast', ...(p.staged ? { staged: true } : {}), ...(message !== undefined ? { message } : {}), ...(p.only ? { only: p.only } : {}), ...(p.files ? { files: p.files } : {}) });
-  if (r.tier !== 'message') recordCheck(root, r, o);
+  const r = await runChecks(root, o, { tier: p.tier ?? 'fast', ...(p.staged ? { staged: true } : {}), ...(message !== undefined ? { message } : {}), ...(p.only ? { only: p.only } : {}), ...(p.files ? { files: p.files } : {}), ...(p.noCache ? { noCache: true } : {}), ...(p.affected ? { affected: true } : {}) });
+  // A record of the pull-request tier stands for all of its steps, so a part of them is not one.
+  if (r.tier !== 'message' && !p.affected) recordCheck(root, r, o);
   return { ...r, installed: true };
 }
 
@@ -224,19 +229,46 @@ function planItem(root: string, who: Actor, id?: string): { item: Item | null; f
 
 // ---- tests --------------------------------------------------------------------------------------------------------
 
-async function runTests(root: string, p: { selection?: Selection; files?: string[]; only?: string[] }): Promise<t.TestRun & { planned: t.Plan }> {
+/** The working change's plan, by the repository's own settings. Where work goes straight to the base branch, being on it is no reason to run everything. */
+function planTests(root: string, all: t.Suite[], selection: Selection, p: { base?: string; files?: string[] }): t.Plan {
+  const o = options(root);
+  const { escalate, untested, steps } = o?.tests ?? {};
+  return t.plan(root, all, selection, {
+    base: p.base ?? (g.isRepo(root) ? g.baseBranch(root, o) : 'main'), branch: g.isRepo(root) && !o?.directToBase ? g.status(root).branch : '', previouslyFailing: t.previouslyFailing(root), failingFiles: t.failingFiles(root),
+    ...(p.files ? { files: p.files } : {}), ...(escalate ? { escalate } : {}), ...(untested ? { untested } : {}), ...(steps ? { steps } : {}),
+  });
+}
+
+const foldersOf = (root: string, all: t.Suite[]): string[] => all.map((x) => relative(root, x.dir).replace(/\\/g, '/'));
+const recordsOf = (root: string): string[] => [options(root)?.workDir ?? '.todo'];
+const passesFor = (root: string, all: t.Suite[]): Passes => new Passes(root, { dirs: foldersOf(root, all), skip: recordsOf(root) });
+
+function ledgerFor(root: string, all: t.Suite[]): Ledger | null {
+  if (!g.isRepo(root)) return null;
+  const { escalate, untested, steps } = options(root)?.tests ?? {};
+  return openLedger(root, passesFor(root, all), { dirs: foldersOf(root, all), skip: recordsOf(root), ...(escalate ? { escalate } : {}), ...(untested ? { untested } : {}), ...(steps ? { steps } : {}) });
+}
+
+async function runTests(root: string, p: { selection?: Selection; base?: string; files?: string[]; only?: string[]; noCache?: boolean }): Promise<t.TestRun & { planned: t.Plan }> {
   const o = options(root);
   const all = t.detectSuites(root);
-  const s = g.isRepo(root) ? g.status(root) : null;
-  const base = g.isRepo(root) ? g.baseBranch(root, o) : 'main';
   const selection = p.selection ?? 'changed';
-  const planned = p.only?.length
+  const chosen = p.only?.length
     ? { suites: all.filter((x) => p.only?.includes(x.id) || p.only?.includes(x.project)), skipped: [], partial: true, notes: [] }
-    : t.plan(root, all, selection, { base, branch: s?.branch ?? '', previouslyFailing: t.previouslyFailing(root), ...(p.files ? { files: p.files } : {}) });
-  const results = await t.runSuites(planned.suites, { retries: o?.tests?.retries ?? 0, timeoutMs: (o?.tests?.timeoutMinutes ?? 30) * 60_000 });
+    : planTests(root, all, selection, p);
+  const passes = () => passesFor(root, all);
+  const ledger = ledgerFor(root, all);
+  const planned = ledger && !p.noCache && selection !== 'all' ? sinceLast(root, chosen, all, ledger, selection === 'changed' && !p.only?.length ? o?.tests?.rotate : 0) : chosen;
+  const past = t.history(root);
+  const results = await t.runSuites(planned.suites, { weight: (s) => t.measuredMs([s], past) ?? 0, retries: o?.tests?.retries ?? 0, timeoutMs: (o?.tests?.timeoutMinutes ?? 30) * 60_000, root, jobs: o?.tests?.jobs ?? defaultJobs(),
+    // Asking for all of them again is how a flaky test is found, so `--all` runs each one.
+    ...(p.noCache || selection === 'all' || !g.isRepo(root) ? {} : { passes }) });
+  const tests = allTestFiles(root);
+  ledger?.record(results, (s) => t.filesOf(root, s, all, tests));
+  const missed = gaps(root, results);
   const skipped = planned.skipped.map((x) => ({ suite: x.suite, status: 'skip' as const, attempts: [], why: x.why }));
   const change = g.isRepo(root) ? changeFingerprint(root, changeBase(root)).change : undefined;
-  const run: t.TestRun = { at: Date.now(), ...(change ? { change } : {}), selection, partial: planned.partial, notes: planned.notes, results: [...results, ...skipped], ok: results.every((r) => r.status !== 'fail') && results.length > 0 };
+  const run: t.TestRun = { at: Date.now(), ...(change ? { change } : {}), selection, partial: planned.partial, notes: planned.notes, results: [...results, ...skipped], ...(missed.length ? { gaps: missed } : {}), ok: results.every((r) => r.status !== 'fail') && results.length > 0 };
   t.recordRun(root, run);
   return { ...run, planned };
 }
@@ -419,10 +451,13 @@ export const repoApi = {
   // tests
   'tests.detect': (root: string) => t.detectSuites(root),
   'tests.plan': (root: string, p: { base?: string }) => {
-    const base = p?.base ?? (g.isRepo(root) ? g.baseBranch(root, options(root)) : 'main');
-    const planned = t.plan(root, t.detectSuites(root), 'changed', { base, branch: g.isRepo(root) ? g.status(root).branch : '', previouslyFailing: t.previouslyFailing(root) });
+    const all = t.detectSuites(root);
+    const chosen = planTests(root, all, 'changed', p ?? {});
+    const ledger = ledgerFor(root, all);
+    const planned = ledger ? sinceLast(root, chosen, all, ledger, options(root)?.tests?.rotate) : chosen;
     return { ...planned, estimateMs: t.measuredMs(planned.suites, t.history(root)) };
   },
+  'tests.report': (root: string) => testReport(t.history(root), readLedger(ledgerFile(root))),
   'tests.flaky': (root: string) => t.flakyCases(t.history(root)),
   'tests.coverage': (root: string, p: { file?: string; tolerance?: number; accept?: boolean }) => {
     const file = join(root, '.onecrew', 'coverage.json');

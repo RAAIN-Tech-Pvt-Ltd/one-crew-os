@@ -32,9 +32,8 @@ test('Home sums up the workspace, tabs follow commands, and start on a tab start
     await wait();
     const first = written.join('');
     assert.match(first, /OneCrew OS/);
-    assert.match(first, /repo: w/);
-    assert.match(first, /projects: 3|projects 3/);
-    assert.match(first, /1 failed/);
+    assert.match(first, /\[Local\] {2}w · main/);
+    assert.match(first, /Projects ✗1/);
     assert.match(first, /port 4173 is already in use/);
     assert.match(first, /\[ ?Inbox ?\]/);
     assert.ok(!/\[ java/.test(first), 'a stopped project has no tab');
@@ -75,8 +74,8 @@ test('what to try changes with the state: empty, failed, stopped and running', (
 
 test('Home draws an empty and a configured workspace, with one list of what to try', () => {
   const empty = homeRows(st([], []), []).map((r) => r.text).join('\n');
-  assert.match(empty, /Try next\n {2}COMMAND +WHAT IT DOES[^\n]*\n {2}setup +choose your projects[\s\S]*quit/);
+  assert.match(empty, /Try next\n {2}COMMAND +WHAT IT DOES[^\n]*\n {2}setup +choose your projects/);
   assert.doesNotMatch(empty, /Often used/);
   const busy = homeRows(st(['api'], [entry('api', 'running')]), [{ id: 'c', provider: 'claude' }]).map((r) => r.text).join('\n');
-  assert.match(busy, /Try next\n {2}COMMAND[^\n]*\n {2}status[\s\S]*quit/);
+  assert.match(busy, /Try next\n {2}COMMAND[^\n]*\n {2}status/);
 });

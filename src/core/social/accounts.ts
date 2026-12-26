@@ -5,6 +5,7 @@
  */
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Fetch } from '../delivery/services.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { dataHome, workspaceId } from '../paths.ts';
 import { addNote, RoleStore } from '../roles/store.ts';
 import type { SecretStore } from '../storage/types.ts';
@@ -15,7 +16,7 @@ import { settingsFile, socialSettings } from './settings.ts';
 import type { SocialStore } from './store.ts';
 import { ACCOUNT, NeedsPerson, platformOf, type Account, type AccountId, type Platform } from './types.ts';
 
-export interface AccountDesk { root: string; store: SocialStore; home?: string; now: () => number; fetch?: Fetch; env?: NodeJS.ProcessEnv; secrets?: SecretStore }
+export interface AccountDesk { root: string; store: SocialStore; home?: string; now: () => number; fetch?: Fetch; env?: NodeJS.ProcessEnv; secrets?: SecretStore; /** A company server's address: the platforms come back there. */ origin?: string }
 interface Tokens { access: string; refresh?: string; /** Meta: the person's own token, needed to take the sign-in back. */ user?: string }
 interface Pending { account: AccountId; page?: string; by: string; state: string; verifier: string; redirect: string; at: number }
 
@@ -28,11 +29,29 @@ const secretsOf = (d: AccountDesk): SecretStore => d.secrets ?? secretStore(d.ho
 const secretName = (d: AccountDesk, what: string): string => `social.${workspaceId(d.root).slice(-10)}.${what.replace(':', '.')}`;
 const readTokens = (d: AccountDesk, id: string): Tokens | undefined => { const s = secretsOf(d).get(secretName(d, id)); return s ? (JSON.parse(s) as Tokens) : undefined; };
 
+/** Where a platform sends the person back to, and where the company registers its app there. */
+export const appHelp = (d: Pick<AccountDesk, 'root' | 'origin'>, p: Platform): { redirect: string; register: string } => ({
+  redirect: socialSettings(d.root).apps?.[p]?.redirect ?? (d.origin ? `${d.origin}/connect/social` : `http://${FLOWS[p].host}:${PORT}/callback`),
+  // A server is a web app to the platforms; a computer is a desktop one.
+  register: d.origin ? FLOWS[p].register.replace('a desktop ', 'a web ') : FLOWS[p].register,
+});
+
+/** Keeps the company's app for a platform: its id in the settings, its secret in the secret store and nowhere else. */
+export function setApp(d: AccountDesk, p: Platform, o: { clientId: string; secret?: string }, who?: Who): void {
+  mayAnswer(d.root, undefined, who);
+  const clientId = o.clientId.trim(), secret = o.secret?.trim(), name = `${p.toUpperCase()}_SECRET`;
+  if (!/^\S{3,300}$/.test(clientId)) throw new Error('the client ID is the one the platform shows for your app, without spaces');
+  const settings = socialSettings(d.root), had = settings.apps?.[p], known = had?.secretEnv ?? name;
+  if (!secret && p !== 'x' && !(had && secretNamed(known, d.env ?? process.env, () => secretsOf(d)))) throw new Error('the client secret is missing: the platform shows it beside the client ID');
+  if (secret) secretsOf(d).set(known, secret);
+  const file = settingsFile(d.root), raw = readRecord<Record<string, unknown>>(file, { version: 1 });
+  writeJsonAtomic(file, { ...raw, version: 1, apps: { ...settings.apps, [p]: { ...had, clientId, ...(secret || had?.secretEnv ? { secretEnv: known } : {}) } } });
+}
+
 /** The company's own app for a platform, with its secret, or what is missing. */
-export function appFor(d: Pick<AccountDesk, 'root' | 'home' | 'env' | 'secrets'>, p: Platform): OAuthApp {
-  const a = socialSettings(d.root).apps?.[p], flow = FLOWS[p];
-  const redirect = a?.redirect ?? `http://${flow.host}:${PORT}/callback`;
-  if (!a) throw new NeedsPerson(`no ${p} app is set. Register one at ${flow.register}, with the return address ${redirect}, and add it to ${settingsFile(d.root)}: "apps": {"${p}": {"clientId": "<its id>", "secretEnv": "${p.toUpperCase()}_SECRET"}}`);
+export function appFor(d: Pick<AccountDesk, 'root' | 'home' | 'env' | 'secrets' | 'origin'>, p: Platform): OAuthApp {
+  const a = socialSettings(d.root).apps?.[p], { redirect, register } = appHelp(d, p);
+  if (!a) throw new NeedsPerson(`no ${p} app is set. Register one at ${register}, with the return address ${redirect}, and add it to ${settingsFile(d.root)}: "apps": {"${p}": {"clientId": "<its id>", "secretEnv": "${p.toUpperCase()}_SECRET"}}`);
   const secret = a.secretEnv ? secretNamed(a.secretEnv, d.env ?? process.env, () => secretsOf(d as AccountDesk)) : undefined;
   if (a.secretEnv && !secret) throw new NeedsPerson(`the ${p} app's secret is missing: set ${a.secretEnv} in the environment, or keep it with onecrew social secret set ${a.secretEnv}`);
   return { clientId: a.clientId, redirect, ...(secret ? { secret } : {}) };
@@ -53,12 +72,13 @@ export const isLocal = (redirect: string): boolean => /^http:\/\/(localhost|127\
 const sameText = (a: string, b: string): boolean => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 /** Finishes it with the address the browser came back to. The code in it works once, and only with what was started here. */
-export async function finishConnect(d: AccountDesk, address: string): Promise<Account> {
+export async function finishConnect(d: AccountDesk, address: string, by?: string): Promise<Account> {
   const secrets = secretsOf(d), kept = secrets.get(secretName(d, 'pending'));
   const pending = kept ? (JSON.parse(kept) as Pending) : undefined;
   if (!pending || d.now() - pending.at > PENDING_MS) throw new Error('nothing is being connected, or it took longer than 20 minutes; start again with onecrew social accounts connect <account>');
   let q: URLSearchParams;
   try { q = new URL(address.trim()).searchParams; } catch { throw new Error('that is not the address the browser ended on'); }
+  if (by !== undefined && by !== pending.by) throw new Error('refused: someone else started that sign-in');
   if (!sameText(q.get('state') ?? '', pending.state)) throw new Error('refused: that address does not belong to the sign-in started here');
   secrets.delete(secretName(d, 'pending'));
   if (q.get('error')) throw new Error(`the sign-in was refused: ${(q.get('error_description') ?? q.get('error'))!.slice(0, 200)}`);

@@ -15,6 +15,7 @@ import { classifyFailure } from '../capacity/failure.ts';
 import type { LedgerStore } from '../ledger/store.ts';
 import { choiceFor, FORBIDDEN, forbiddenProviders } from '../routing/policy.ts';
 import { findStandardsRoot, findSecrets } from '../standards/checks.ts';
+import { isEnvTemplate } from '../standards/env-files.ts';
 import { withStyle } from '../style.ts';
 import { ollamaModel } from '../agents/ollama.ts';
 import { chooseAccount } from './accounts.ts';
@@ -55,7 +56,7 @@ async function untracked(cwd: string): Promise<string> {
   const names = (await git(top, 'ls-files', '--others', '--exclude-standard', '-z')).split('\0').filter(Boolean);
   const parts: string[] = [];
   for (const name of names) {
-    if (KEY_FILE.test(name)) { parts.push(`new file ${name}: not read (a key or environment file)`); continue; }
+    if (KEY_FILE.test(name) && !isEnvTemplate(name)) { parts.push(`new file ${name}: not read (a key or environment file)`); continue; }
     const file = join(top, name);
     let body = '';
     try {

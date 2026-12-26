@@ -9,7 +9,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { employees, setStatus, snapshot, importSnapshot, type Employee } from './people.ts';
-import { find, isCurrent, propose, type Decision } from './decisions.ts';
+import { archive, find, isCurrent, list, propose, type Decision } from './decisions.ts';
 import type { DriveRevocation } from './offboard-drive.ts';
 import { inventory } from './repos.ts';
 
@@ -79,7 +79,16 @@ export function startOffboarding(root: string, id: string, by: { id: string; kin
   const e = must(root, id);
   if (e.status === 'offboarded') throw new Error(`${id} is already offboarded`);
   if (transferTo) must(root, transferTo);
-  const d = propose(root, { title: `Offboard ${id}${transferTo ? `; work passes to ${transferTo}` : ''}`, action: 'offboarding', sources: [`employee:${id}`, ...(transferTo ? [`transfer-to:${transferTo}`] : [])], by });
+  if (e.authority === 'company_owner' && !employees(root).some((x) => x.id !== id && x.status === 'active' && x.authority === 'company_owner')) {
+    throw new Error(`refused: ${id} is the only company owner, and without one nobody could approve anything. Add another owner first`);
+  }
+  // Asked again with the same person to pass work to, it is the same proposal; with another, the new one replaces it.
+  const sources = [`employee:${id}`, ...(transferTo ? [`transfer-to:${transferTo}`] : [])];
+  const open = list(root).filter((d) => d.action === 'offboarding' && d.sources[0] === sources[0] && ['proposed', 'approved'].includes(d.status));
+  const same = open.find((d) => d.sources.join() === sources.join());
+  if (same) return { decisionId: same.id };
+  const d = propose(root, { title: `Offboard ${id}${transferTo ? `; work passes to ${transferTo}` : ''}`, action: 'offboarding', sources, by });
+  for (const old of open) archive(root, old.id);
   setStatus(root, id, 'offboarding');
   return { decisionId: d.id };
 }

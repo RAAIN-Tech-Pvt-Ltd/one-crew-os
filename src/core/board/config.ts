@@ -42,7 +42,7 @@ export function readBoardConfig(root: string): LoadedConfig {
   try { raw = JSON.parse(readFileSync(path, 'utf8')); } catch (err) {
     return { config: null, path, problems: [`.onecrew/board.json is not valid JSON: ${(err as Error).message}`] };
   }
-  const o = raw as { project?: { owner?: unknown; number?: unknown }; statusField?: unknown; statuses?: unknown; labels?: { rework?: unknown } } | null;
+  const o = raw as { project?: { owner?: unknown; number?: unknown }; statusField?: unknown; statuses?: unknown; labels?: { rework?: unknown; qaPassed?: unknown } } | null;
   const owner = typeof o?.project?.owner === 'string' ? o.project.owner.trim() : '';
   const number = Number(o?.project?.number);
   const problems: string[] = [];
@@ -53,7 +53,7 @@ export function readBoardConfig(root: string): LoadedConfig {
     project: { owner, number },
     statusField: typeof o?.statusField === 'string' && o.statusField.trim() ? o.statusField.trim() : 'Status',
     statuses,
-    labels: { rework: typeof o?.labels?.rework === 'string' && o.labels.rework.trim() ? o.labels.rework.trim() : DEFAULT_LABELS.rework },
+    labels: { rework: typeof o?.labels?.rework === 'string' && o.labels.rework.trim() ? o.labels.rework.trim() : DEFAULT_LABELS.rework, qaPassed: typeof o?.labels?.qaPassed === 'string' && o.labels.qaPassed.trim() ? o.labels.qaPassed.trim() : DEFAULT_LABELS.qaPassed },
   };
   return { config, path, problems };
 }

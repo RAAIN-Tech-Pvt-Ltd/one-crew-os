@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const write = (root: string, rel: string, text: string) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), text); };
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -315,4 +315,61 @@ test('a network outage is not the job failing: the run waits ten minutes and con
     assert.equal(second.outcome, 'found', 'the connection is back and the same run finishes');
     assert.deepEqual(readWaiting(deps(r)), {});
   } finally { o.done(); r.done(); }
+});
+
+test('money spent before a limit counts, a budget that is gone starts nothing more, and a continued run keeps its plan and spend', async () => {
+  const r = repo();
+  try {
+    const waits = await runAgentJob({ ...job, routes: { plan: {} } }, deps(r), seams({ agent: async (_p, _d, _m, _x, _j, stage) => (stage === 'plan' ? { code: 0, text: 'the plan', costUsd: 0.5 } : { code: 75, waitUntil: 5, costUsd: 1 }) }));
+    assert.equal(waits.outcome, 'waiting');
+    const kept = Object.values(readWaiting(deps(r)))[0]!;
+    assert.deepEqual([kept.spent, kept.plan], [1.5, 'the plan']);
+    let during: { spent?: number; plan?: string } = {};
+    const over = await runAgentJob({ ...job, mode: 'propose', routes: { plan: {} } }, deps(r), seams({ checks: async () => false, agent: async (_p, dir) => { during = Object.values(readWaiting(deps(r)))[0]!; writeFileSync(join(dir, 'a.txt'), 'two\n'); return { code: 75, waitUntil: 6, costUsd: 1 }; } }), kept);
+    assert.deepEqual([during.spent, during.plan], [1.5, 'the plan'], 'a crash now would not forget them');
+    assert.equal(over.outcome, 'waiting');
+    let started = 0;
+    const gone = await runAgentJob(job, deps(r), seams({ agent: async () => { started++; return { code: 0 }; } }), Object.values(readWaiting(deps(r)))[0]);
+    assert.equal(started, 0);
+    assert.match(gone.tail.join('\n'), /\$2\.50 is spent before the work started; the budget is \$2/);
+    assert.equal(worktrees(r), 1);
+    assert.equal(branches(r), '');
+  } finally { r.done(); }
+});
+
+test('a secret is found in a file with a space or an accent in its name, in what the agent committed, and in what a fix added', async () => {
+  const r = repo();
+  const key = `AKIA${'ABCDEFGHIJKLMNOP'}`;
+  try {
+    for (const name of ['my notes.txt', 'café.txt']) {
+      const out = await runAgentJob({ ...job, mode: 'branch' }, deps(r), seams({ writes: { [name]: `${key}\n` } }));
+      assert.match(out.tail.join('\n'), /holds a secret/, name);
+    }
+    const committed = await runAgentJob({ ...job, mode: 'branch' }, deps(r), seams({ agent: async (_p, dir) => { writeFileSync(join(dir, 'k.txt'), `${key}\n`); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'mine'); return { code: 0 }; } }));
+    assert.match(committed.tail.join('\n'), /holds a secret/);
+    calls.length = 0;
+    let n = 0;
+    const fixed = await runAgentJob({ ...job, mode: 'branch' }, deps(r), seams({ checks: async () => n > 1, agent: async (_p, dir) => { n++; writeFileSync(join(dir, n > 1 ? 'k.txt' : 'a.txt'), `${key.slice(0, n > 1 ? 20 : 4)}\n`); return { code: 0 }; } }));
+    assert.match(fixed.tail.join('\n'), /holds a secret/);
+    const guarded = await runAgentJob({ ...job, mode: 'branch' }, deps(r), seams({ checks: async () => n > 3, agent: async (_p, dir) => { n++; writeFileSync(join(dir, n > 3 ? '.env' : 'a.txt'), 'x=1\n'); return { code: 0 }; } }));
+    assert.match(guarded.tail.join('\n'), /protected files: \.env/);
+    assert.ok(!calls.includes('deliver'));
+  } finally { r.done(); }
+});
+
+test('a run that waits finds its other repositories again when it continues, and leaves none behind', async () => {
+  const r = repo();
+  const site = join(r.home, 'site');
+  try {
+    git(r.home, 'clone', '-q', r.root, 'site');
+    const both = { ...job, repos: ['site'] };
+    const first = await runAgentJob(both, deps(r), seams({ agent: async (_p, _d, _m, _x, _j, _s, dirs) => { writeFileSync(join(dirs![0]!, 'a.txt'), 'site\n'); return { code: 75, waitUntil: 5 }; } }));
+    assert.equal(first.outcome, 'waiting');
+    let seen = '';
+    const later = await runAgentJob(both, { ...deps(r), now: () => Date.UTC(2026, 11, 6, 5, 0) }, seams({ agent: async (_p, _d, _m, _x, _j, _s, dirs) => { seen = readFileSync(join(dirs![0]!, 'a.txt'), 'utf8'); return { code: 0 }; } }), Object.values(readWaiting(deps(r)))[0]);
+    assert.equal(later.outcome, 'found', later.tail.join());
+    assert.equal(seen, 'site\n');
+    assert.equal(git(site, 'worktree', 'list').split('\n').length, 1);
+    assert.equal(git(site, 'branch', '--list', 'onecrew/*'), '');
+  } finally { r.done(); }
 });

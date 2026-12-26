@@ -32,29 +32,83 @@ Any other agent works too, with its own screen: see [using any coding agent](age
 
 ## The screen
 
-`deck` (or `onecrew` with no command) opens the screen on the Inbox. Its bar shows every tab at all times, in four groups: `Inbox │ Roles · Quality │ Projects · Agents · Work map · Git │ Settings · Help`. Opening one never hides another. On a narrow terminal names shorten, and what still does not fit waits behind a `›`. Screens with parts open on an Overview, with the parts as sub-tabs beside it.
+`deck` (or `onecrew` with no command) opens the screen on the Inbox. The menu at the left holds seven places. They are the same places, with the same names and order, as in the web app, and they never move.
 
-| Area | Screen | Opens on | Sub-tabs |
-| --- | --- | --- | --- |
-| Inbox | Inbox | what the roles found for you, most severe first, then sessions waiting for an answer, failures, the next work, what to try | none |
-| Roles | Roles | the roles and the Inbox history | Roles, History |
-| Roles | Quality | the verdict, and one line per part | Checks, Audit, Governance, Findings |
-| Work | Projects | every project, its state and fixes | one per project that ran |
-| Work | Agents | usage, cost, limits, reliability and approvals of every account | Context, History, then one per account |
-| Work | Work map | the work in order | Handoff, All items, Jobs, Runs |
-| Work | Git | branch, changed files (click one for its diff), last commit, open pull requests with failing checks and what is new | Changes, History, Branches, Pull requests, Review |
-| Settings | Settings | the workspace settings and your accounts | Workspace, Accounts |
-| Settings | Help | every command, grouped by screen, each with one worked example | none |
+| Place | What is there | Parts |
+| --- | --- | --- |
+| Inbox | what waits for you: findings, questions from agents, failures, the next work | none |
+| Agents | your conversations with coding agents, their usage and limits | Sessions, Context, History, then one per account |
+| Work | what to do next, and what runs by itself | Tasks, Scheduled jobs, Runs |
+| Projects | your apps and services: start, stop, output, fixes | one per project that ran |
+| Code | from a change to a release | Changes, Pull requests, Tests, Checks, Releases |
+| Company | the people, the decisions and the assistants | People, Decisions, Assistants, Briefings, Spending, Posts |
+| Settings | connections, models and how this workspace behaves | General, Connections, Models, Server, Setup |
 
-Open a tab by clicking it or with `tab <name>`, such as `tab git`; Alt+1 to Alt+4 open the first tab of each group. A sub-tab opens by click or by typing its command on its screen, such as `git log 30` on Git. Checks, audit and review take a while, so they run only when asked. Tabs only show; the actions are typed commands, the same code the command line uses, so a push or a pull request still asks first and a protected branch is still refused. A folder that is not a repository has no Git screen. Ctrl+L draws the screen again.
+| To | Press |
+| --- | --- |
+| find anything: a place, a session, a project, a task or a command | Ctrl+K, type, Enter |
+| open a place | Alt+1 to Alt+7, or click it |
+| step through its parts | Alt+Left, Alt+Right, or click one |
+| go back to the Inbox | Esc |
+| draw the screen again | Ctrl+L |
+| see every place and key | `?` on an empty line |
 
-The box at the bottom is the same on every tab, and its title says what Enter does there: `command`, or `ask <account>` on an account's tab. `ask <text>` works from any tab: it goes to your default account and opens its tab. `history` lists every chat with any account, newest first; type to find one by its title or first request, and press Enter to carry it on.
+The row at the top names your folder, the branch and **where you are**, as a coloured badge: `Local`, `Local · connected to` your company server, or `Server`. On a terminal narrower than 100 columns the menu is one row above the page.
+
+Checks, audit and review take a while, so they run only when asked. Every action is a typed command, the same code the command line uses, so a push or a pull request still asks first and a protected branch is still refused.
+
+The box at the bottom is the same everywhere, and its title says what Enter does there: `command`, or `ask <account>` in a conversation, where everything typed goes to the agent. `ask <text>` works from anywhere: it goes to your default account and opens it. `history` lists every chat with any account, newest first; type to find one by its title or first request, and press Enter to carry it on.
 
 The line under the box says what to type next there: `setup` when there are no projects yet, `start <project>` when nothing runs, the fix when a project stopped with an error, and how to go back. An error says what happened, why, and the command to try next.
 
+## Working with a list
+
+Projects, Tasks, Scheduled jobs, Changes, Pull requests, People, Decisions, Assistants, Spending and Settings share one layout. The list is at the
+left, with what needs you first. The chosen one is at the right: a project's latest output, a file's change, a
+person's position and department. Below 84 columns it stands under the list.
+
+| To | Press |
+| --- | --- |
+| choose one | Up, Down, or click it |
+| do the first thing the last row names, such as open or start | Enter, or click it again |
+| do another of them | Alt and its letter, such as Alt+R to restart, or click it |
+| show only what matches | `/` and a few letters; Esc shows all |
+| scroll the chosen one | PageUp, PageDown, or the wheel over it |
+
+What only reads or is easily undone runs at once. Anything else, such as stopping a project, committing or approving,
+is put in the box for you to read, and Enter sends it. An empty list says what the place is for, and Enter does the one
+thing that fills it.
+
+## Working with an agent
+
+The list at the left shows who needs you first, then what is working, then the recent sessions of all your accounts.
+Conversations held outside OneCrew are folded at the end.
+
+| To | Press or type |
+| --- | --- |
+| move between sessions | Alt+Up, Alt+Down, or click one |
+| see the changed files, tests, run and account | Alt+I; click a file for its diff |
+| show or hide the list | Alt+S |
+| open the steps of a reply | click the line, or Alt+T for all |
+| run a command of the agent, or of OneCrew | `/` and its name, or Ctrl+K |
+| run OneCrew's command where the agent has the same name | `//status` |
+| run a shell command | `!npm test` |
+
+When an agent asks to do something, a card appears above the box:
+
+| Key | Answer |
+| --- | --- |
+| Y | allow it once |
+| A | allow this tool for the rest of the session; not offered for a high risk |
+| N | refuse |
+| M | refuse, and ask for another way |
+| D | show what it could do |
+
+The keys work while the box is empty. The session panel in the web app has the same card.
+
 ## One context for every agent
 
-Every coding agent session, on any provider or account, is told the same shared context of the repository: the work, the last handoff, recent decisions, notes, every session and the uncommitted changes. Later requests carry only what changed. `continue <session>` carries on any session in the account you are in, with its conversation, and `note <text>` tells every agent something. The Agents tab's Context sub-tab shows it all.
+Every coding agent session, on any provider or account, is told the same shared context of the repository: the work, the last handoff, recent decisions, notes, every session and the uncommitted changes. Later requests carry only what changed. `continue <session>` carries on any session in the account you are in, with its conversation, and `note <text>` tells every agent something. **Agents**, **Context** shows it all.
 
 A note is information. A rule of your own, such as "do not push today", is an instruction: `onecrew rules add "<text>"`
 keeps it outside every repository, aimed at all sessions or at chosen agents, accounts, repositories or sessions, with

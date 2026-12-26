@@ -3,7 +3,7 @@
  * Each answer goes to the question setup is asking; nothing here knows what any step is.
  */
 import { SetupSession } from '../core/setup-session.ts';
-import type { SetupSessionOptions } from '../core/setup-session.ts';
+import type { SetupScope, SetupSessionOptions } from '../core/setup-session.ts';
 import type { WebAction } from './server.ts';
 
 export function setupPageApi(o: SetupSessionOptions): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; session: SetupSession } {
@@ -11,13 +11,17 @@ export function setupPageApi(o: SetupSessionOptions): { endpoints: Record<string
   const text = (b: Record<string, unknown>, k: string): string => { const v = b[k]; if (v !== undefined && typeof v !== 'string') throw new Error(`${k} must be text`); return v ?? ''; };
   return {
     session,
-    endpoints: { setup: () => session.view() },
+    endpoints: {
+      setup: () => session.view(),
+      // Read apart from the question, since it asks GitHub who is signed in.
+      'setup-parts': async () => ({ parts: await session.overview() }),
+    },
     actions: {
       'setup-start': {
         run: async (b) => {
           const scope = text(b, 'scope');
-          if (scope && scope !== 'repository' && scope !== 'company') throw new Error('scope is repository or company');
-          session.start({ ...(scope ? { scope: scope as 'repository' | 'company' } : {}), yes: b.yes === true });
+          if (scope && !['repository', 'company', 'company-os'].includes(scope)) throw new Error('scope is repository, company-os or company');
+          session.start({ ...(scope ? { scope: scope as SetupScope } : {}), ...(typeof b.part === 'number' ? { part: b.part } : {}), yes: b.yes === true });
           return session.settled();
         },
       },

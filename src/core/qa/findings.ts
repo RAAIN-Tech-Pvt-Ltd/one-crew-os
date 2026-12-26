@@ -12,7 +12,7 @@ import { readJson, writeJsonAtomic } from '../state.ts';
 import type { Case } from './cases.ts';
 import { qaDir } from './plan.ts';
 import { QA_ROLE, record } from './propose.ts';
-import type { CaseRun, QaRun } from './runs.ts';
+import type { CaseRun, Found, QaRun } from './runs.ts';
 
 export interface Failure { /** Where it broke, the same words whenever it breaks there. */ where: string; title: string; seen: string }
 /** Where a failed case broke, in the order a run decides it. */
@@ -43,20 +43,21 @@ const headOf = (root: string): string | undefined => { const r = spawnSync('git'
 
 /** Files a run's failures as findings, and closes those of cases that pass again. Says what it did, for the run's record. */
 export function keepFindings(root: string, run: QaRun, cases: readonly Case[], o: { home?: string; now: number; repo?: string }): void {
-  const store = new RoleStore(root, o.home), sha = headOf(root);
+  const store = new RoleStore(root, o.home), sha = run.pull ? undefined : headOf(root), on = run.on ?? (run.pull ? `pull request #${run.pull}` : undefined);
+  for (const c of run.cases) for (const [i, f] of (c.found ?? []).entries()) tellFound(store, run, c, f, i + 1, on, o);
   for (const c of run.cases) {
-    if (c.state === 'passed') { settle(store, subjectOf(c.id, run.on), run.id, o.now); continue; }
+    if (c.state === 'passed') { settle(store, subjectOf(c.id, on), run.id, o.now); continue; }
     const f = failureOf(c), of = cases.find((x) => x.id === c.id);
     if (!f || !of) continue;
     const steps = c.steps.map((s) => `${s.n}. ${s.text}${s.state === 'failed' ? ' (does not work)' : s.state === 'not reached' ? ' (not reached)' : ''}`).join('\n');
     const expected = [...c.expect.map((e) => `- ${e.text}`), ...c.checks.map((k) => `- ${k.kind}: ${k.text}`)].join('\n'), seen = `At ${f.where}: ${quoted(f.seen)}`;
-    const title = cut(`${run.on ? `On ${run.on}: ` : ''}${c.name}: ${f.title}`, 120), files = evidence(run, c);
-    const where = `The test case ${caseLink(c.id, o.repo, sha)} failed at ${f.where} on ${c.target}${run.on ? ` in the ${run.on} environment` : ''}${sha ? `, at commit ${sha.slice(0, 9)}` : ''}.`;
+    const title = cut(`${on ? `On ${on}: ` : ''}${c.name}: ${f.title}`, 120), files = evidence(run, c);
+    const where = `The test case ${caseLink(c.id, o.repo, sha)} failed at ${f.where} on ${c.target}${run.on ? ` in the ${run.on} environment` : run.pull ? ` in pull request #${run.pull}` : ''}${sha ? `, at commit ${sha.slice(0, 9)}` : ''}.`;
     const r = record(store, {
-      subject: subjectOf(c.id, run.on), kind: f.where, title, detail: cut(`${where.replace(/\[([^\]]+)\]\([^)]+\)/, '$1')} ${f.seen}`, 480), evidence: files, severity: of.tags.includes('smoke') || of.tags.includes('critical') ? 'high' : 'medium', confidence: c.how === 'script' ? 1 : 0.8,
-      ...(o.repo ? { proposal: { output: 'github-issue' as const, repo: o.repo, title, sections: {
+      subject: subjectOf(c.id, on), kind: f.where, title, detail: cut(`${where.replace(/\[([^\]]+)\]\([^)]+\)/, '$1')} ${f.seen}`, 480), evidence: files, severity: of.tags.includes('smoke') || of.tags.includes('critical') ? 'high' : 'medium', confidence: c.how === 'script' ? 1 : 0.8,
+      ...(o.repo ? { proposal: { output: 'github-issue' as const, type: 'bug' as const, repo: o.repo, title, sections: {
         Summary: where, Context: `Steps:\n\n${steps}\n\nExpected:\n\n${expected}\n\nSeen: ${seen}`,
-        'Steps to reproduce': steps, 'Expected behavior': expected, 'Actual behavior': seen, Environment: `${run.on ?? 'local'}, ${c.target}, onecrew qa`,
+        'Steps to reproduce': steps, 'Expected behavior': expected, 'Actual behavior': seen, Environment: `${on ?? 'local'}, ${c.target}, onecrew qa`,
         Evidence: files.map((e) => `- ${e.source}: \`${e.ref}\``).join('\n'),
         'Acceptance criteria': [...c.expect.map((e) => `- [ ] ${e.text}`), `- [ ] \`onecrew qa run ${c.id}${run.on ? ` --on ${run.on}` : ''}\` passes`].join('\n'),
       } } } : {}),
@@ -65,6 +66,23 @@ export function keepFindings(root: string, run: QaRun, cases: readonly Case[], o
     const found = store.findings().find((x) => x.id === r.id)!;
     c.notes.push(`${r.id}, seen ${found.seen} ${found.seen === 1 ? 'time' : 'times'}${found.output ? `, filed as ${found.output.ref}` : r.item ? `; ${o.repo ? 'its issue waits for your approval' : 'it is'} in the Inbox (${r.item})` : ''}`);
   }
+}
+
+const SEEN_AS: Record<Found['type'], string> = { bug: 'Actual behavior', improvement: 'Current behavior', gap: 'Current behavior' };
+/** What the tester saw beside the case becomes a proposed issue of its own type: a bug, an improvement or something missing. */
+function tellFound(store: RoleStore, run: QaRun, c: CaseRun, f: Found, n: number, on: string | undefined, o: { now: number; repo?: string }): void {
+  const at = `Seen while testing "${c.name}"${f.step ? `, at step ${f.step}` : ''}, on ${c.target}${on ? ` (${on})` : ''}.`;
+  const files = [...c.evidence.filter((e) => e.file.includes(`/found-${n}.`)).map((e) => ({ source: 'screenshot', ref: `${run.id}/${e.file} (SHA-256 ${e.sha256.slice(0, 16)})` })), { source: 'to see it', ref: `onecrew qa show ${run.id} ${c.id}` }];
+  const steps = c.steps.slice(0, f.step ?? c.steps.length).map((s) => `${s.n}. ${s.text}`).join('\n');
+  // The same words from the same case are the same finding, however often it runs.
+  record(store, {
+    subject: `seen in ${c.id}`, kind: `${f.type}: ${f.title.toLowerCase()}`.slice(0, 120), title: cut(f.title, 120), detail: cut(`${at} ${f.saw} Better: ${f.better}`, 480), evidence: files, severity: f.severity,
+    ...(o.repo ? { proposal: { output: 'github-issue' as const, type: f.type, repo: o.repo, title: cut(f.title, 120), sections: {
+      Summary: `${at} It should: ${quoted(f.better)}`, Context: `Steps:\n\n${steps}\n\nSeen: ${quoted(f.saw)}\n\nWanted: ${quoted(f.better)}`,
+      'Steps to reproduce': steps, 'Expected behavior': quoted(f.better), [SEEN_AS[f.type]]: quoted(f.saw), Environment: `${on ?? 'local'}, ${c.target}, onecrew qa`,
+      Evidence: files.map((e) => `- ${e.source}: \`${e.ref}\``).join('\n'), 'Acceptance criteria': `- [ ] ${cut(f.better, 300)}\n- [ ] A test case in \`qa/cases\` checks it`,
+    } } } : {}),
+  }, o.now);
 }
 
 /** A case that passes again has nothing to file; an issue that was filed stays a person's to close. */

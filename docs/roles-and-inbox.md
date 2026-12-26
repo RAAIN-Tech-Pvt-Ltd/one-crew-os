@@ -45,7 +45,24 @@ Each line says where the role comes from (built in, your own, or this repository
 or an agent does, when it runs, and whether it is on. A role that reads or writes something you have not connected says
 what it still needs.
 
-## Connect what the roles use, then switch one on
+## Set one up in one step
+
+```
+onecrew role on cto --connect --repository your-org/your-app
+```
+
+`--connect` connects what the role reads and switches it on. `role on` without it says what is missing. The options for what a
+role may need:
+
+| Option | Gives |
+| --- | --- |
+| `--repository your-org/your-app` | a repository to read; repeat it for more |
+| `--objective "Faster checkout"` | an objective to weigh findings against; repeat it for more |
+| `--month-budget 500 --spent-in 2026-11=420` | the month's budget and what past months cost, for the finance role |
+
+In the browser, press **Set up** on the role's card.
+
+## Connect what the roles use yourself
 
 ```
 onecrew role connect ci
@@ -53,12 +70,18 @@ onecrew role connect github-issue
 onecrew role on cto
 ```
 
-GitHub is reached with your own sign-in (`gh auth login`). List the repositories the roles watch in
-`.onecrew/roles.json`:
+GitHub is reached with your own sign-in (`gh auth login`). Say which repositories the roles watch; the first is also where they
+propose issues:
 
-```json
-{ "connections": ["ci", "github-issue"], "enabled": ["cto"], "repositories": ["your-org/your-app"] }
 ```
+onecrew role repositories your-org/your-app your-org/your-site
+```
+
+In the browser the same is on **Settings**, **Connections** and on **Company**, **Assistants**. On a company server, see
+[Use the company server, page by page](company-server-pages.md#assistants).
+
+`dependency-alerts`, `calendar`, `drive`, `messages`, `drive-doc` and `message` can be named by a role, and nothing reads or writes
+them yet.
 
 ## When roles run
 
@@ -151,15 +174,15 @@ folders:
 
 Connect it with `onecrew role connect repo-doc`. Approving such an item puts the document in that folder on a branch of
 its own and opens one draft pull request; approving the same finding again later updates that pull request. Nothing is
-merged for you. Drive documents (`drive-doc`) are refused for now, because Drive cannot be connected in this version.
+merged for you. Documents in Google Drive (`drive-doc`) are not built yet, so such an item stays in the Inbox.
 
 ## In the browser
 
 `onecrew ui start` prints a sign-in link. It opens on the Inbox page, and the pages beside it are Briefings, Roles,
 Connections, Runs, [Posts](social-posts.md) and [QA](qa-runs.md). They work on a phone-sized screen and need no keyboard shortcuts. Each page reads and changes the
 same things the commands above do, so an item approved in the browser shows as done in the terminal and is never written
-twice. Approving in the browser shows what it would write and asks you to confirm first; rejecting asks why. Running,
-prompting and recording a role stay in the Terminal page.
+twice. Approving in the browser shows what it would write and asks you to confirm first; rejecting asks why. Trying,
+prompting and recording a role stay in the terminal; on the **Assistants** page, **Run now** runs one that needs no coding agent.
 
 ## Roles that ship
 

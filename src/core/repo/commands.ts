@@ -21,6 +21,7 @@ import type { GitStatus, Hunk, BranchInfo, Compare } from '../git/git.ts';
 import type { PrDraft, PrSummary, CheckRun, FailedRun, IssueComment } from '../git/github.ts';
 import type { Update } from '../git/updates.ts';
 import type { flakyCases, Plan, Suite, SuiteResult, TestRun } from '../testing/tests.ts';
+import { formatTestReport, type TestReport } from '../testing/report.ts';
 import type { Report } from '../tools/report.ts';
 import { hasFailures, renderReport } from '../tools/report.ts';
 import type { Handoff, Item, JournalEntry } from '../work/model.ts';
@@ -28,6 +29,7 @@ import { isOverdue } from '../work/model.ts';
 import type { Recommendation } from '../work/next.ts';
 import { displayWidth, paint } from '../../ui/ansi.ts';
 import type { Who } from './api.ts';
+import { shellWords } from '../shell-words.ts';
 
 export interface RepoIO {
   /** One engine call: in-process, or through the daemon. */
@@ -285,15 +287,18 @@ async function standards(rest: string[], io: RepoIO): Promise<number> {
       return 0;
     }
     case 'check': {
-      const a = parse(args, ['tier', 'message', 'message-file', 'only'], {}, ['staged']);
-      const tier = a.get('tier') ?? 'fast';
+      const a = parse(args, ['tier', 'message', 'message-file', 'only'], {}, ['staged', 'no-cache', 'affected']);
+      const affected = a.has('affected');
+      const tier = a.get('tier') ?? (affected ? 'pr' : 'fast');
       if (!['fast', 'full', 'pr', 'message'].includes(tier)) throw new UsageError('--tier is fast, full, pr or message');
-      const r = await io.call<RunReport & { installed: boolean }>('standards.check', { tier, staged: a.has('staged'), ...(a.get('message') ? { message: a.get('message') } : {}), ...(a.get('message-file') ? { messageFile: a.get('message-file') } : {}), ...(a.all('only').length ? { only: a.all('only') } : {}) });
+      const r = await io.call<RunReport & { installed: boolean }>('standards.check', { tier, staged: a.has('staged'), ...(affected ? { affected } : {}), ...(a.has('no-cache') ? { noCache: true } : {}), ...(a.get('message') ? { message: a.get('message') } : {}), ...(a.get('message-file') ? { messageFile: a.get('message-file') } : {}), ...(a.all('only').length ? { only: a.all('only') } : {}) });
       if (!r.installed) { show(io, r, () => 'the standards kit is not installed here; nothing was checked (onecrew standards install adds it).'); return 0; }
-      show(io, r, () => formatReport(r));
-      return r.ok ? 0 : 1;
+      if (!affected || !r.ok) { show(io, r, () => formatReport(r)); return r.ok ? 0 : 1; }
+      if (!io.json) io.out(formatReport(r));
+      if (!(await io.call<Suite[]>('tests.detect')).length) { show(io, r, () => 'no tests found, so none ran.'); return 0; }
+      return tests(['--changed', ...(a.has('no-cache') ? ['--no-cache'] : [])], io);
     }
-    default: throw new UsageError('standards status | packs | detect | install [--preset minimal|standard|strict] [--packs a,b] [--action pack=action] [--signatures] [--yes] | update | set <key> <value> | suggest | check [--tier fast|full|pr|message] [--staged] [--message-file f]');
+    default: throw new UsageError('standards status | packs | detect | install [--preset minimal|standard|strict] [--packs a,b] [--action pack=action] [--signatures] [--yes] | update | set <key> <value> | suggest | check [--tier fast|full|pr|message] [--staged] [--no-cache] [--message-file f]');
   }
 }
 
@@ -552,9 +557,8 @@ async function tool(rest: string[], io: RepoIO): Promise<number> {
     if (builtins.includes(name)) return runRepo([name, ...args], io);
     throw new UsageError(`no tool '${name}'. Yours: ${tools.map((x) => x.name).join(', ') || 'none'}; built in: ${builtins.join(', ')}`);
   }
-  const quoted = args.map((x) => (/^[\w@%+=:,./-]+$/.test(x) ? x : JSON.stringify(x))).join(' ');
   return new Promise((resolveRun) => {
-    const child = spawn(`${t.command}${quoted ? ` ${quoted}` : ''}`, { cwd: io.cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(`${t.command} ${shellWords(args)}`.trimEnd(), { cwd: io.cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const relay = (d: Buffer) => { for (const l of d.toString().replace(/\r?\n$/, '').split(/\r?\n/)) io.out(l); };
     child.stdout.on('data', relay);
     child.stderr.on('data', relay);
@@ -870,14 +874,16 @@ function renderRun(r: TestRun): string[] {
   const out = r.results.map((x: SuiteResult) => {
     const last = x.attempts.at(-1);
     const c = last?.counts;
-    const head = `${paint((x.status === 'fail' ? 'FAIL' : x.status).padEnd(5), RESULT_COLOR[x.status])} ${x.suite.id.padEnd(28)} ${x.suite.tier.padEnd(11)} ${last ? `exit ${last.exitCode}, ${(last.ms / 1000).toFixed(1)}s` : ''}${c ? `, ${c.passed} passed, ${c.failed} failed, ${c.skipped} skipped` : ''}${x.attempts.length > 1 ? `, ${x.attempts.length} attempts` : ''}`;
+    const head = `${paint((x.status === 'fail' ? 'FAIL' : x.reused ? 'reused' : x.status).padEnd(6), RESULT_COLOR[x.status])} ${x.suite.id.padEnd(28)} ${x.suite.tier.padEnd(11)} ${last ? `exit ${last.exitCode}, ${(last.ms / 1000).toFixed(1)}s` : ''}${c ? `, ${c.passed} passed, ${c.failed} failed, ${c.skipped} skipped` : ''}${x.attempts.length > 1 ? `, ${x.attempts.length} attempts` : ''}`;
     const why = x.why ? [paint(`      ${x.why}`, 'darkgray')] : [];
-    const tail = x.status === 'fail' && last ? last.tail.slice(-8).map((l) => paint(`      ${l}`, 'darkgray')) : [];
+    const tail = x.status === 'fail' && last ? last.tail.slice(last.tail.length > 15 ? 0 : -8).map((l) => paint(`      ${l}`, 'darkgray')) : [];
     return [head, ...why, ...tail].join('\n');
   });
   const c = (s: string) => r.results.filter((x) => x.status === s).length;
-  out.push(`${c('pass')} passed, ${c('fail')} failed, ${c('flaky')} flaky, ${c('skip')} skipped (skipped suites did not run)${r.partial ? '; partial selection' : ''}`);
+  const reused = r.results.filter((x) => x.reused).length;
+  out.push(`${c('pass') - reused} passed,${reused ? ` ${reused} reused from an earlier pass (they did not run now),` : ''} ${c('fail')} failed, ${c('flaky')} flaky, ${c('skip')} skipped (skipped suites did not run)${r.partial ? '; partial selection' : ''}`);
   out.push(...r.notes.map((n) => paint(n, 'darkgray')));
+  if (r.gaps?.length) out.push(paint(`failed though the change does not reach them, so the choice of tests has a gap or they were broken before: ${r.gaps.join(', ')}`, 'yellow'));
   return out;
 }
 
@@ -905,11 +911,16 @@ async function tests(rest: string[], io: RepoIO): Promise<number> {
       const base = a.get('base');
       const r = await io.call<Plan & { estimateMs: number | null }>('tests.plan', base ? { base } : {});
       show(io, r, () => [
-        ...(r.suites.length ? r.suites.map((s) => `${s.id.padEnd(28)} ${s.files ? `${s.files.length} test file(s): ${s.files.join(', ')}` : 'the whole suite'}`) : ['nothing to run']),
+        ...(r.suites.length ? r.suites.map((s) => `${s.id.padEnd(28)} ${!s.files ? 'the whole suite' : s.files.length ? `${s.files.length} test file(s): ${s.files.join(', ')}` : `nothing: its ${s.held?.files ?? 0} chosen test file(s) still hold`}`) : ['nothing to run']),
         ...r.skipped.map((s) => paint(`${s.suite.id.padEnd(28)} not run: ${s.why}`, 'darkgray')),
         ...r.notes.map((n) => paint(n, 'darkgray')),
         ...(r.estimateMs === null || !r.suites.length ? [] : [`about ${(r.estimateMs / 1000).toFixed(1)}s, from earlier runs`]),
       ]);
+      return 0;
+    }
+    case 'report': {
+      const r = await io.call<TestReport>('tests.report');
+      show(io, r, () => formatTestReport(r));
       return 0;
     }
     case 'flaky': {
@@ -929,7 +940,8 @@ async function tests(rest: string[], io: RepoIO): Promise<number> {
       return r.drops.length ? 1 : 0;
     }
     case 'run': {
-      const a = parse(args, ['only'], {}, ['unit', 'integration', 'e2e', 'changed', 'all']);
+      const a = parse(args, ['only', 'base'], {}, ['unit', 'integration', 'e2e', 'changed', 'all', 'no-cache']);
+      const base = a.get('base');
       const selection = (['unit', 'integration', 'e2e', 'changed', 'all'] as const).find((s) => a.has(s)) ?? 'changed';
       const only = a.all('only');
       const o = await io.call<StandardsOptions | null>('standards.options');
@@ -944,15 +956,19 @@ async function tests(rest: string[], io: RepoIO): Promise<number> {
         if (url) await waitForUrl(url, (o?.tests?.e2e?.timeoutSec ?? 120) * 1000, io);
       }
       try {
-        const r = await io.call<TestRun>('tests.run', { selection, ...(only.length ? { only } : {}) });
+        const r = await io.call<TestRun & { planned: Plan }>('tests.run', { selection, ...(base ? { base } : {}), ...(only.length ? { only } : {}), ...(a.has('no-cache') ? { noCache: true } : {}) });
         show(io, r, () => renderRun(r));
-        if (!r.results.some((x) => x.status !== 'skip')) return io.json ? 0 : (io.out(paint('no suite ran, so nothing was proven.', 'yellow')), 0);
+        if (!r.results.some((x) => x.status !== 'skip')) {
+          // Nothing to run is an answer for documents only; for changed code it must not read as a pass.
+          if (!io.json) io.out(paint('no suite ran, so nothing was proven.', 'yellow'));
+          return r.planned.owed ? 1 : 0;
+        }
         return r.ok ? 0 : 1;
       } finally {
         if (started.length) { await io.services?.stop(started); if (!io.json) io.out(paint(`stopped what the run started: ${started.join(', ')}`, 'darkgray')); }
       }
     }
-    default: throw new UsageError('tests [--changed|--unit|--integration|--e2e|--all] [--only suite,project] | select | list | advise | flaky | coverage | history');
+    default: throw new UsageError('tests [--changed|--unit|--integration|--e2e|--all] [--only suite,project] [--base <ref>] [--no-cache] | select | list | advise | flaky | report | coverage | history');
   }
 }
 
@@ -985,7 +1001,7 @@ export const QUALITY_HELP = `Quality (checks, audits and findings; Quality, unde
   standards install [--preset p] [--yes]  add the kit
   standards update  bring the kit up to date
   standards set <key> <value>  change a setting
-  standards check [--tier fast|full|pr]  run the checks
+  standards check [--tier fast|full|pr] [--affected] [--no-cache]  run the checks; --affected runs the fast steps on the whole branch, then only the tests it reaches; a step that passed on the same files is reused unless --no-cache
   standards layers  what applies in this folder of a monorepo
   audit  security, dependencies, secrets and repository hygiene
   governance  that the rules, hooks and agent instructions are intact
@@ -1004,7 +1020,7 @@ export const QUALITY_HELP = `Quality (checks, audits and findings; Quality, unde
   verify run [--allow "<reason>"]  run the gates and the guard against weakened tests, and record the evidence
   verify status|check|approve|ledger|gates  is this exact change proven and approved; approve it; the evidence and its chain
   verify review  another agent reviews the change, and its verdict is recorded
-  reports build --out <file> [--client <name>]  what was done and proven, as a page anyone can read
+  reports build --out <file> [--client <name>] [--credit]  what was done and proven, as a page anyone can read
   reports pdf <file>  the same as a PDF, through Chrome on this computer
   reports share|shares|unshare  a link that expires, through your onecrew account
   security  the security rows of review and audit

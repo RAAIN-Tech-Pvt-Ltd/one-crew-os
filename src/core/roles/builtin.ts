@@ -15,7 +15,7 @@ import type { Post } from '../social/types.ts';
 import type { GitHubApi } from './github.ts';
 import type { Pack, RoleSettings } from './pack.ts';
 import { limitsIn, type RawFinding, type RoleStore, type RunOutput } from './store.ts';
-import { BUSINESS_PACKS, BUSINESS_READERS } from './business.ts';
+import { BUSINESS_PACKS, BUSINESS_READERS, NO_REPOSITORIES } from './business.ts';
 import { companyBrief } from './short.ts';
 import { CHART, WATCHES } from './notes.ts';
 
@@ -188,7 +188,7 @@ function cto(c: ReaderContext): RunOutput {
       } },
     });
   }
-  return { findings, brief: repos.length ? undefined : ['No repositories are connected: add them to .onecrew/roles.json under repositories.'] };
+  return { findings, brief: repos.length ? undefined : [NO_REPOSITORIES] };
 }
 
 /** The high-confidence shapes only: a credential assignment in source code is usually a variable, not a secret. */

@@ -4,8 +4,8 @@
  * work when it breaks is a hook somebody disables. ONECREW_SKIP_LOCAL_CHECKS=1 skips the slow ones; CI still runs them.
  */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { changedFiles, findStandardsRoot, formatReport, git, globToRegExp, runChecks, signatureIn } from './checks.ts';
+import { join, resolve } from 'node:path';
+import { changedFiles, findStandardsRoot, formatReport, git, isProtectedBy, runChecks, signatureIn } from './checks.ts';
 import { checksAllowed, NOT_ALLOWED } from '../trust.ts';
 import { loadOptions } from './options.ts';
 import { withLayers } from './layers.ts';
@@ -28,6 +28,7 @@ interface Payload {
   cwd?: string;
   stop_hook_active?: boolean;
   session_id?: string;
+  transcript_path?: string;
 }
 
 export async function runHook(name: string, raw: string, env: NodeJS.ProcessEnv, fallbackCwd: string): Promise<HookResult> {
@@ -46,6 +47,7 @@ export async function runHook(name: string, raw: string, env: NodeJS.ProcessEnv,
       case 'verify-commit': return await verifyCommit(payload, root, o, env);
       case 'check-on-stop': return await checkOnStop(payload, root, o, env);
       case 'session-start': return await sessionStart(payload, root, o);
+      case 'session-end': return await sessionEnd(payload, root, env);
       case 'check-results': return await betweenMessages(payload, root, o, env);
       default: return { code: 0, stderr: `onecrew hook: unknown hook '${name}'` };
     }
@@ -66,7 +68,7 @@ export function protectedPaths(p: Payload, root: string, o: StandardsOptions): H
   if (!file) return ALLOW;
   const rel = relativeTo(root, file);
   for (const rule of o.protectedPaths) {
-    if (globToRegExp(rule.glob).test(rel)) {
+    if (isProtectedBy(rule.glob, rel)) {
       return { code: 2, stderr: `Refused: ${rel}\n  This is ${rule.why}.\n  ${rule.instead}\n  Protected paths are listed in .onecrew/standards.json (protectedPaths).` };
     }
   }
@@ -98,6 +100,11 @@ async function verifyCommit(p: Payload, root: string, o: StandardsOptions, env: 
   const command = p.tool_input?.command ?? '';
   // Only what the line would run, and only in this repository.
   const mine = gitWrites(command, p.cwd ?? root).filter((w) => w.dir === null || !elsewhere(w.dir, root));
+  if (mine.some((w) => w.skipsHooks)) {
+    return { code: 2, stderr: 'Refused: this turns off the git hooks, which run the checks (--no-verify, commit -n or core.hooksPath). Run it without that and fix what fails. When a check fails for a reason this change did not cause, ONECREW_SKIP_LOCAL_CHECKS=1 before the command skips them and says so; CI still runs them.' };
+  }
+  const whole = await wholeSuite(command, p.cwd ?? root, root);
+  if (whole) return whole;
   const write = mine.find((w) => w.verb === 'push') ?? mine[0];
   if (!write) return ALLOW;
   if (env.ONECREW_SKIP_LOCAL_CHECKS === '1' || /\bONECREW_SKIP_LOCAL_CHECKS=1\b/.test(command)) {
@@ -110,6 +117,27 @@ async function verifyCommit(p: Payload, root: string, o: StandardsOptions, env: 
   const report = await runChecks(root, o, { tier: isCommit ? 'fast' : 'pr', message: isCommit ? command : undefined, ...(files ? { files } : {}) });
   if (report.ok) return notAllowed(report) ? { code: 0, stderr: `onecrew: this repository's own checks were ${NOT_ALLOWED}` } : ALLOW;
   return { code: 2, stderr: `The checks fail on this change, so the ${write.verb} is refused:\n${formatReport(report)}\n\nFix the failures; never weaken a check to pass.` };
+}
+
+/** Shorter whole suites are not worth refusing. */
+const LONG_SUITE_MS = 60_000;
+const same = (a: string): string => a.replace(/["']/g, '').replace(/\s*\d?>.*$/, '').replace(/\bnpm (run )?(test|t)\b/, 'npm run test').replace(/\s+/g, ' ').trim();
+
+/** Refuses a whole suite run by hand when it is known to be long and could be limited to what the change reaches. */
+async function wholeSuite(command: string, cwd: string, root: string): Promise<HookResult | null> {
+  if (!/\b(tests?|vitest|jest|pytest)\b/.test(command)) return null;
+  const { commandsIn } = await import('./shell.ts');
+  const t = await import('../testing/tests.ts');
+  const past = t.history(root);
+  if (!past.length) return null;
+  const all = t.detectSuites(root);
+  const long = all.filter((s) => s.tier !== 'e2e' && (t.measuredMs([s], past) ?? 0) > LONG_SUITE_MS && t.filesOf(root, s, all, []) !== null);
+  for (const c of commandsIn(command, cwd)) {
+    const said = same(c.words.join(' '));
+    const s = long.find((x) => (c.dir === null || resolve(c.dir) === resolve(x.dir)) && [x.command, x.body ?? x.command].some((k) => same(k) === said));
+    if (s) return { code: 2, stderr: `Refused: this runs all of ${s.id}, about ${Math.round(t.measuredMs([s], past)! / 1000)}s. Run what the change reaches: onecrew tests --changed (onecrew tests select shows it and runs nothing), or name the test files. When every test is really needed, such as before a release: onecrew tests --all.` };
+  }
+  return null;
 }
 
 const notAllowed = (r: { results: { details: string[] }[] }): boolean => r.results.some((x) => x.details.includes(NOT_ALLOWED));
@@ -194,6 +222,14 @@ async function checkResults(root: string, o: StandardsOptions): Promise<HookResu
   if (!run || run.told || run.status === 'running') return ALLOW;
   markTold(root, run.id);
   return { code: 0, stdout: `onecrew: ${describe(root, o, run)}${run.status === 'fail' && run.report ? `\n${run.report}` : ''}` };
+}
+
+/** A session started outside OneCrew joins the company's record of agent work. OneCrew records the runs it starts itself. */
+async function sessionEnd(p: Payload, root: string, env: NodeJS.ProcessEnv): Promise<HookResult> {
+  if (env.ONECREW_AGENT || !p.session_id || !p.transcript_path) return ALLOW;
+  const { shareClaudeSession } = await import('../runs/team.ts');
+  shareClaudeSession(root, p.session_id, p.transcript_path);
+  return ALLOW;
 }
 
 async function sessionStart(_p: Payload, root: string, o: StandardsOptions): Promise<HookResult> {

@@ -4,7 +4,7 @@
  * company connects its Drive. It never deletes or moves a file either.
  */
 import { randomBytes } from 'node:crypto';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
 import { DOC, FOLDER, SHEET } from './api.ts';
 
@@ -20,7 +20,7 @@ export class StandInDrive implements DriveApi {
   constructor(path?: string, sharing: DrivePermission[] = [{ type: 'domain', role: 'writer', domain: 'example.com' }]) {
     this.path = path;
     this.sharing = sharing;
-    if (path) this.memory = readJson<State>(path, this.memory);
+    if (path) this.memory = readRecord<State>(path, this.memory);
   }
 
   private save(): void { if (this.path) writeJsonAtomic(this.path, this.memory); }

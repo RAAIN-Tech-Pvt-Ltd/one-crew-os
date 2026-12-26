@@ -39,6 +39,14 @@ export function repoPagesApi(root: string, call: Call = (method, params = {}) =>
   const ref = (v: unknown): string => { const s = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.replace(/^#/, '') : ''; if (!/^\d+$/.test(s)) throw new Error('a number is required'); return s; };
   const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is required`); return v; };
   const who = WEB_ACTOR;
+  const files = (v: unknown): string[] => { const l = Array.isArray(v) ? v.filter((f): f is string => typeof f === 'string' && f.trim() !== '') : []; if (!l.length) throw new Error('choose a file'); return l; };
+  // The base branch takes no commit or push from a page, so what is said names the page's own way out, not a terminal option.
+  const offBase = async (run: () => Promise<unknown>): Promise<unknown> => {
+    try { return await run(); } catch (e) {
+      const base = /the base branch (\S+?)[,:] /.exec((e as Error).message)?.[1];
+      throw base ? new Error(`${base} takes changes only through a pull request. Press New branch first: your changes come along.`) : e;
+    }
+  };
   return {
     endpoints: {
       git: async () => ({ status: await call('git.status'), log: await call('git.log', { n: 10 }) }),
@@ -46,10 +54,13 @@ export function repoPagesApi(root: string, call: Call = (method, params = {}) =>
       github: () => github(call),
     },
     actions: {
-      'git-commit': { run: (b) => call('git.commit', { message: text(b.message, 'a message'), all: b.all === true }) },
+      'git-commit': { run: (b) => offBase(() => call('git.commit', { message: text(b.message, 'a message'), all: b.all === true })) },
+      'git-stage': { run: async (b) => { const f = files(b.files); await call('git.stage', { files: f }); return { said: `${f.join(', ')} will be in the next commit` }; } },
+      'git-unstage': { run: async (b) => { const f = files(b.files); await call('git.unstage', { files: f }); return { said: `${f.join(', ')} is left out of the next commit; your edits are kept` }; } },
+      'git-branch': { run: async (b) => ({ said: `You are on ${String(await call('git.branchCreate', { name: text(b.name, 'a name').trim() }))}` }) },
       'git-pull': { run: () => call('git.pull') },
       // The terminal asks before a push; the page sends that answer as confirm.
-      'git-push': { confirm: true, run: () => call('git.push') },
+      'git-push': { confirm: true, run: () => offBase(() => call('git.push')) },
       // GitHub writes speak as the person, through their gh login, so each one is confirmed on the page, as the
       // terminal asks before it sends.
       'pr-updates-seen': { run: () => call('pr.updates', { peek: false }) },

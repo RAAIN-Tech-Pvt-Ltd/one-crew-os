@@ -13,6 +13,7 @@ import { weeklyReview, weeklyRoles } from './review.ts';
 import { inbox, limitsIn, type RawFinding, type RoleStore, type RunOutput } from './store.ts';
 import { CHART } from './notes.ts';
 import { cap, companyBrief, found } from './short.ts';
+import { companyFile, companyHome } from '../company/home.ts';
 
 const pack = (o: { name: string; title: string; description: string; sources: string; outputs: string; cadence: string; events?: string; body: string }): string => `---
 name: ${o.name}
@@ -35,7 +36,7 @@ ${o.body}
 export const CPO = pack({
   name: 'cpo', title: 'CPO assistant', sources: 'issues, docs', outputs: 'inbox, github-issue', cadence: 'weekly mon 09:00',
   description: 'Reads the open issues against the objectives you set and proposes a priority change for an objective no open work serves.',
-  body: 'Objectives are listed under objectives in .onecrew/roles.json. An objective that no open issue speaks to gets a proposed epic; open work that serves no objective is counted in the brief.',
+  body: 'Objectives are the company\'s own, given when it is set up (`onecrew role objectives` changes them). An objective that no open issue speaks to gets a proposed epic; open work that serves no objective is counted in the brief.',
 });
 export const DESIGNER = pack({
   name: 'designer', title: 'Designer assistant', sources: 'repository, docs', outputs: 'inbox, github-issue', cadence: 'weekly mon 10:00',
@@ -50,7 +51,7 @@ export const CEO = pack({
 export const CFO = pack({
   name: 'cfo', title: 'CFO assistant', sources: 'docs', outputs: 'inbox', cadence: 'monthly 1 09:00',
   description: 'Reads the spending sheet you keep in the repository and raises a finding when the latest month passes the monthly budget.',
-  body: 'The sheet is a CSV with month (YYYY-MM) and amount columns, named under finance in .onecrew/roles.json with the monthly budget.',
+  body: 'The sheet is a CSV with month (YYYY-MM) and amount columns, given with the monthly budget when it is set up.',
 });
 export const CHIEF_OF_STAFF = pack({
   name: 'chief-of-staff', title: 'Chief of staff assistant', sources: 'company-records, work-map, docs', outputs: 'inbox', cadence: 'daily 08:00',
@@ -88,9 +89,12 @@ const KIND = new Set(['the', 'and', 'for', 'add', 'new', 'not', 'its', 'our', 'y
 const titleWords = (t: string): Set<string> => new Set(t.toLowerCase().replace(/^\w+(\([^)]*\))?!?:\s*/, '').match(/[a-z0-9]{3,}/g)?.filter((w) => !KIND.has(w) && !STOP.has(w)) ?? []);
 const overlap = (a: Set<string>, b: Set<string>): number => { const both = [...a].filter((w) => b.has(w)).length; return both / Math.max(1, Math.min(a.size, b.size)); };
 
+/** Said by every assistant that reads GitHub when no repository is chosen. */
+export const NO_REPOSITORIES = 'No repository is chosen yet. Press Set up on its card on the Assistants page, or type onecrew role repositories <owner/name>.';
+
 function productManager(c: ReaderContext): RunOutput {
   const repos = c.settings.repositories ?? [];
-  if (!repos.length) return { findings: [], brief: ['No repositories are connected: add them to .onecrew/roles.json under repositories.'] };
+  if (!repos.length) return { findings: [], brief: [NO_REPOSITORIES] };
   const now = c.now ?? Date.now();
   const findings: RawFinding[] = [];
   for (const repo of repos) {
@@ -126,7 +130,7 @@ function productManager(c: ReaderContext): RunOutput {
 
 function cpo(c: ReaderContext): RunOutput {
   const objectives = c.settings.objectives ?? [];
-  if (!objectives.length) return { findings: [], brief: ['No objectives are set: add them to .onecrew/roles.json under objectives.'] };
+  if (!objectives.length) return { findings: [], brief: ['No objectives are set. Press Set up on its card on the Assistants page, or type onecrew role objectives "<objective>".'] };
   const issues: { repo: string; text: string }[] = [];
   for (const repo of c.settings.repositories ?? []) {
     const r = c.api.call('GET', `repos/${repo}/issues?state=open&per_page=100`) as { title: string; body?: string | null; pull_request?: unknown; labels?: { name: string }[] }[];
@@ -183,9 +187,11 @@ function designer(c: ReaderContext): RunOutput {
 
 function cfo(c: ReaderContext): RunOutput {
   const f = c.settings.finance;
-  if (!f) return { findings: [], brief: ['No spending sheet is set: add finance with file and monthBudget to .onecrew/roles.json.'] };
-  const p = resolve(c.root, f.file);
-  if (relative(resolve(c.root), p).startsWith('..') || isAbsolute(relative(resolve(c.root), p))) return { findings: [], brief: [`The spending sheet ${f.file} is outside the repository, so it is not read.`] };
+  if (!f) return { findings: [], brief: ['It has no spending to read. Press Set up on its card on the Assistants page, or type onecrew role on cfo --month-budget <amount> --spent-in <YYYY-MM=amount>.'] };
+  // The sheet may be in the company repository; it is read only from inside that one or this one.
+  const p = resolve(companyFile(c.root, f.file));
+  const within = [c.root, companyHome(c.root)].some((r) => { const at = relative(resolve(r), p); return !at.startsWith('..') && !isAbsolute(at); });
+  if (!within) return { findings: [], brief: [`The spending sheet ${f.file} is outside the repository, so it is not read.`] };
   if (!existsSync(p)) return { findings: [], brief: [`The spending sheet ${f.file} is not in the repository.`] };
   const rows = readFileSync(p, 'utf8').split(/\r?\n/).map((l) => l.split(',').map((x) => x.trim())).filter(([m, a]) => /^\d{4}-\d{2}$/.test(m ?? '') && a !== undefined && Number.isFinite(Number(a)));
   const months = new Map<string, number>();
@@ -255,7 +261,7 @@ function hr(c: ReaderContext): RunOutput {
   const counts = new Map<string, number>();
   for (const a of authors) counts.set(a, (counts.get(a) ?? 0) + 1);
   const [top, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
-  const brief = [`${counts.size} people wrote the last ${authors.length} commits.`];
+  const brief = [`The last ${authors.length === 1 ? 'commit was' : `${authors.length} commits were`} written by ${counts.size === 1 ? 'one person' : `${counts.size} people`}.`];
   if (authors.length < 20 || n / authors.length <= 0.7) return { findings: [], brief };
   const repo = c.settings.repositories?.[0] ?? basename(c.root);
   return { brief, findings: [{

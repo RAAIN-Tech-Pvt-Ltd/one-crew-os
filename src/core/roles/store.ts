@@ -19,7 +19,9 @@ export const rank = (s: Severity): number => SEVERITIES.indexOf(s);
 
 export interface Evidence { source: string; ref: string; /** The words the finding rests on, as read: untrusted text. */ quote?: string }
 /** An action a role proposes for a finding. Sections fill the target's issue form; missing ones come from the finding. */
-export interface Proposal { output: Output; repo?: string; title: string; sections?: Record<string, string> }
+export const ISSUE_TYPES = ['bug', 'improvement', 'gap', 'feature', 'task'] as const;
+export type IssueType = (typeof ISSUE_TYPES)[number];
+export interface Proposal { output: Output; /** What kind of issue it is, for a github-issue. */ type?: IssueType; repo?: string; title: string; sections?: Record<string, string> }
 
 export interface Finding {
   id: string;
@@ -188,13 +190,19 @@ export function check(output: unknown, pack: Pick<Pack, 'outputs' | 'autonomy'> 
   return errors;
 }
 
+/** How long sending an approved proposal may take before it counts as interrupted. */
+const SENDING_MS = 10 * 60_000;
+
 export class RoleStore {
   readonly dir: string;
   constructor(root: string, home?: string) { this.dir = join(workspacePaths(root, home).dir, 'roles'); }
   private get file(): string { return join(this.dir, 'state.json'); }
   load(): State {
     if (!existsSync(this.file)) return { findings: [], items: [], next: { F: 1, I: 1 } };
-    return JSON.parse(readFileSync(this.file, 'utf8')) as State;
+    const s = JSON.parse(readFileSync(this.file, 'utf8')) as State;
+    // An approval this program stopped in the middle of. It may have been sent or not, so a person looks, rather than nobody seeing it again.
+    for (const i of s.items) if (i.status === 'approving' && Date.now() - i.updatedAt > SENDING_MS) Object.assign(i, { status: 'failed', result: 'OneCrew OS stopped while this was being sent. Look whether it is there before you approve it again' });
+    return s;
   }
   save(s: State): void { writeJsonAtomic(this.file, s); }
   log(entry: RunLog): void { mkdirSync(this.dir, { recursive: true }); appendFileSync(join(this.dir, 'runs.jsonl'), `${JSON.stringify(entry)}\n`); }
@@ -349,7 +357,7 @@ export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' 
       put(old, rose ? `seen again, more severe (${r.severity})` : 'seen again after it was handled', r, addressed);
       continue;
     }
-    const what = rose ? `more severe: ${old.severity} to ${r.severity}` : old.status === 'dismissed' ? '' : old.status === 'done' ? 'came back after it was gone' : r.title.trim() !== old.title || (r.detail ?? '').trim() !== old.detail ? 'details changed' : '';
+    const what = rose ? `more severe: ${old.severity} to ${r.severity}` : old.status === 'dismissed' ? '' : old.status === 'done' ? 'came back after it was gone' : r.title.trim() !== old.title || (r.detail ?? '').trim() !== old.detail ? 'details changed' : r.proposal && r.proposal.repo !== old.proposal?.repo ? 'can be approved now' : '';
     Object.assign(old, fields);
     if (old.status === 'dismissed') old.status = 'updated';
     if (what) { if (old.status !== 'accepted') old.status = 'updated'; put(old, what, r, addressed); }
@@ -409,7 +417,7 @@ export async function approve(store: RoleStore, id: string, deliver: Deliver, no
   const s = store.load();
   const it = s.items.find((i) => i.id === id);
   if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.kind !== 'review') throw new Error(`${id} is a ${it.kind} item: there is nothing to approve (mark it read with inbox done ${id})`);
+  if (it.kind !== 'review') throw new Error(`${id} is a ${it.kind} item: there is nothing to approve (acknowledge it with inbox done ${id})`);
   if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}: it is not sent again`);
   const f = s.findings.find((x) => x.id === it.findingId);
   if (!f?.proposal) throw new Error(`${id} has no proposal to send`);
@@ -479,12 +487,12 @@ export function sendBack(store: RoleStore, id: string, reason: string, now = Dat
   return it;
 }
 
-/** Marking a briefing, question or finding as read. */
+/** Acknowledging an item: the person has seen it and nothing is written. It leaves the open ones and stays in the record. */
 export function markRead(store: RoleStore, id: string, now = Date.now(), who?: Answerer): Item {
   const s = store.load();
   const it = s.items.find((i) => i.id === id);
   if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.status !== 'open') throw new Error(`${id} is already ${it.status}`);
+  if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
   Object.assign(it, { status: 'read', updatedAt: now, ...answeredBy(who) });
   const f = s.findings.find((x) => x.id === it.findingId);
   if (f && f.status !== 'done') f.status = 'accepted';

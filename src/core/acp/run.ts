@@ -94,7 +94,7 @@ export async function runTask(o: TaskOptions): Promise<TaskResult> {
     return picked?.optionId ?? null;
   };
 
-  const run = o.record ? o.record.store.create({ session: o.record.session, provider: o.record.provider, account: o.record.account, request: o.prompt, pid: process.pid }) : undefined;
+  const run = o.record ? o.record.store.create({ session: o.record.session, provider: o.record.provider, account: o.record.account, dir: o.cwd, request: o.prompt, pid: process.pid }) : undefined;
   const rec = run && o.record ? new RunRecorder(o.record.store, run.id, (t) => o.out(t), o.record.limits) : undefined;
   rec?.start();
   let toolCalls = 0;

@@ -17,6 +17,8 @@ import { addFlag, checkFlags, readFlags, removeFlag, setFlag } from './flags.ts'
 import { ReleaseError } from './flow.ts';
 import type { Environment, Release } from './flow.ts';
 
+const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
 export const RELEASE_USAGE = `onecrew release                        change notes since the last tag (release draft)
 onecrew release status | next          where the release is, and the one thing to do now
 onecrew release guide                  what 0.1.0, 1.0.0 and date versions mean, and which suits this project
@@ -178,12 +180,12 @@ async function step(root: string, sub: string, words: string[], flags: Set<strin
     f.bump(version, 'patch'); // refuses anything that is not a version
     const before = s.since ? s.since.slice(c.tagPrefix.length) : null;
     if (before && isBehind(version, before)) throw new ReleaseError(`${version} is not after ${before}, the last release; a published number is never reused or lowered`);
-    io.out(`${s.commits.length} commit(s) since ${s.since ?? 'the start'}; suggested ${s.version} because ${s.why}.`);
+    io.out(`${count(s.commits.length, 'commit')} since ${s.since ?? 'the start'}; suggested ${s.version} because ${s.why}.`);
     for (const note of versionNotes(version, before, c.scheme)) io.out(`Note: ${note}`);
     const suits = recommendScheme(root);
     if (!before && suits.scheme !== c.scheme) io.out(`Note: ${suits.scheme} may suit this project better, because ${suits.why}. See: release guide`);
     const dirty = f.dirty(root);
-    if (dirty.length) io.out(`Note: ${dirty.length} uncommitted file(s) are not part of any release until committed.`);
+    if (dirty.length) io.out(`Note: ${count(dirty.length, 'uncommitted file')} ${dirty.length === 1 ? 'is' : 'are'} not part of any release until committed.`);
     const flagged = checkFlags(root);
     if (flagged.stale.length) io.out(`Note: flag(s) past their removal date: ${flagged.stale.join(', ')}`);
     if (!c.environments.some((e) => e.deploy)) io.out('Note: no deploy command is set, so deployments are recorded by you (release deploy <env>).');
@@ -368,7 +370,7 @@ function arrange(args: string[], root: string, io: ReleaseIO): number {
     return 0;
   }
   if (!a || !b) throw new ReleaseError('usage: onecrew release secret <env> <NAME>');
-  if (!io.ask || !process.stdin.isTTY) throw new ReleaseError('a secret is typed into gh, which hides it: run this in your own terminal, or use the Test and release page');
+  if (!io.ask || !process.stdin.isTTY) throw new ReleaseError('a secret is typed into gh, which hides it: run this in your own terminal, or use the Releases page');
   io.out(setSecret(root, a, b, (words) => {
     const repo = originRepo(root), x = spawnSync('gh', words, { cwd: root, stdio: 'inherit', env: { ...process.env, ...(repo ? { GH_REPO: repo } : {}) } });
     if (x.status !== 0) throw new ReleaseError('gh did not store it');
@@ -393,7 +395,7 @@ export async function releaseCommand(args: string[], root: string, io: ReleaseIO
       const open = everything.filter((r) => !f.closed(r));
       if (!open.length) {
         const s = f.suggest(root);
-        io.out(s.since && !s.commits.length ? `Nothing new since ${s.since}.` : `No release is open. ${s.commits.length} commit(s) since ${s.since ?? 'the start'}; next would be ${s.version} because ${s.why}.\nStart it: onecrew release plan`);
+        io.out(s.since && !s.commits.length ? `Nothing new since ${s.since}.` : `No release is open. ${count(s.commits.length, 'commit')} since ${s.since ?? 'the start'}; next would be ${s.version} because ${s.why}.\nStart it: onecrew release plan`);
         return 0;
       }
       for (const r of open) show(io, root, r);

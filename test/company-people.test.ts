@@ -41,7 +41,7 @@ test('a team membership change changes access with no code change; a renamed log
 test('no verified identity is refused: unknown, offboarded, missing and no registry', () => {
   const root = base();
   assert.throws(() => verified(root, 'stranger'), /not an active employee/);
-  assert.throws(() => verified(root, undefined), /no identity/);
+  assert.throws(() => verified(root, undefined), /say who you are/);
   setStatus(root, 'lee', 'offboarded');
   assert.throws(() => verified(root, 'lee'), /not an active employee/);
   assert.throws(() => verified(mkdtempSync(join(tmpdir(), 'crew-people-')), 'dana'), /no employee registry/);

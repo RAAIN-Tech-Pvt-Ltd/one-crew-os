@@ -98,7 +98,7 @@ async function toAccount(d: PublishDesk, id: string, v: Variant): Promise<void> 
   try { media = await adapter.uploadMedia(job); } catch (e) {
     if (e instanceof Hold) hold(e.message, e.until);
     else if (e instanceof NeedsPerson) hold(e.message, d.now() + 15 * MINUTE);
-    else fail(e as Error, unclear(e) || (e as PlatformError).status === 429);
+    else fail(e as Error, unclear(e) || (e as PlatformError).status === 429, before?.state === 'sending');
     return;
   } finally { await shown.close(); }
   // Read again at the last moment: nothing that changed while the media went up is published on the old approval.

@@ -93,16 +93,6 @@ export function homeRows(s: StatusView, accounts: { id: string; provider: string
   const tasks = [...(next ? [{ ...next, status: 'next' }] : []), ...(overview.tasks ?? []).filter((t) => t.id !== next?.id)];
   const ordered = [...tasks.filter((t) => t.status !== 'ready'), ...tasks.filter((t) => t.status === 'ready')];
   const workRows = (n: number): HomeRow[] => workTable(ordered.slice(0, n).map((t) => ({ ...t, title: clean(t.title) })), width);
-  const agent = accounts[0]?.provider ?? '<agent>';
-  const defaults = s.defaultProjects?.length ? s.defaultProjects.join(', ') : 'none chosen yet: setup';
-  const often: [string, string][] = [
-    ['start', `run all default projects (${defaults})`],
-    ['start <project>', 'run one project'],
-    ['use <project>', 'open its tab; there, commands need no project name'],
-    [`agent start ${agent}`, 'open a coding agent here; add <project> for its folder'],
-    ['reload', 'restart the product fresh; projects keep running'],
-    ['quit', 'leave the product; projects keep running'],
-  ];
   // A command with a <placeholder> is put in the input up to it, for the person to finish.
   const commandRows = (list: [string, string][]): HomeRow[] => table([{ head: 'COMMAND', width: 24 }, { head: 'WHAT IT DOES' }],
     list.map(([c, d]) => ({ cells: [c, d], actions: [{ label: 'use', command: c.replace(/<.*$/, '') }], command: c.replace(/<.*$/, '') })), width);
@@ -127,13 +117,12 @@ export function homeRows(s: StatusView, accounts: { id: string; provider: string
   const rows: HomeRow[] = [...setupRows, ...inboxRows, ...waiting.map((w): HomeRow => ({ text: `  ${w}`, color: 'yellow', project: 'agents' })), ...fixes];
   if (rows.length === setupRows.length) rows.push({ text: 'Nothing needs you right now. Roles you turn on report here: role list', color: 'green' });
   const k = overview.automations;
-  if (k && !k.total) rows.push(gap, title('Automations'), { text: '  No automations yet   ·   open Work map > Jobs to start one from a template ›', color: 'gray', project: '+work' });
-  if (k?.total) rows.push(gap, title('Automations'), { text: `  ${k.total} job${k.total === 1 ? '' : 's'}  ·  ${k.working} working  ·  ${k.waiting} waiting  ·  ${k.held} held back  ·  ${k.failed} failed  ·  ${k.paused} paused${k.notices ? `  ·  ${k.notices} new notice${k.notices === 1 ? '' : 's'}: schedule notices` : ''}  ·  Work map > Jobs ›`, color: k.failed ? 'red' : k.working + k.waiting ? 'cyan' : 'gray', project: '+work' });
-  if (ordered.length) rows.push(gap, title('Next work'), ...workRows(5), { text: `  more on Work map${ordered.length > 5 ? ` (${ordered.length - 5} more)` : ''} ›`, color: 'cyan', project: '+work' });
+  if (k && !k.total) rows.push(gap, title('Automations'), { text: '  No automations yet   ·   open Work > Scheduled jobs to start one from a template ›', color: 'gray', project: '+jobs' });
+  if (k?.total) rows.push(gap, title('Automations'), { text: `  ${k.total} job${k.total === 1 ? '' : 's'}  ·  ${k.working} working  ·  ${k.waiting} waiting  ·  ${k.held} held back  ·  ${k.failed} failed  ·  ${k.paused} paused${k.notices ? `  ·  ${k.notices} new notice${k.notices === 1 ? '' : 's'}: schedule notices` : ''}  ·  Work > Scheduled jobs ›`, color: k.failed ? 'red' : k.working + k.waiting ? 'cyan' : 'gray', project: '+jobs' });
+  if (ordered.length) rows.push(gap, title('Next work'), ...workRows(5), { text: `  more in Work${ordered.length > 5 ? ` (${ordered.length - 5} more)` : ''} ›`, color: 'cyan', project: '+tasks' });
   const ollamaBit = local ? `   ·   ollama local: ${local.models.length} model${local.models.length === 1 ? '' : 's'}` : '';
   rows.push(gap, title(fitParts(accounts.length ? [`Coding agents: ${accounts.map((a) => `${a.id} (${a.provider})`).join(', ')}${ollamaBit}`, 'account login <name>', 'account add'] : [`No coding agent account yet${ollamaBit}`, 'account add'], width - 1)));
-  // One list: what the state calls for first, then the usual commands it does not already name.
   const tryNext = trySuggestions(s, accounts);
-  rows.push(gap, title('Try next'), ...commandRows([...tryNext, ...often.filter(([c]) => !tryNext.some(([t]) => t === c))]));
+  if (tryNext.length) rows.push(gap, title('Try next'), ...commandRows(tryNext));
   return rows;
 }

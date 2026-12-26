@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input, Label, NativeSelect } from '../components/ui/input.tsx';
 import { Switch } from '../components/ui/misc.tsx';
 import { Loader, Notice, PageHeader, perform } from '../components/app.tsx';
-import { Confirm } from './Work.tsx';
+import { Confirm } from '../components/Confirm.tsx';
 
 interface RouteRow { route: string; provider: string; model: string | null; effort: string | null; account: string | null; cost: string | null; warning?: string }
 interface Row { key: string; what: string; source: 'yours' | 'project' | 'automatic'; why: string; routes: RouteRow[] }
@@ -102,7 +102,7 @@ export function ModelsPage() {
       <PageHeader icon={Route} title="Models" description="Which model each kind of work uses. The first one in a list that can run does the work." />
       <Loader loaded={data}>{(d) => <div className="grid gap-6">
         <Card><CardHeader><CardTitle>Start from a preset</CardTitle><CardDescription>Sets a list for every kind of work at once. Change any of them after.</CardDescription></CardHeader>
-          <CardContent className="grid gap-3 pt-3 md:grid-cols-3">{d.presets.map((p) => (
+          <CardContent className="grid gap-3 pt-3 @2xl:grid-cols-3">{d.presets.map((p) => (
             <div key={p.name} className="flex flex-col gap-3 rounded-lg border p-4"><p className="font-medium capitalize">{p.name}</p><p className="flex-1 text-sm text-muted-foreground">{p.what.replace(/^./, (c) => c.toUpperCase())}.</p>
               <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => setPreset({ name: p.name })}>All my agents</Button>{d.providers.length > 1 ? d.providers.map((a) => <Button key={a} size="sm" variant="outline" aria-label={`Use ${p.name} with ${NAMES[a] ?? a} only`} onClick={() => setPreset({ name: p.name, provider: a })}>{NAMES[a] ?? a}</Button>) : null}</div></div>))}</CardContent></Card>
         <Card><CardHeader><CardTitle>By kind of work</CardTitle><CardDescription>Your list wins over the project's. With neither, each agent uses its own model of the size the work needs.</CardDescription></CardHeader>
@@ -115,7 +115,7 @@ export function ModelsPage() {
               <Button size="sm" variant="outline" className="w-fit" aria-label={`Change the models for ${r.key}`} onClick={() => setEdit(r)}><Pencil />Change</Button>
             </li>))}</ul></CardContent></Card>
         <Explain kinds={d.kinds} />
-        <div className="grid items-start gap-6 lg:grid-cols-2">
+        <div className="grid items-start gap-6 @3xl:grid-cols-2">
           <Card><CardHeader><CardTitle>Deck sessions</CardTitle><CardDescription>What happens when a task in a session suits another agent. One session can differ: /mode in its tab.</CardDescription></CardHeader>
             <CardContent className="grid gap-4 pt-3">
               <Field label="When a task suits another agent" htmlFor="mode"><NativeSelect id="mode" value={d.mode} onChange={(e) => void perform(() => act('models-mode', { mode: e.target.value }), data.reload)}>{MODES.map(([m, t]) => <option key={m} value={m}>{t}</option>)}</NativeSelect></Field>

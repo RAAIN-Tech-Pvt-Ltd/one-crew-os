@@ -2,6 +2,69 @@
 
 Every release of OneCrew OS, newest first. Install a given version with the commands in the README.
 
+## v0.1.1 (2026-12-26)
+
+### Security
+
+- The sign-in link of the web app on your own computer could be used again, without its token, by other programs on the same computer. Update from 0.1.0
+- Taking a role away on a company server also closes a terminal that is open
+- An argument you give to a script reaches it as you typed it, whatever a shell would make of it
+- A damaged company record stops the work instead of reading as empty, which loosened who may do what
+- On the company server, security alerts and unpublished releases are shown only to people who may change that repository
+- Filing a bug from your own computer on the server can no longer answer a server Inbox item with the same number
+- Someone being offboarded can no longer approve, hire, change settings or reject a decision
+- The secret scan of a commit reads files whose names have an accent or another script in them
+- The secret scan of an unattended job covers every file it sends, whatever its name, and what the agent committed itself
+
+### Added
+
+- A GitHub project board from a template, checked and kept as it was made
+- GitHub sync and invitations, and every page in the server's menu
+- The company server works without a computer
+- Tests that stay fast as they grow
+- Every assistant and the company's settings work on the server
+- Connect GitHub, Google Drive and Slack with one button
+- Teams, Discord, WhatsApp and Telegram connected on the Connections page, with every other service in one list
+- The company server's pages on a connected computer
+- Google Drive and every server page explained step by step
+- Company posts on the company server
+- Every pull request is tested by itself
+- Sign-in window, Inbox answers, departments, one Releases page and lists that can be searched
+- Update OneCrew OS from the terminal, the web and the server
+- Install without Node.js or git, and a Debian package
+- Send jobs to run on our platform, and read what they did from any computer
+
+### Changed
+
+- A client report no longer names OneCrew OS unless you add `--credit`
+- Checks run what a change reaches, once
+- One company owner is enough to add people
+- One screen for working with agents
+- Company records in the company repository, and a team record of agent work
+- One layout for every screen that lists things
+- Setup as a clear step-by-step form
+- Seven places in the terminal and the browser
+
+### Fixed
+
+- A sole owner can add people and another owner
+- `--help` after any command shows its help and runs nothing
+- Stopping a project waits for everything it started
+- The Changes page starts a branch, and adds or leaves out a file
+- An automation's budget counts what was spent before a limit or a failure, and nothing more starts once it is gone
+- An automation that works in several repositories continues after waiting for a limit
+- A computer clock that once ran ahead no longer keeps a paid licence expired
+- A company always keeps an owner, and someone whose offboarding is refused goes back to work
+- The tests a change runs, and the changes a session shows, no longer miss an edit made within a second of `git add`
+- The agent conversation beside the page, and pipes inside quotes
+- The released package holds the web app and the policy packs
+- `.env.example` and other templates can be edited by an agent, and a real `.env` is protected in every folder
+- Stopping a project on a busy Windows computer waits for what it forced to end before naming it as left over
+- The Tests page and the tabs of a place fit on a phone
+- Ready-made jobs that fix failing tests, update dependencies or run overnight work in any repository
+- `npm run check` in a clone of the public repository
+- A finding made before you named a repository can be approved once you name one
+
 ## v0.1.0 (2026-12-24)
 
 The first public version, a pre-release: expect changes between versions.

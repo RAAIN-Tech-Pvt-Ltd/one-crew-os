@@ -119,3 +119,9 @@ test('a background failure makes checks wait and checks status exit 1, and a pas
   await checksCommand(good.root, good.o, ['start'], ENTRY, () => undefined);
   assert.equal(await checksCommand(good.root, good.o, ['wait'], ENTRY, () => undefined), 0);
 });
+
+test('a step that names a file by its path on this computer is saved with the path from the repository', () => {
+  const { root, o } = repo();
+  saveOptions(root, { ...o, steps: { ...o.steps, full: [{ id: 'build', command: `node "${join(root, 'scripts', 'build.mjs')}"` }] } });
+  assert.match(loadOptions(root)!.steps.full[0]!.command, /^node "scripts[\\/]build\.mjs"$/);
+});

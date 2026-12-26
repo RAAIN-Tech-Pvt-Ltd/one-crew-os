@@ -21,11 +21,13 @@ and keeps its data on your computer.
 | **Agents** | several accounts without switching by hand, a model per phase, a second agent's review, usage and run KPIs, and any run exported as an OpenTelemetry trace (`onecrew runs export`) |
 | **Ship** | version, cutoff, go or no-go, deploy, smoke test, rollback, hotfix, feature flags, DORA measures |
 | **Protect** | rules, hooks, checks, secret scanning and protected paths, per repository and per project, and five free policy packs (`onecrew policy`) |
+| **Test** | only the tests a change reaches, and after a small fix only what that fix reaches; the choice checks itself, and nothing reused is called passed ([how](docs/testing.md)) |
 | **Know** | skipped tests and silenced warnings without a reason, undocumented variables, hotspots |
 
 ## Install
 
-Needs [Node.js](https://nodejs.org) 24 or newer and git.
+One line. It uses your [Node.js](https://nodejs.org) 24 or newer and git; without them it installs a download that brings its
+own Node.js.
 
 **Windows (PowerShell)**
 
@@ -39,6 +41,10 @@ irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/script
 curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.sh | sh
 ```
 
+**Debian and Ubuntu**, with nothing else installed: download the `.deb` for your processor from the
+[release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.1), then
+`sudo apt install ./onecrew_0.1.1_amd64.deb`.
+
 The scripts clone this repository, install the `onecrew` command for your user (npm install and npm link) and set up a
 project step by step. They never ask for administrator rights. Run them again to update. You can
 [read them](scripts/install/install.sh) first.
@@ -48,17 +54,17 @@ project step by step. They never ask for administrator rights. Run them again to
 Every release is a tag. Name it in `ONECREW_VERSION`, and fetch the script of that same release:
 
 ```
-$env:ONECREW_VERSION = '0.1.0'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.0/install.ps1 | iex
+$env:ONECREW_VERSION = '0.1.1'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.1/install.ps1 | iex
 ```
 
 ```
-curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.0/install.sh | ONECREW_VERSION=0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.1/install.sh | ONECREW_VERSION=0.1.1 sh
 ```
 
 Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest
-release. The [release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.0) carries the npm
-package and both scripts, listed in
-[`SHA256SUMS`](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/download/v0.1.0/SHA256SUMS).
+release. The [release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.1) carries a
+download for each system, the npm package and both scripts, listed in
+[`SHA256SUMS`](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/download/v0.1.1/SHA256SUMS).
 
 **From source**
 
@@ -72,7 +78,8 @@ npm link
 Cloning is enough to run it, because Node runs its TypeScript directly. The install adds four small packages, for the
 shell tab and the terminal in your browser, and none of the tools that build and test the product.
 
-The registry package is named but not published yet: `@raaintech/onecrewos-cli` (npm). Packages named `onecrew` or `one-crew` on any registry are **not** this product.
+The npm package is [`@raaintech/onecrewos-cli`](https://www.npmjs.com/package/@raaintech/onecrewos-cli). If that page does not open, it is
+not published yet: use the one-line install. Packages named `onecrew` or `one-crew` on any registry are **not** this product.
 
 ## Quick start
 
@@ -99,10 +106,11 @@ onecrew workflow suggest "fix the login bug"
 | work the right way | `onecrew workflow`, `onecrew release next` |
 | use agents | `onecrew agent start <name>`, `onecrew account discover`, `onecrew models`, `onecrew agent review` |
 | see what happened | `onecrew usage kpi`, `onecrew release metrics`, `onecrew insights` |
-| test, git and GitHub | `onecrew tests --changed`, `onecrew git status`, `onecrew pr` |
+| run only the tests a change reaches, and see which are slow or flaky | `onecrew tests`, `onecrew tests select`, `onecrew tests report` |
+| git and GitHub | `onecrew git status`, `onecrew pr` |
 | update | `onecrew upgrade` (from source), or run the install script again |
 
-`onecrew --help` shows the everyday ones, and `onecrew help advanced` lists every command.
+`onecrew --help` shows the everyday ones, `onecrew help <command>` says what one takes, and `onecrew help advanced` lists every command.
 
 ## Guides
 
@@ -138,7 +146,7 @@ stand-in providers.
 ## Versions and releases
 
 `main` holds only releases: each release is one commit and one tag, such as
-`v0.1.0`, and nothing is pushed here between
+`v0.1.1`, and nothing is pushed here between
 releases. [CHANGELOG.md](CHANGELOG.md) lists what each one changed, and its GitHub release page has the same notes
 with the files to download. Versions are `X.Y.Z`: a breaking release, a feature release and a fix. Every version below
 1.0.0 is a pre-release, and a feature release may change how something works.

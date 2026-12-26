@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Install smoke test (issues 15, 18 and 52): installs the self-contained artifact for this system the way a person
 // would, with no Node.js on PATH, sets up a fresh project, runs the everyday read-only commands there, and uninstalls.
-// It works on Linux and macOS; on Windows, install.ps1 has its own tests (test/installers.test.ts).
+// It works on Linux, macOS and Windows, with the installer of each.
 //
 //   node scripts/test/install-smoke.mjs [--from <folder>] [--build]
 //
@@ -30,9 +30,33 @@ export const COMMANDS = [
   ['work', 'list'],
   ['schedule', 'list'],
   ['deliver', 'targets'],
+  ['policy', 'list'],
 ];
 
 export const platform = () => `${process.platform === 'win32' ? 'win' : process.platform}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`;
+
+const win = process.platform === 'win32';
+const INSTALL = join(ROOT, 'scripts', 'install');
+// No Node.js on PATH: the artifact must bring its own. git stays, since a project is a git repository.
+const posix = (home) => {
+  const bin = join(home, '.local', 'bin'), command = join(bin, 'onecrew'), installer = join(INSTALL, 'install.sh');
+  return {
+    command, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, LANG: 'C.UTF-8', NO_COLOR: '1', GIT_CONFIG_NOSYSTEM: '1' },
+    run: (args) => [command, args], noNode: ['sh', ['-c', '! command -v node']],
+    install: ['sh', [installer]], uninstall: ['sh', [installer, '--uninstall']], uninstallEnv: {},
+  };
+};
+const windows = (home) => {
+  const system = join(process.env.SystemRoot, 'System32'), local = join(home, 'AppData', 'Local'), bin = join(local, 'OneCrew', 'bundle', 'bin'), command = join(bin, 'onecrew.cmd');
+  const git = dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).split(/\r?\n/)[0]);
+  const keep = Object.fromEntries(['SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'PROCESSOR_ARCHITECTURE', 'TEMP', 'TMP', 'ProgramFiles', 'ProgramData'].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])));
+  const powershell = [join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(INSTALL, 'install.ps1')]];
+  return {
+    command, env: { ...keep, USERPROFILE: home, LOCALAPPDATA: local, APPDATA: join(home, 'AppData', 'Roaming'), PATH: [bin, system, process.env.SystemRoot, git].join(';'), NO_COLOR: '1' },
+    run: (args) => ['cmd.exe', ['/d', '/c', command, ...args]], noNode: ['cmd.exe', ['/d', '/c', 'where node >nul 2>nul && exit 1 || exit 0']],
+    install: powershell, uninstall: powershell, uninstallEnv: { ONECREW_UNINSTALL: '1' },
+  };
+};
 
 /**
  * Runs every step against the artifacts in `from` and returns one row per step. `version` is the release to expect;
@@ -42,12 +66,9 @@ export function smoke({ from, version, commands = COMMANDS, keep = false }) {
   const work = mkdtempSync(join(tmpdir(), 'onecrew-smoke-'));
   const home = join(work, 'home');
   const project = join(work, 'project');
-  const bin = join(home, '.local', 'bin');
+  const s = win ? windows(home) : posix(home), { env } = s;
   mkdirSync(home);
   mkdirSync(project);
-  // No Node.js on PATH: the artifact must bring its own. git stays, since a project is a git repository.
-  const PATH = `${bin}:/usr/bin:/bin`;
-  const env = { HOME: home, PATH, LANG: 'C.UTF-8', NO_COLOR: '1', GIT_CONFIG_NOSYSTEM: '1' };
   const rows = [];
   const step = (name, cmd, args, o = {}) => {
     const r = spawnSync(cmd, args, { cwd: o.cwd ?? work, encoding: 'utf8', env: { ...env, ...(o.env ?? {}) }, timeout: o.timeout ?? 120_000 });
@@ -57,16 +78,19 @@ export function smoke({ from, version, commands = COMMANDS, keep = false }) {
     return !problem;
   };
   try {
-    const installer = join(ROOT, 'scripts', 'install', 'install.sh');
-    step('node is not on PATH', 'sh', ['-c', '! command -v node']);
-    if (!step('install the artifact', 'sh', [installer], { env: { ONECREW_DOWNLOAD_BASE: from } })) return rows;
-    step('onecrew --version', join(bin, 'onecrew'), ['--version'], { expect: new RegExp(`^${version.replace(/\./g, '\\.')}$`, 'm') });
+    const crew = (args, o) => step(`onecrew ${args.join(' ')}`, ...s.run(args), o);
+    step('node is not on PATH', ...s.noNode);
+    if (!step('install the artifact', ...s.install, { env: { ONECREW_DOWNLOAD_BASE: from } })) return rows;
+    crew(['--version'], { expect: new RegExp(`^${version.replace(/\./g, '\\.')}$`, 'm') });
     execFileSync('git', ['init', '-q'], { cwd: project, env });
     writeFileSync(join(project, 'package.json'), `${JSON.stringify({ name: 'smoke', private: true, scripts: { test: 'echo ok' } }, null, 2)}\n`);
-    step('onecrew setup --yes', join(bin, 'onecrew'), ['setup', '--yes'], { cwd: project, expect: /Saved\./ });
-    for (const c of commands) step(`onecrew ${c.join(' ')}`, join(bin, 'onecrew'), c, { cwd: project });
-    step('uninstall', 'sh', [installer, '--uninstall'], { env: { ONECREW_DOWNLOAD_BASE: from } });
-    step('the command is gone after uninstall', 'sh', ['-c', `! test -e "${join(bin, 'onecrew')}"`]);
+    crew(['setup', '--yes'], { cwd: project, expect: /Saved\./ });
+    for (const c of commands) crew(c, { cwd: project });
+    // A program that runs holds its files on Windows.
+    if (win) crew(['down'], { cwd: project });
+    step('uninstall', ...s.uninstall, { env: { ONECREW_DOWNLOAD_BASE: from, ...s.uninstallEnv } });
+    const gone = !existsSync(s.command);
+    rows.push({ name: 'the command is gone after uninstall', ok: gone, ...(gone ? {} : { problem: `${s.command} is still there`, out: '' }) });
     return rows;
   } finally {
     if (!keep) rmSync(work, { recursive: true, force: true });
@@ -74,16 +98,13 @@ export function smoke({ from, version, commands = COMMANDS, keep = false }) {
 }
 
 function main(argv) {
-  if (process.platform === 'win32') {
-    console.log('install smoke runs on Linux and macOS; on Windows, test/installers.test.ts runs install.ps1');
-    return 2;
-  }
   const i = argv.indexOf('--from');
   const from = i >= 0 ? argv[i + 1] : join(ROOT, 'build', 'out');
   const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
   if (argv.includes('--build')) {
     execFileSync(process.execPath, [join(ROOT, 'scripts', 'release', 'build-packages.mjs'), '--only', 'npm'], { stdio: 'inherit' });
     execFileSync(process.execPath, [join(ROOT, 'scripts', 'release', 'build-bundle.mjs'), '--platform', platform()], { stdio: 'inherit' });
+    execFileSync(process.execPath, [join(ROOT, 'scripts', 'release', 'checksums.mjs')], { stdio: 'inherit' });
   }
   const artifact = join(from, `onecrew-${version}-${platform()}.tar.gz`);
   if (!existsSync(artifact)) {

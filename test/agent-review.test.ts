@@ -41,6 +41,7 @@ test('another agent reviews the uncommitted work in its read-only mode, with the
   writeFileSync(join(dir, 'a.js'), 'export const a = 2;\n');
   writeFileSync(join(dir, 'new.js'), 'export const added = true;\n');
   writeFileSync(join(dir, '.env'), 'NOT_READ=1\n');
+  writeFileSync(join(dir, '.env.example'), 'PLACEHOLDER=\n');
   const { deps, calls } = setup();
   const r = await review(deps, { cwd: dir, author: 'claude', focus: 'the export' });
   assert.equal(r.status, 'reviewed');
@@ -49,6 +50,7 @@ test('another agent reviews the uncommitted work in its read-only mode, with the
   assert.match(calls[0]?.input ?? '', /<changes>[\s\S]*export const a = 2;[\s\S]*new file new\.js[\s\S]*<\/changes>/);
   assert.match(calls[0]?.input ?? '', /new file \.env: not read/);
   assert.ok(!calls[0]?.input.includes('NOT_READ'));
+  assert.match(calls[0]?.input ?? '', /PLACEHOLDER=/, 'a template is reviewed like any file');
   assert.match(calls[0]?.input ?? '', /Look especially at: the export/);
 });
 

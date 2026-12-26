@@ -1,29 +1,9 @@
 /**
- * The tab bar and mouse input of the terminal screens. Pure: the screen draws the bar and decides what a tab shows.
- * Every tab is also reachable by a typed command, so a terminal without a mouse loses nothing.
+ * Mouse and place keys of the terminal screens. Pure: the screen decides what a click or a key does. Everything a click
+ * does is also a typed command, so a terminal without a mouse loses nothing.
  */
-import { tabLabel } from './strip.ts';
 
-export interface Tab {
-  id: string;
-  title: string;
-  badge?: string;
-  /** A shorter name for a bar with little room. */
-  short?: string;
-  /** Tabs of one group stand together, with a dot between them and a line after the last. */
-  group?: string;
-}
-
-/** The mark at the end of a bar that cannot hold every tab; a click on it names the rest. */
-export const MORE_TAB = '+more';
-
-export interface Bar {
-  segments: { text: string; active: boolean }[];
-  /** Columns each visible tab covers, 1 based and inclusive, as a mouse click reports them. */
-  hits: { id: string; from: number; to: number; /** A dot follows, not a line: the next tab is of the same group. */ dot?: boolean }[];
-  /** The tabs there was no room for. */
-  rest: Tab[];
-}
+export interface Tab { id: string; title: string; badge?: string }
 
 /** SGR mouse reporting on and off: button presses with coordinates beyond column 223. */
 export const MOUSE_ON = '\u001b[?1000h\u001b[?1002h\u001b[?1006h';
@@ -35,54 +15,6 @@ export const MOUSE_OFF = '\u001b[?1006l\u001b[?1002l\u001b[?1000l';
  */
 export const mouseStart = (env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string =>
   (env.ONECREW_MOUSE === '1' || (platform !== 'win32' && env.ONECREW_MOUSE !== '0') ? MOUSE_ON : '');
-
-/**
- * The bar for a terminal this wide. Every tab is on it and keeps its place whichever one is open, so opening a tab
- * moves nothing. With less room the spacing tightens, then names shorten; only then are tabs left out, from the end,
- * behind a mark that lists them. The open tab is always shown.
- */
-export function layoutBar(tabs: Tab[], active: string, width: number): Bar {
-  // No numbers on the bar: beside a name such as Agents they read as a count.
-  const label = (t: Tab, short: boolean) => `${short ? t.short ?? t.title : t.title}${t.badge ? ` ${t.badge}` : ''}`;
-  const at = Math.max(0, tabs.findIndex((t) => t.id === active));
-  const more = ' › ';
-  const total = (list: Tab[], pad: number, short: boolean) => list.reduce((n, t) => n + label(t, short).length + pad * 2 + 1, 0);
-  const [pad, short] = ([[2, false], [1, false], [1, true]] as const).find(([p, s]) => total(tabs, p, s) <= width) ?? [1, true];
-  let shown = tabs;
-  if (total(tabs, pad, short) > width) {
-    const fits = (list: Tab[]) => total(list, pad, short) + more.length <= width;
-    let count = tabs.length - 1;
-    while (count > 1 && !fits(tabs.slice(0, count))) count--;
-    shown = tabs.slice(0, count);
-    if (at >= count) {
-      const open = tabs[at]!;
-      while (shown.length && !fits([...shown, open])) shown = shown.slice(0, -1);
-      shown = [...shown, open];
-    }
-  }
-  const segments: Bar['segments'] = [];
-  const hits: Bar['hits'] = [];
-  let column = 1;
-  const add = (text: string, isActive: boolean, id?: string, dot?: boolean) => {
-    const cut = text.slice(0, Math.max(0, width - column + 1));
-    if (!cut) return;
-    // The Inbox's id is the empty string, so only a missing id means there is nothing to click.
-    if (id !== undefined) hits.push({ id, from: column, to: column + cut.length - 1, ...(dot ? { dot } : {}) });
-    segments.push({ text: cut, active: isActive });
-    column += cut.length;
-  };
-  shown.forEach((tab, i) => {
-    const next = shown[i + 1];
-    const dot = Boolean(tab.group && next?.group === tab.group);
-    // Colour alone marks the open tab; without colour, brackets of the same width do.
-    const open = tab === tabs[at];
-    add(tabLabel(label(tab, short), open, undefined, pad), open, tab.id, dot);
-    add(dot ? '·' : '│', false);
-  });
-  const rest = tabs.filter((t) => !shown.includes(t));
-  if (rest.length) add(more, false, MORE_TAB);
-  return { segments, hits, rest };
-}
 
 /** `button` 0 is the left button; 32 is a drag with it held. `release` marks the button coming up. */
 export interface Click { button: number; x: number; y: number; release: boolean }

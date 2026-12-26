@@ -2,10 +2,14 @@
  * `onecrew board`: the project board's status against what really happened. `reconcile` and `status` only read;
  * `apply` and `move` write, and only with --yes: without it they print what they would do and change nothing.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { BOARD_FILE, exampleConfig, readBoardConfig } from './config.ts';
-import { readBoard, readStatuses, type ProjectRef } from './github.ts';
-import { DEFAULT_LABELS, DEFAULT_STATUSES, nextMoves, rankOf, validateStatuses, type BoardConfig } from './model.ts';
-import { drift, type Drift, type Report } from './reconcile.ts';
+import { claimsOf, helped, readBoard, readStatuses, type ProjectRef } from './github.ts';
+import { hiddenCards, hiddenLines, readCards } from './hidden.ts';
+import { apply as applySteps, createProject, plan, readLive, TEMPLATE_FILE, templateNamed, TEMPLATES } from './template.ts';
+import { DEFAULT_LABELS, DEFAULT_STATUSES, nextMoves, rankOf, statusNamed, validateStatuses, type BoardConfig } from './model.ts';
+import { drift, missingEvidence, type Drift, type Report } from './reconcile.ts';
 import { doctor, doctorLines } from './doctor.ts';
 import { applySuggestions, remap, roleOf, STATE_WORDS, suggest, writeMapping } from './map.ts';
 import { audit, auditFile, manualMove, readIds, repoLabels, statusWorkflows, writeMoves, type Written } from './write.ts';
@@ -34,11 +38,23 @@ state it means. A status this file does not name is never moved. The default nam
   Launching, Released
 Map each state onto what your project already has, or create the missing ones.
 
+onecrew board templates          ready-made boards: kanban, scrum, delivery, support, open-source, solo
+onecrew board create <template> --owner <owner> [--title "..."] [--yes]
+    a new project on GitHub with the template's statuses, fields and views, and its labels and milestones in this
+    repository; then the mapping. Without --yes it shows what would be made.
+onecrew board template <template|own> [--project <owner>/<number>] [--json] [--yes]
+    what an existing project lacks of a template, made with --yes. Nothing that exists is changed. A project with cards
+    gets its missing statuses named for a person to add. own reads ${TEMPLATE_FILE}; --json prints a template to start one.
+onecrew board hidden             cards that a view leaves out because they lack a value its filter asks for
+onecrew board release <tag> [--yes]
+    the release is published: every issue that is ready to release moves to released and is closed with its address.
+
 onecrew board apply [--yes]      make the moves reconcile reports. Without --yes it shows them and writes nothing.
     Running it again writes nothing new: each run works the moves out from the live board.
 onecrew board move <issue> <status> [--force] [--yes]
     move one issue by hand. Going back, or to a status outside the mapping's order, needs --force and is recorded
-    in board-moves.jsonl with this workspace's records on this machine; the dry run names the file.
+    in board-moves.jsonl with this workspace's records on this machine; the dry run names the file. An agent's move
+    needs its evidence: a started work item, a pull request, its checks. What QA and release decide is a person's move.
 
 Both refuse while one of GitHub's own project workflows that set Status is on (Item closed, Pull request merged and
 the like), because two writers on one field undo each other. Turn those off in the project's Workflows settings.
@@ -47,6 +63,8 @@ A label is only added when the repository already has it; none is ever made.`;
 export interface BoardIo {
   /** The GitHub reader; tests pass a fixture instead of running `gh`. */
   gh: Gh;
+  /** What says that an agent runs this command; the environment unless a test gives one. */
+  env?: NodeJS.ProcessEnv;
 }
 
 interface Parsed {
@@ -59,13 +77,15 @@ interface Parsed {
   auto: boolean;
   project?: ProjectRef;
   field?: string;
+  owner?: string;
+  title?: string;
 }
 
 function parse(args: string[]): Parsed {
   const flags = new Set(['--json', '--strict', '--yes', '--force', '--auto']);
   const rest: string[] = [];
   let project: ProjectRef | undefined;
-  let field: string | undefined;
+  let field: string | undefined, owner: string | undefined, title: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     const value = (name: string): string => {
@@ -82,6 +102,11 @@ function parse(args: string[]): Parsed {
       project = { owner: m[1]!, number: Number(m[2]) };
     } else if (a === '--field' || a.startsWith('--field=')) {
       field = value('--field');
+    } else if (a === '--owner' || a.startsWith('--owner=')) {
+      owner = value('--owner');
+      if (!/^[\w.-]+$/.test(owner)) throw new Error(`--owner takes an organization or a person's GitHub name, not '${owner}'`);
+    } else if (a === '--title' || a.startsWith('--title=')) {
+      title = value('--title');
     } else if (flags.has(a)) {
       continue;
     } else if (a.startsWith('-')) {
@@ -99,7 +124,7 @@ function parse(args: string[]): Parsed {
     force: args.includes('--force'),
     auto: args.includes('--auto'),
     ...(project ? { project } : {}),
-    ...(field ? { field } : {}),
+    ...(field ? { field } : {}), ...(owner ? { owner } : {}), ...(title ? { title } : {}),
   };
 }
 
@@ -157,13 +182,14 @@ function statusLines(issue: number, report: Report, config: BoardConfig, snapsho
 }
 
 /** Runs a `board` command. Exit 2 when the mapping is missing or wrong, 1 with --strict when a move is missing. */
-export function boardCommand(args: string[], root: string, io: BoardIo): Outcome {
+export function boardCommand(args: string[], root: string, given: BoardIo): Outcome {
+  const io: BoardIo = { ...given, gh: helped(given.gh) };
   if (args[0] === '--help' || args[0] === '-h') return { lines: [BOARD_HELP], code: 0 };
   let parsed: Parsed;
   try { parsed = parse(args); } catch (err) { return { lines: [(err as Error).message], code: 2 }; }
 
   if (parsed.verb === 'help') return { lines: [BOARD_HELP], code: 0 };
-  if (!['reconcile', 'status', 'apply', 'move', 'map', 'overview', 'doctor'].includes(parsed.verb)) {
+  if (!['reconcile', 'status', 'apply', 'move', 'map', 'overview', 'doctor', 'templates', 'template', 'create', 'hidden', 'release'].includes(parsed.verb)) {
     return { lines: [`unknown board command '${parsed.verb}'\n${BOARD_HELP}`], code: 2 };
   }
   if (parsed.verb === 'status' && !/^\d+$/.test(parsed.rest[0] ?? '')) {
@@ -172,6 +198,11 @@ export function boardCommand(args: string[], root: string, io: BoardIo): Outcome
   if (parsed.verb === 'move' && (!/^#?\d+$/.test(parsed.rest[0] ?? '') || !parsed.rest[1])) {
     return { lines: [`usage: onecrew board move <issue> <status> [--force] [--yes]\n${BOARD_HELP}`], code: 2 };
   }
+
+  if (['templates', 'template', 'create'].includes(parsed.verb)) {
+    try { return templateCommand(parsed, root, io); } catch (err) { return { lines: [(err as Error).message], code: 2 }; }
+  }
+  if (parsed.verb === 'release' && !/^[\w][\w./-]*$/.test(parsed.rest[0] ?? '')) return { lines: [`usage: onecrew board release <tag> [--yes]\n${BOARD_HELP}`], code: 2 };
 
   if (parsed.verb === 'doctor') {
     const findings = doctor(io.gh, root, parsed.project, parsed.field, (project) => ({
@@ -193,6 +224,14 @@ export function boardCommand(args: string[], root: string, io: BoardIo): Outcome
     return { lines: [(err as Error).message], code: 2 };
   }
 
+  if (parsed.verb === 'hidden') {
+    try {
+      const live = readLive(io.gh, config.project);
+      const found = hiddenCards(readCards(io.gh, config.project), live.views, live.fields.map((f) => f.name));
+      return { lines: parsed.json ? [JSON.stringify(found, null, 2)] : found.length ? [...hiddenLines(found), '', 'Give each card the value it lacks, or it stays out of that view.'] : ['no view leaves a card out for a missing value.'], code: parsed.strict && found.length ? 1 : 0 };
+    } catch (err) { return { lines: [(err as Error).message], code: 2 }; }
+  }
+
   if (parsed.verb === 'map') return mapCommand(parsed, root, config, statuses, notes);
 
   const checked = validateStatuses(config, statuses);
@@ -210,13 +249,14 @@ export function boardCommand(args: string[], root: string, io: BoardIo): Outcome
 
   try {
     read = readBoard(io.gh, config.project, config.statusField, statuses);
+    read.snapshot.claims = claimsOf(root);
   } catch (err) {
     return { lines: [(err as Error).message], code: 2 };
   }
 
   const report = drift(read.snapshot, config);
 
-  if (parsed.verb === 'apply' || parsed.verb === 'move') return write(parsed, root, io, config, read, report, notes);
+  if (['apply', 'move', 'release'].includes(parsed.verb)) return write(parsed, root, io, config, read, report, notes);
 
   if (parsed.verb === 'overview') return { lines: overviewLines(config, read, report, notes), code: 0 };
 
@@ -278,6 +318,7 @@ function write(parsed: Parsed, root: string, io: BoardIo, config: BoardConfig, r
 
   let moves: Drift[];
   let backward = false;
+  let release: string | undefined;
   if (parsed.verb === 'move') {
     const issue = Number(parsed.rest[0]!.replace('#', ''));
     const to = parsed.rest.slice(1).join(' ');
@@ -286,6 +327,11 @@ function write(parsed: Parsed, root: string, io: BoardIo, config: BoardConfig, r
     if (!read.statuses.includes(to)) {
       return { lines: [...head, `'${to}' is not a status on this project; it has: ${read.statuses.join(', ')}`], code: 2 };
     }
+    const env = io.env ?? process.env;
+    if (env.ONECREW_AGENT || env.CLAUDECODE || env.GEMINI_CLI) {
+      const lacks = missingEvidence(read.snapshot, found, config.statuses.find((s) => s.name === to)?.role);
+      if (lacks || parsed.force) return { lines: [...head, `#${issue} was not moved to ${to}: an agent's move needs ${lacks ?? 'its evidence, and --force is a person\'s'}.`], code: 2 };
+    }
     try {
       const made = manualMove(config, issue, found.status, to, parsed.force);
       moves = [made.move];
@@ -293,6 +339,18 @@ function write(parsed: Parsed, root: string, io: BoardIo, config: BoardConfig, r
     } catch (err) {
       return { lines: [...head, (err as Error).message], code: 2 };
     }
+  } else if (parsed.verb === 'release') {
+    const tag = parsed.rest[0]!;
+    const from = statusNamed(config, 'readyForStaging'), to = statusNamed(config, 'released');
+    if (!from || !to) return { lines: [...head, 'the mapping names no status for ready to release, or none for released, so a release moves nothing: onecrew board map'], code: 2 };
+    try {
+      const r = JSON.parse(io.gh(['release', 'view', tag, '--json', 'url,isDraft'])) as { url?: string; isDraft?: boolean };
+      if (r.isDraft || !r.url) return { lines: [...head, `the release ${tag} is still a draft, so nothing moves: publish it first.`], code: 2 };
+      release = r.url;
+    } catch (err) { return { lines: [...head, `there is no published release ${tag}, so nothing moves (${(err as Error).message.split('\n')[0]}).`], code: 2 }; }
+    const first = rankOf(config, from)!, last = rankOf(config, to)!;
+    moves = read.snapshot.issues.filter((i) => { const at = i.open && i.status ? rankOf(config, i.status) : undefined; return at !== undefined && at >= first && at < last; })
+      .map((i) => ({ issue: i.number, from: i.status!, to, event: 'released', why: `released in ${tag}`, addLabels: [], removeLabels: [] }));
   } else {
     moves = report.moves;
   }
@@ -337,6 +395,9 @@ function write(parsed: Parsed, root: string, io: BoardIo, config: BoardConfig, r
     return { lines: [...head, '', `${(err as Error).message}; nothing was written.`], code: 2 };
   }
   const done = written.filter((w) => !w.error);
+  if (release) for (const w of done) {
+    try { io.gh(['issue', 'close', String(w.issue), '--reason', 'completed', '--comment', `Released: ${release}`]); w.notes.push('closed'); } catch (err) { w.notes.push(`not closed: ${(err as Error).message.split('\n')[0]}`); }
+  }
   if (backward && done.length) audit(root, { issue: done[0]!.issue, from: done[0]!.from, to: done[0]!.to, project: config.project, forced: true });
   const lines = [...head, ''];
   for (const w of written) {
@@ -347,6 +408,50 @@ function write(parsed: Parsed, root: string, io: BoardIo, config: BoardConfig, r
   }
   lines.push('', `${done.length} of ${written.length} written.`);
   return { lines, code: done.length === written.length ? 0 : 1, changed: done.length > 0 };
+}
+
+/** `board templates`, `board template` and `board create`: a ready-made board, shown first and made with --yes. */
+function templateCommand(parsed: Parsed, root: string, io: BoardIo): Outcome {
+  if (parsed.verb === 'templates') {
+    if (parsed.json) return { lines: [JSON.stringify(TEMPLATES, null, 2)], code: 0 };
+    return { lines: [...TEMPLATES.flatMap((t) => [`${t.id.padEnd(12)} ${t.what}`, `${' '.repeat(13)}${t.statuses.map((s) => s.name).join(', ')}`]), '', 'a new board: onecrew board create <template> --owner <owner>; an existing one: onecrew board template <template>'], code: 0 };
+  }
+  const id = parsed.rest[0];
+  if (!id) return { lines: [`usage: onecrew board ${parsed.verb} <${TEMPLATES.map((t) => t.id).join('|')}|own>\n${BOARD_HELP}`], code: 2 };
+  const t = templateNamed(id, root);
+  if (parsed.json) return { lines: [JSON.stringify(t, null, 2)], code: 0 };
+
+  let project = parsed.project ?? readBoardConfig(root).config?.project;
+  const lines: string[] = [];
+  if (parsed.verb === 'create') {
+    if (!parsed.owner) return { lines: ['usage: onecrew board create <template> --owner <organization or person> [--title "..."] [--yes]'], code: 2 };
+    const title = parsed.title ?? `${t.id[0]!.toUpperCase()}${t.id.slice(1)} board`;
+    if (!parsed.yes) {
+      return { lines: [`a new project "${title}" for ${parsed.owner}, with:`, `  statuses: ${t.statuses.map((s) => s.name).join(', ')}`, `  fields: ${t.fields.map((f) => f.name).join(', ')}`, `  views: ${t.views.map((v) => v.name).join(', ')}`,
+        ...(t.labels.length ? [`  labels in this repository: ${t.labels.map((l) => l.name).join(', ')}`] : []), ...(t.milestones.length ? [`  milestones in this repository: ${t.milestones.join(', ')}`] : []), '', 'nothing was made. Run it again with --yes to make it.'], code: 0 };
+    }
+    project = createProject(io.gh, parsed.owner, title);
+    lines.push(`made project ${project.owner}/${project.number} "${title}"`);
+  }
+  if (!project) return { lines: ['which project? Pass --project <owner>/<number>, or make a new one: onecrew board create'], code: 2 };
+
+  const { steps, byHand } = plan(t, readLive(io.gh, project), project);
+  const mapped = existsSync(join(root, BOARD_FILE));
+  if (!steps.length && !byHand.length && mapped) return { lines: [...lines, `project ${project.owner}/${project.number} has everything the ${t.id} template names: nothing to change.`], code: 0 };
+  if (!parsed.yes) {
+    return { lines: [...lines, `project ${project.owner}/${project.number} against the ${t.id} template:`, ...steps.map((s) => `  would make ${s.what}`), ...byHand.map((b) => `  by hand: ${b}`), ...(mapped ? [] : [`  would write ${BOARD_FILE}`]), '', 'nothing was made. Run it again with --yes to make it.'], code: 0 };
+  }
+  const { done, failed } = applySteps(io.gh, steps);
+  lines.push(...done.map((d) => `  made ${d}`), ...failed.map((f) => `  not made: ${f}`), ...byHand.map((b) => `  by hand: ${b}`));
+  let changed = done.length > 0;
+  if (!mapped) {
+    // Only names the project really has are mapped; the rest are mapped once a person has added them.
+    const live = readStatuses(io.gh, project);
+    const known = t.statuses.filter((s) => live.includes(s.name));
+    if (known.length) { lines.push(`  wrote ${writeMapping(root, { project, statusField: 'Status' }, known)}`); changed = true; }
+  }
+  if (parsed.verb === 'create') lines.push('', "One thing GitHub lets only a person do: switch off the project's own workflows that set Status (Item closed and the like). onecrew board doctor names the ones that are on.");
+  return { lines, code: failed.length ? 1 : 0, changed };
 }
 
 const pad = (n: number) => (s: string) => s.padEnd(n);

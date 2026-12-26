@@ -27,7 +27,7 @@ export async function chatCommand(args: string[], root: string, out: (t: string)
     }
     const who = askerHere(root, o.api);
     if (args[0] === 'clear' && args.length === 1) { chat.clear(who); out('The conversation is cleared.'); return 0; }
-    if (args[0] === 'history' && args.length === 1) { for (const e of chat.view(who)) out(`> ${e.question}\n${e.answer ?? '(no answer yet)'}\n`); return 0; }
+    if (args[0] === 'history' && args.length === 1) { const past = chat.view(who); if (!past.length) out('Nothing asked yet: onecrew chat "<question>"'); for (const e of past) out(`> ${e.question}\n${e.answer ?? '(no answer yet)'}\n`); return 0; }
     const r = chat.ask(who, args.join(' '));
     await r.done;
     const e = chat.view(who).find((x) => x.id === r.id)!;

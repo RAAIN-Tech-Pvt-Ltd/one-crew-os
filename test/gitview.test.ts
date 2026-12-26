@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { branches, log, status } from '../src/core/git/git.ts';
-import { gitRows, gitSectionRows } from '../src/ui/gitview.ts';
+import { gitSectionRows } from '../src/ui/gitview.ts';
 
 const git = (root: string, ...a: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
 const text = (rows: { text: string }[]) => rows.map((r) => r.text).join('\n');
@@ -20,27 +20,26 @@ test('the Git overview shows the branch, the changes by state and the last commi
   writeFileSync(join(root, 'b.txt'), 'staged\n');
   git(root, 'add', 'b.txt');
   writeFileSync(join(root, 'c.txt'), 'new\n');
-  const out = text(gitRows({ status: status(root), branches: branches(root, null), commits: log(root, 5) }, 100, 40));
+  const out = text(gitSectionRows('changes', { status: status(root), branches: branches(root, null), commits: log(root, 5) }, 100));
   assert.match(out, /main {2}-> {2}no upstream {2}· {2}1 staged · 1 not staged · 1 untracked/);
   assert.match(out, /STATE +FILE +ACTIONS/);
   assert.match(out, /staged · added +b\.txt +view +unstage/);
   assert.match(out, /modified +a\.txt +view +stage/);
   assert.match(out, /untracked +c\.txt +stage/);
-  assert.match(out, /Latest commits\n[^\n]*COMMIT +DATE[^\n]*\n +[0-9a-f]{7,8} +\d{4}-\d{2}-\d{2} +t +first commit +show/);
+  assert.match(text(gitSectionRows('history', { status: status(root), branches: [], commits: log(root, 5) }, 100)), /COMMIT +DATE[^\n]*\n +[0-9a-f]{7,8} +\d{4}-\d{2}-\d{2} +t +first commit +show/);
 });
 
 test('a clean tree, a missing repository and a narrow, short screen are all drawn without losing the action line', () => {
   const clean = { branch: 'main', detached: false, head: 'abc', upstream: 'origin/main', ahead: 1, behind: 2, staged: [], unstaged: [], untracked: [], conflicted: [], operation: null, stashes: 0, clean: true };
-  const rows = gitRows({ status: clean, branches: [], commits: [] }, 30, 6);
-  assert.ok(rows.length <= 6);
-  assert.match(text(gitRows({ status: clean, branches: [], commits: [] }, 100, 40)), /1 ahead, 2 behind[\s\S]*Working tree clean[\s\S]*No commits yet/i);
-  assert.match(text(gitRows(null, 80, 10)), /not a git repository/);
+  const rows = gitSectionRows('changes', { status: clean, branches: [], commits: [] }, 30);
+  assert.match(text(gitSectionRows('changes', { status: clean, branches: [], commits: [] }, 100)), /1 ahead, 2 behind[\s\S]*Nothing has changed since the last commit/i);
+  assert.match(text(gitSectionRows('changes', null, 80)), /not a git repository/);
   assert.ok(rows.every((r) => r.text.length <= 30));
 });
 
 test('a repository operation in progress and conflicts are put first', () => {
   const s = { branch: 'main', detached: false, head: 'abc', upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [], untracked: [], conflicted: ['x.ts'], operation: 'merge' as const, stashes: 0, clean: false };
-  const out = text(gitRows({ status: s, branches: [], commits: [] }, 100, 40));
+  const out = text(gitSectionRows('changes', { status: s, branches: [], commits: [] }, 100));
   assert.ok(out.indexOf('merge is in progress') < out.indexOf('STATE'), 'before the files');
   assert.match(out, /1 in conflict[\s\S]*conflict +x\.ts +view +resolve/);
 });
@@ -76,6 +75,5 @@ test('the Pull requests tab puts checks, reviews, your issues and what changed i
 
   const first = text(gitSectionRows('pulls', { ...data, updatesFirst: true }, 140));
   assert.match(first, /Where your pull requests stand: 1/);
-  assert.match(text(gitRows(data, 140, 40)), /Open pull requests: 2 +· +1 failing checks +· +1 new since you last looked +· +1 issue\(s\) assigned to you/);
   assert.match(text(gitSectionRows('pulls', { ...data, issues: null, updates: null }, 140)), /Your issues: not shown/);
 });

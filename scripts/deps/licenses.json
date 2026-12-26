@@ -1,0 +1,51 @@
+{
+  "allowed": [
+    "MIT",
+    "ISC",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "BlueOak-1.0.0",
+    "CC0-1.0"
+  ],
+  "devOnly": [
+    "MPL-2.0"
+  ],
+  "devOnlyWhy": "lightningcss (MPL-2.0) is the CSS compiler inside Vite and Tailwind. It runs only while building the web app; its code is not shipped, only the CSS it writes.",
+  "why": {
+    "@radix-ui/react-dialog": "Accessible dialogs and side sheets in the web app (shadcn/ui).",
+    "@radix-ui/react-dropdown-menu": "Accessible menus in the web app (shadcn/ui).",
+    "@radix-ui/react-separator": "Separators in the web app (shadcn/ui).",
+    "@radix-ui/react-slot": "Lets a web app button render as a link (shadcn/ui).",
+    "@radix-ui/react-switch": "Accessible on/off switches in the web app (shadcn/ui).",
+    "@radix-ui/react-tabs": "Accessible tabs in the web app (shadcn/ui).",
+    "@radix-ui/react-tooltip": "Accessible tooltips in the web app (shadcn/ui).",
+    "@tailwindcss/vite": "Builds the web app's Tailwind styles.",
+    "@testing-library/react": "Renders the web app in its tests.",
+    "@types/node": "Node type definitions for the type check.",
+    "@types/pg": "Type definitions for the PostgreSQL storage adapter.",
+    "@types/react": "React type definitions for the web app's type check.",
+    "@types/react-dom": "React DOM type definitions for the web app's type check.",
+    "@vitejs/plugin-react": "Compiles the web app's React code.",
+    "@xterm/addon-fit": "Fits the terminal drawer's screen to its size in the web app.",
+    "@xterm/headless": "Runs the terminal screen model so the web terminal and the deck render the same cells.",
+    "@xterm/xterm": "The browser terminal that shows the deck in the local web.",
+    "class-variance-authority": "The variants of the web app's buttons and badges (shadcn/ui).",
+    "clsx": "Joins class names in the web app.",
+    "cmdk": "The web app's command palette (Ctrl K).",
+    "jsdom": "A browser document for the web app's tests.",
+    "lucide-react": "The web app's icons.",
+    "mongodb": "Driver for the MongoDB storage adapter.",
+    "node-pty": "Pseudo terminals for shell and agent tabs, which Node does not provide.",
+    "pg": "Driver for the PostgreSQL storage adapter.",
+    "react": "The web app's interface library, bundled into the built app.",
+    "react-dom": "Renders the web app in the browser, bundled into the built app.",
+    "sonner": "The web app's notices after an action.",
+    "tailwind-merge": "Resolves conflicting Tailwind classes in the web app.",
+    "tailwindcss": "The web app's styles.",
+    "typescript": "The type check.",
+    "vite": "Builds the web app.",
+    "vitest": "Runs the web app's tests."
+  }
+}

@@ -32,6 +32,15 @@ function firstAsked(store: PaneStore, id: string): string {
   return line ?? '';
 }
 
+/** Of the conversations found in a program: not the ones started here, nor deleted ones; one opened here stays. */
+export function heldOutside(store: PaneStore, found: readonly Outside[]): Outside[] {
+  const sessions = store.list();
+  const opened = new Set(sessions.flatMap((s) => (s.adopted ? [s.adopted] : [])));
+  const ours = new Set(sessions.flatMap((s) => (s.adopted ? (s.ids ?? []).filter((id) => id !== s.adopted) : [...(s.ids ?? []), ...(s.resume ? [s.resume] : [])])));
+  const gone = new Set(store.deleted());
+  return found.filter((o) => !gone.has(o.id) && (opened.has(o.id) || !ours.has(o.id)));
+}
+
 export function listChats(store: PaneStore, outside: ReadonlyMap<string, { provider: PaneProvider; list: readonly Outside[] }>): Chat[] {
   const project = (dir?: string) => basename(resolve(dir ?? store.root));
   const sessions = store.list();

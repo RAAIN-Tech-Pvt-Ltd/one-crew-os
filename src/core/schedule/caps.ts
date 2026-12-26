@@ -14,7 +14,11 @@ const PACKS = /^automation-pack:(\d{1,4})$/;
 
 /** How many automations may run on the platform. A lapsed or invalid license adds nothing; offline grace still counts. */
 export function platformCap(check: LicenseCheck | undefined): number {
-  const ent = check && (check.state === 'valid' || check.state === 'grace') ? check.claims?.ent ?? [] : [];
+  return capOf(check && (check.state === 'valid' || check.state === 'grace') ? check.claims?.ent ?? [] : []);
+}
+
+/** The same, from what an account may use, which is how the platform itself knows it. */
+export function capOf(ent: readonly string[]): number {
   const packs = ent.reduce((n, e) => n + Number(PACKS.exec(e)?.[1] ?? 0), 0);
   return Math.max(PLATFORM_AUTOMATIONS, ...ent.map((e) => Number(INCLUDED.exec(e)?.[1] ?? 0))) + packs * PACK_SIZE;
 }

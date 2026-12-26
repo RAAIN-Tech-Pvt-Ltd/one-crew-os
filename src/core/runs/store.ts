@@ -34,6 +34,8 @@ export interface RunRecord {
   provider: string;
   account: string;
   model?: string;
+  /** The folder the agent worked in. */
+  dir?: string;
   request: string;
   /** The kind of work, what decided it (a person, the work, the rules, a small model or nothing) and how sure that is. */
   kind?: TaskKind;
@@ -102,7 +104,9 @@ export function alive(pid: number | undefined): boolean {
 export class RunStore {
   readonly dir: string;
   readonly workspace: string;
+  readonly root: string;
   constructor(root: string, home: string = dataHome()) {
+    this.root = root;
     const paths = workspacePaths(root, home);
     this.dir = join(paths.dir, 'agent-runs');
     this.workspace = paths.id;
@@ -110,11 +114,11 @@ export class RunStore {
 
   private folder(id: string): string { return join(this.dir, id); }
 
-  create(o: { session: string; job?: string; provider: string; account: string; model?: string; request: string; pid?: number; rules?: string[]; decided?: KindDecision }): RunRecord {
+  create(o: { session: string; job?: string; provider: string; account: string; model?: string; dir?: string; request: string; pid?: number; rules?: string[]; decided?: KindDecision }): RunRecord {
     const id = `r-${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
     const now = Date.now();
     const rec: RunRecord = {
-      id, session: o.session, ...(o.job ? { job: o.job } : {}), provider: o.provider, account: o.account, ...(o.model ? { model: o.model } : {}), request: safe(o.request), ...(o.decided ? { kind: o.decided.kind, kindSource: o.decided.source, kindConfidence: o.decided.confidence } : {}),
+      id, session: o.session, ...(o.job ? { job: o.job } : {}), provider: o.provider, account: o.account, ...(o.model ? { model: o.model } : {}), ...(o.dir ? { dir: o.dir } : {}), request: safe(o.request), ...(o.decided ? { kind: o.decided.kind, kindSource: o.decided.source, kindConfidence: o.decided.confidence } : {}),
       state: 'CREATED', activity: 'created', workspace: this.workspace, startedAt: now, updatedAt: now, ...(o.pid ? { pid: o.pid } : {}), ...(o.rules?.length ? { rules: o.rules } : {}),
       toolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, inspected: [], modified: [], commands: [], approvals: [], errors: [], tests: [], seq: 0,
     };

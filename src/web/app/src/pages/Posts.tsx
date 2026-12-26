@@ -10,6 +10,7 @@ import { Card } from '../components/ui/card.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog.tsx';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
 import { EmptyState, Loader, Notice, PageHeader, perform } from '../components/app.tsx';
+import { Listed } from '../components/list.tsx';
 import { FormAction } from '../components/forms.tsx';
 import { at, PostDetail, STATES, type PostView } from './PostDetail.tsx';
 
@@ -43,14 +44,14 @@ function Calendar({ entries, now, onOpen }: { entries: Entry[]; now: number; onO
     <Card className="overflow-hidden">
       <div className="flex items-center gap-2 border-b p-3"><h2 className="px-2 font-medium" aria-live="polite">{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
         <Button size="sm" variant="ghost" className="ml-auto" aria-label="Earlier month" onClick={() => move(-1)}><ChevronLeft /></Button><Button size="sm" variant="ghost" aria-label="Later month" onClick={() => move(1)}><ChevronRight /></Button></div>
-      <table className="hidden w-full table-fixed md:table"><thead><tr>{grid[0]!.map((d) => <th key={d.getDay()} scope="col" className="border-b px-2 py-2 text-left text-xs font-medium text-muted-foreground">{d.toLocaleDateString(undefined, { weekday: 'short' })}</th>)}</tr></thead>
+      <table className="hidden w-full table-fixed @2xl:table"><thead><tr>{grid[0]!.map((d) => <th key={d.getDay()} scope="col" className="border-b px-2 py-2 text-left text-xs font-medium text-muted-foreground">{d.toLocaleDateString(undefined, { weekday: 'short' })}</th>)}</tr></thead>
         <tbody>{grid.map((w) => <tr key={w[0]!.getTime()}>{w.map((d) => (
           <td key={d.getTime()} className={cn('h-28 border-b border-r p-1.5 align-top last:border-r-0', d.getMonth() !== month.getMonth() && 'bg-muted/30 text-muted-foreground')}>
             <time dateTime={d.toISOString().slice(0, 10)} className={cn('mb-1 inline-grid size-6 place-items-center rounded-full text-xs', dayOf(d.getTime()) === dayOf(now) && 'bg-primary font-medium text-primary-foreground')}>{d.getDate()}</time>
             <div className="grid gap-1">{(byDay.get(dayOf(d.getTime())) ?? []).map((e, i) => <Pill key={i} e={e} onOpen={onOpen} />)}</div>
           </td>))}</tr>)}</tbody></table>
       {/* A month does not fit a phone, so there it is a list of the days that have something. */}
-      <ul className="divide-y md:hidden" aria-label="Posts this month">{inMonth.length ? inMonth.map((e, i) => <li key={i} className="grid gap-1 p-3"><span className="text-xs text-muted-foreground">{new Date(e.when).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span><Pill e={e} onOpen={onOpen} /></li>) : <li className="p-6 text-center text-sm text-muted-foreground">Nothing this month</li>}</ul>
+      <ul className="divide-y @2xl:hidden" aria-label="Posts this month">{inMonth.length ? inMonth.map((e, i) => <li key={i} className="grid gap-1 p-3"><span className="text-xs text-muted-foreground">{new Date(e.when).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span><Pill e={e} onOpen={onOpen} /></li>) : <li className="p-6 text-center text-sm text-muted-foreground">Nothing this month</li>}</ul>
     </Card>
   );
 }
@@ -74,13 +75,13 @@ function Plans({ d, plans, onChanged }: { d: Data; plans: Plan[]; onChanged: () 
   const [drop, setDrop] = useState<Plan | null>(null);
   if (!plans.length) return <Card><EmptyState icon={CalendarDays} title="No plan yet" action={<PlanPosts d={d} onDone={onChanged} />}>Say once what to post about, where and when.</EmptyState></Card>;
   return (
-    <><ul aria-label="Plans" className="grid gap-4 lg:grid-cols-2">{plans.map((p) => (
+    <><Listed items={plans} text={(p) => `${p.topic} ${p.accounts.join(' ')} ${p.owner ?? ''}`} label="plans" size={12} loose>{(shown) => <ul aria-label="Plans" className="grid gap-4 @3xl:grid-cols-2">{shown.map((p) => (
       <li key={p.id}><Card className="grid h-full content-start gap-3 p-5">
         <div className="flex items-start gap-2"><h3 className="font-medium leading-snug">{p.topic}</h3><Badge className="ml-auto" variant={p.paused ? 'secondary' : 'success'}>{p.paused ? 'Paused' : 'On'}</Badge></div>
         <p className="text-sm text-muted-foreground">{p.accounts.join(', ')}</p>
         <p className="text-sm text-muted-foreground">{p.at}{p.ahead[0] ? `. Next: ${at(p.ahead[0])}` : p.paused ? '' : '. No date left'}{p.owner ? `. Owned by ${p.owner}` : ''}</p>
         <div className="mt-auto flex gap-2"><Button size="sm" variant="outline" onClick={() => void perform(() => act('social-plan-pause', { id: p.id, on: !p.paused }), onChanged)}>{p.paused ? <Play /> : <Pause />}{p.paused ? 'Turn on' : 'Pause'}</Button><Button size="sm" variant="ghost" onClick={() => setDrop(p)}>Remove</Button></div>
-      </Card></li>))}</ul>
+      </Card></li>))}</ul>}</Listed>
       {drop ? <Dialog open onOpenChange={(o) => { if (!o) setDrop(null); }}><DialogContent><DialogHeader><DialogTitle>Remove this plan?</DialogTitle><DialogDescription>No new posts are made for "{drop.topic}". Posts already made from it stay.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setDrop(null)}>Cancel</Button><Button variant="destructive" onClick={async () => { if (await perform(() => act('social-plan-remove', { id: drop.id, confirm: true }), onChanged)) setDrop(null); }}>Remove</Button></DialogFooter></DialogContent></Dialog> : null}</>
   );
 }
@@ -106,9 +107,9 @@ export function PostsPage() {
         const entries: Entry[] = [...d.posts.map((p) => ({ when: p.slot, topic: p.topic, post: p, plan: p.plan })), ...d.plans.flatMap((p) => p.ahead.map((when) => ({ when, topic: p.topic, plan: p.id })))].sort((a, b) => a.when - b.when);
         if (!entries.length) return <Card><EmptyState icon={Megaphone} title="No posts yet" action={<PlanPosts d={d} onDone={data.reload} />}>Plan one, and it is written from your own documents a day before its time.</EmptyState></Card>;
         if (view === 'calendar') return <Calendar entries={entries} now={d.now} onOpen={(id) => setQuery('post', id)} />;
-        return <Card className="overflow-hidden"><ul aria-label="Posts" className="divide-y">{[...d.posts].sort((a, b) => b.slot - a.slot).map((p) => (
+        return <Card className="overflow-hidden"><Listed items={[...d.posts].sort((a, b) => b.slot - a.slot)} text={(p) => `${p.topic} ${p.accounts.join(' ')} ${STATES[p.state]?.name ?? p.state}`} label="posts" filter={{ label: 'State', of: (p) => p.state, name: (s) => STATES[s as PostView['state']]?.name ?? s }}>{(shown) => <ul aria-label="Posts" className="divide-y">{shown.map((p) => (
           <li key={p.id}><button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => setQuery('post', p.id)}>
-            <Badge variant={STATES[p.state]?.tone ?? 'secondary'}>{STATES[p.state]?.name ?? p.state}</Badge><span className="font-medium">{p.topic}</span><span className="text-sm text-muted-foreground sm:ml-auto">{p.accounts.join(', ')}</span><time className="text-sm text-muted-foreground">{at(p.slot)}</time></button></li>))}</ul></Card>;
+            <Badge variant={STATES[p.state]?.tone ?? 'secondary'}>{STATES[p.state]?.name ?? p.state}</Badge><span className="font-medium">{p.topic}</span><span className="text-sm text-muted-foreground sm:ml-auto">{p.accounts.join(', ')}</span><time className="text-sm text-muted-foreground">{at(p.slot)}</time></button></li>))}</ul>}</Listed></Card>;
       }}</Loader>
     </>
   );

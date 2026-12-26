@@ -13,7 +13,7 @@ onecrew runs on your machine. **Your code, notes, transcripts and settings are n
 | Reads | your repositories and the output of git and your own tools, to show status and run checks |
 | Writes in your repositories | only files you chose in setup (rules, docs, hooks, the work map) and files you ask a command to create |
 | Writes elsewhere | its own settings, logs and process records in its data folder |
-| Talks to the network | only when **you** run a command that does: `gh` for GitHub, your package manager's audit, your own scripts |
+| Talks to the network | when **you** run a command that does: `gh` for GitHub, your package manager's audit, your own scripts. Once a day it reads the public list of releases, with nothing about you in the request: [turn it off](updating.md#the-daily-check) |
 
 ## Secrets
 

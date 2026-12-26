@@ -32,6 +32,8 @@ export interface FormActionProps {
   label: ReactNode;
   title: string;
   description?: ReactNode;
+  /** What to do elsewhere first, step by step, above the fields. */
+  steps?: readonly ReactNode[];
   submit: string;
   fields: readonly FormField[];
   onDone?: (reply: Reply) => void;
@@ -50,6 +52,7 @@ function startOf(f: FormField): Values[string] {
 const filled = (v: Values[string] | undefined): boolean => (typeof v === 'string' ? v.trim() !== '' : Array.isArray(v) ? v.length > 0 : v === true);
 
 function Control({ f, id, value, set }: { f: FormField; id: string; value: Values[string]; set: (v: Values[string]) => void }) {
+  const [find, setFind] = useState('');
   if (f.kind === 'check') {
     return (
       <label className="flex items-start gap-2 text-sm">
@@ -59,11 +62,12 @@ function Control({ f, id, value, set }: { f: FormField; id: string; value: Value
     );
   }
   if (f.kind === 'checks') {
-    const on = value as string[];
+    const on = value as string[], long = (f.options?.length ?? 0) > 8;
     return (
       <fieldset>
         <legend className="mb-2 text-sm font-medium">{f.label}</legend>
-        <div className="grid max-h-40 gap-1.5 overflow-y-auto">{f.options?.map(optionOf).map((o) => (
+        {long ? <Input type="search" className="mb-2" placeholder="Search" aria-label={`Search ${f.label}`} value={find} onChange={(e) => setFind(e.target.value)} /> : null}
+        <div className="relative grid max-h-52 gap-1.5 overflow-y-auto">{f.options?.map(optionOf).filter((o) => !find || o.label.toLowerCase().includes(find.toLowerCase())).map((o) => (
           <label key={o.value} className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="size-4 accent-primary" checked={on.includes(o.value)} onChange={(e) => set(e.target.checked ? [...on, o.value] : on.filter((x) => x !== o.value))} />{o.label}
           </label>))}</div>
@@ -113,6 +117,7 @@ function FormDialog({ p, onClose }: { p: FormActionProps; onClose: () => void })
           <DialogFooter><Button onClick={close}>Close</Button></DialogFooter>
         </> : (
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void submit(); }}>
+            {form.steps ? <ol className="list-decimal space-y-2 pl-5 text-sm [&_a]:underline">{form.steps.map((s, i) => <li key={i}>{s}</li>)}</ol> : null}
             {shown.map((f) => <Control key={f.name} f={f} id={`${base}-${f.name}`} value={values[f.name]!} set={(v) => setValues((all) => ({ ...all, [f.name]: v }))} />)}
             {error ? <p role="alert" className="whitespace-pre-wrap break-words rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
             <DialogFooter>

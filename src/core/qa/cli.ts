@@ -1,6 +1,9 @@
 /** `onecrew qa`: test cases in plain words, and the runs that carry them out. */
 import { join } from 'node:path';
-import type { Ask } from '../agentops/ask.ts';
+import { linkedIssues } from '../board/reconcile.ts';
+import { addNote, RoleStore } from '../roles/store.ts';
+import { QA_ROLE } from './propose.ts';
+import { askModel, type Ask } from '../agentops/ask.ts';
 import { AgentOpsStore } from '../agentops/store.ts';
 import { originRepo } from '../hub/report.ts';
 import { dataHome } from '../paths.ts';
@@ -12,25 +15,43 @@ import { CASE_SCHEMA, caseText, pick, readCases, TARGETS, type Case, type Target
 import { acceptDraft, dropDraft, readDrafts, type Draft } from './plan.ts';
 import { draftCases, noRoutes } from './draft.ts';
 import { openTrace } from './trace.ts';
-import { startRun } from './start.ts';
+import { startPull, startRun } from './start.ts';
 import { taskAgent, type Agent } from './agent.ts';
 import { runCases, type RunDeps } from './run.ts';
 import { checkedUpTo, fixesSince, postFix } from './findings.ts';
 import { QaRuns, summary, type CaseRun } from './runs.ts';
+import { needsTest, openPulls, pullRecords, readPull, testPull, type Pull } from './pull.ts';
+import { writeWorkflow } from './ci.ts';
+import { autopilot, setAutopilot } from './auto.ts';
+import { afterPull, rework, type ReworkRunner } from './rework.ts';
+import { follow, MOMENTS, setFlow, type Moment } from './flow.ts';
+import { ghIn, type Gh } from '../git/github.ts';
+import { VERSION } from '../daemon/supervisor.ts';
 import { installWebTools, missingForWeb, WEB_TOOLS } from './tools.ts';
 import { prepare, type PrepareIO } from './prepare.ts';
 import { routesIn } from './routes.ts';
 import { selected } from '../devices.ts';
 import { missingForPhone } from './phone.ts';
-import { inEnvironment, qaSettings } from './settings.ts';
+import { flowOf, inEnvironment, qaSettings } from './settings.ts';
 
 export const QA_HELP = `onecrew qa cases [<case>|tag:<tag>|issue:<n>|module:<path>]   the test cases of this repository, in qa/cases; one is shown whole
 onecrew qa plan --from <file.md>    draft cases from a requirements or manual test document
+onecrew qa plan --prompt "<what to test>" [--run]    cases from your own words; --run carries them out at once
 onecrew qa plan --issue <n> [--repo <owner/name>]   a case from an issue: its acceptance criteria, and a bug's steps to reproduce
 onecrew qa plan --module <path> [--pick 1,3|all]    the pages or screens of a part of the app; a case for the ones you pick
       --target ${TARGETS.join('|')}   what the cases run on, web when not said
 onecrew qa plan list | show <D-n> | accept <D-n> [<case> ...] | reject <D-n>   nothing is written to the repository before you accept it
 onecrew qa run <case>|tag:<tag>|issue:<n>|module:<path>|all [--on <environment>] [--headed] [--fresh] [--background]   carry the cases out, each in a browser of its own or on the phone chosen with onecrew devices select; --on runs them on an environment such as staging instead of this computer's app (onecrew release env), --headed shows its window, --fresh asks an agent for every step instead of repeating the saved script, --background goes on without you and tells you in the Inbox
+onecrew qa run draft:<D-n>          carry out drafted cases without saving them to the repository
+onecrew qa pr <n> [--on <environment>] [--post] [--fork] [--background]   test a pull request by itself: the cases of its issues, of the parts it touches and tagged smoke, and new ones from its acceptance criteria or test plan; --post says the result on the pull request, on its issues and as a check on the commit
+onecrew qa pr --open [--post]       test every open pull request with a commit that is not tested yet; a schedule does this for you
+onecrew qa pr list                  each pull request tested here and how it ended
+onecrew qa rework <n> [--post]      let an agent fix what failed on the branch of a pull request, and test it again
+onecrew qa flow                     what follows a test: board column, labels, review and who does the rework
+onecrew qa flow started|passed|failed [--status <column>] [--add-label <a,b>] [--remove-label <a,b>] [--review] | --clear   change it; --review asks for changes after a failure and approves after a pass
+onecrew qa flow rework --by agent|person [--no-ask] [--rounds 2]   an agent reworks a failed pull request; it asks in the Inbox first unless --no-ask is given
+onecrew qa auto on|off [--every 15m]   test every pull request by itself on this computer
+onecrew qa ci [--force]             write the GitHub Actions workflow that does the same without a computer of yours
 onecrew qa verify [--since <commit>] [--post]   run the cases of the issues that new commits refer to; --post says the result on each issue
 onecrew qa runs                     the latest runs
 onecrew qa show <Q-id> [<case>]     what each step showed, what was checked and where the evidence is
@@ -40,7 +61,7 @@ onecrew qa setup [--yes]            what a run needs on this computer; --yes ins
 onecrew qa ready [<project>]        whether a project's app, services and test accounts are ready, as .onecrew/qa.json describes them
 onecrew qa schema                   the JSON schema of a case, for your editor`;
 
-export interface QaIO { out: (t: string) => void; services?: ServiceControl; env?: NodeJS.ProcessEnv; now?: () => number; home?: string; api?: GitHubApi; /** Replaced in tests; the model set for the kind \`test\` otherwise. */ ask?: Ask; agent?: Agent; /** Opens a program for the person, such as the trace viewer. */ open?: (cmd: string, args: string[]) => void }
+export interface QaIO { out: (t: string) => void; services?: ServiceControl; env?: NodeJS.ProcessEnv; now?: () => number; home?: string; api?: GitHubApi; /** Replaced in tests; the model set for the kind \`test\` otherwise. */ ask?: Ask; agent?: Agent; /** Replaced in tests. */ rework?: ReworkRunner; gh?: Gh; /** Opens a program for the person, such as the trace viewer. */ open?: (cmd: string, args: string[]) => void }
 
 /** What a run needs to get a project of this workspace ready. */
 export function preparing(root: string, io: Pick<QaIO, 'out' | 'services' | 'env'>): PrepareIO {
@@ -81,30 +102,107 @@ async function planCommand(root: string, f: ReturnType<typeof parseFlags>, rest:
   if (!TARGETS.includes(target)) throw new Error(`--target is one of ${TARGETS.join(', ')}`);
   const module = f.one('module');
   // With no pages named, the command lists them and drafts nothing.
-  if (!f.has('from') && !f.has('issue') && module !== undefined && !f.one('pick')) {
+  if (!f.has('from') && !f.has('issue') && !f.has('prompt') && module !== undefined && !f.one('pick')) {
     const routes = routesIn(root, module);
     if (!routes.length) { out(noRoutes(module)); return 1; }
     out([...routes.map((r, i) => `${String(i + 1).padStart(3)}  ${r.path}  ${r.file}`), '', `onecrew qa plan --module ${module} --pick 1,3 drafts a case for the ones you name, --pick all for every one.`].join('\n'));
     return 0;
   }
   const draft = await draftCases(root, {
-    ...(f.has('from') ? { from: f.one('from')! } : f.has('issue') ? { issue: Number(f.one('issue')) } : module !== undefined ? { module, pick: f.one('pick')! } : {}),
+    ...(f.has('prompt') ? { prompt: f.one('prompt')! } : f.has('from') ? { from: f.one('from')! } : f.has('issue') ? { issue: Number(f.one('issue')) } : module !== undefined ? { module, pick: f.one('pick')! } : {}),
     ...(f.one('repo') ? { repo: f.one('repo')! } : {}), target,
   }, { now, ...(home ? { home } : {}), ...(io.api ? { api: io.api } : {}), ...(io.ask ? { ask: io.ask } : {}) });
+  if (f.has('run')) { out(`${draft.id}: ${draft.cases.length} ${draft.cases.length === 1 ? 'case' : 'cases'} written`); return qaCommand(['run', `draft:${draft.id}`, ...(f.one('on') ? ['--on', f.one('on')!] : []), ...(f.has('background') ? ['--background'] : [])], root, io); }
   out(draftLines(draft).join('\n'));
   return 0;
+}
+
+/** Tests one pull request, or every open one that still needs it. */
+async function pullCommand(root: string, f: ReturnType<typeof parseFlags>, rest: string[], io: QaIO): Promise<number> {
+  const { out, home } = io, api = io.api ?? ghApi, repo = f.one('repo') ?? originRepo(root), now = io.now ?? Date.now;
+  if (rest[0] === 'list') {
+    const all = pullRecords(root, home);
+    out(f.has('json') ? JSON.stringify(all, null, 2) : all.length ? all.map((r) => `#${r.number}  ${r.outcome}  ${r.sha.slice(0, 9)}  ${r.title}${r.said ? `\n  ${r.said}` : ''}${r.run ? `  (onecrew qa show ${r.run})` : ''}`).join('\n') : 'No pull request was tested here yet.');
+    return 0;
+  }
+  if (!repo) throw new Error('this repository has no GitHub remote; name one with --repo <owner/name>');
+  const again = rest[0] === 'rework', n = Number(rest[again ? 1 : 0]?.replace(/^#/, ''));
+  if ((again || !f.has('open')) && !(Number.isInteger(n) && n > 0)) throw new Error('name a pull request by its number, or --open for every open one');
+  const on = f.one('on') === 'local' ? undefined : f.one('on');
+  if (on) inEnvironment(qaSettings(root), on);
+  if (f.has('background') && !f.has('open')) { await startPull(root, n, [...(on ? ['--on', on] : []), ...(f.has('post') ? ['--post'] : []), ...(f.has('fork') ? ['--fork'] : []), ...(f.one('repo') ? ['--repo', repo] : [])], io); out(`#${n} is tested in the background; the result comes to the Inbox${f.has('post') ? ' and on the pull request' : ''}.`); return 0; }
+  let pulls: Pull[];
+  if (f.has('open') && !again) {
+    const known = pullRecords(root, home);
+    pulls = openPulls(api, repo).filter((p) => !p.draft && !p.fork && needsTest(api, repo, p, known.find((x) => x.number === p.number), now()));
+    if (!pulls.length) { out('Every open pull request is tested at its newest commit.'); return 0; }
+  } else pulls = [readPull(api, repo, n)];
+  const ask = io.ask ?? askModel(root, new AgentOpsStore(join(home ?? dataHome(), 'agentops')), { kind: 'test', itemId: 'qa:pull', title: 'Write test cases for a pull request' });
+  let worst = 0;
+  const flow = flowOf(qaSettings(root)), post = f.has('post'), gh = io.gh ?? ghIn(root, repo);
+  // One after the other: each brings up its own copy of the app at the same address.
+  for (let i = 0; i < pulls.length; i++) {
+    let p = pulls[i]!;
+    if (rest[0] === 'rework') {
+      out(`#${p.number}: an agent works on ${p.branch}`);
+      const w = await rework(root, p, { ...(home ? { home } : {}), now: now(), ...(io.rework ? { run: io.rework } : {}) });
+      out(w.pushed ? `#${p.number}: ${w.said}` : `#${p.number}: nothing was pushed: ${w.said}`);
+      if (!w.pushed) { addNote(new RoleStore(root, home), QA_ROLE.name, `Pull request #${p.number} needs a person`, [`The agent could not finish the rework: ${w.said}`.slice(0, 480), p.url], now()); return 2; }
+      p = readPull(api, repo, p.number);
+    }
+    if (post) for (const l of follow({ gh, api, root, repo }, flow, 'started', p, linkedIssues(`${p.title}\n${p.body}`), 'onecrew QA started')) out(`  ${l}`);
+    const r = await testPull(root, p, { repo, api, ask, deps: { ...running(root, io), repo, ...(io.env?.ONECREW_SCHEDULED || process.env.ONECREW_SCHEDULED ? { unwatched: true } : {}) }, ...(on ? { on } : {}), ...(TARGETS.includes(f.one('target') as Target) ? { target: f.one('target') as Target } : {}), ...(post ? { post: true } : {}), ...(f.has('fork') ? { fork: true } : {}) });
+    if (f.has('json')) out(JSON.stringify({ number: p.number, sha: p.sha, outcome: r.outcome, said: r.said, run: r.run?.id, notes: r.notes }));
+    else out(`#${p.number} ${r.outcome === 'nothing' ? 'has nothing to test' : r.outcome === 'blocked' ? 'could not be tested' : r.outcome}: ${r.said}${r.run ? `. onecrew qa show ${r.run.id} has the evidence.` : ''}${r.draft ? ` onecrew qa plan accept ${r.draft} keeps the ${r.made.length} new ${r.made.length === 1 ? 'case' : 'cases'}.` : ''}`);
+    const then = afterPull(root, r, flow, { api, repo, now: now(), gh, ...(home ? { home } : {}), ...(post ? { post: true } : {}) });
+    if (!f.has('json')) for (const l of then.said) out(`  ${l}`);
+    // The next round starts at once, on the commit that was just tested.
+    if (then.next === 'rework') { const code = await pullCommand(root, f, ['rework', String(p.number)], io); worst = Math.max(worst, code); continue; }
+    worst = Math.max(worst, r.outcome === 'failed' ? 1 : r.outcome === 'blocked' ? 2 : 0);
+  }
+  return worst;
 }
 
 export async function qaCommand(args: string[], root: string, io: QaIO): Promise<number> {
   const { out } = io;
   try {
-    const f = parseFlags(args, ['json', 'yes', 'headed', 'fresh', 'post', 'background']);
+    const f = parseFlags(args, ['json', 'yes', 'headed', 'fresh', 'post', 'background', 'open', 'fork', 'run', 'force', 'review', 'clear', 'no-ask']);
     const [sub = 'help', ...rest] = f.pos;
     if (sub === 'help') { out(QA_HELP); return args.length ? 0 : 2; }
     if (sub === 'schema') { out(JSON.stringify(CASE_SCHEMA, null, 2)); return 0; }
     const runs = new QaRuns(root, io.home);
+    if (sub === 'pr') return await pullCommand(root, f, rest, io);
+    if (sub === 'rework') return await pullCommand(root, f, ['rework', ...rest], io);
+    if (sub === 'flow') {
+      const list = (n: string): string[] => (f.one(n) ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      const [part] = rest;
+      if (part === 'rework') setFlow(root, 'rework', f.has('clear') ? null : { by: f.one('by') ?? 'agent', ask: !f.has('no-ask'), rounds: Number(f.one('rounds') ?? 2) });
+      else if (part) {
+        if (!(MOMENTS as readonly string[]).includes(part)) throw new Error(`name one of ${MOMENTS.join(', ')} or rework`);
+        const add = list('add-label'), remove = list('remove-label');
+        setFlow(root, part as Moment, f.has('clear') ? null : { ...(f.one('status') ? { status: f.one('status') } : {}), ...(add.length ? { addLabels: add } : {}), ...(remove.length ? { removeLabels: remove } : {}), ...(f.has('review') ? { review: part === 'passed' ? 'approve' : 'request-changes' } : {}) });
+      }
+      const now = flowOf(qaSettings(root));
+      if (f.has('json')) { out(JSON.stringify(now, null, 2)); return 0; }
+      for (const m of MOMENTS) { const v = now[m]; out(`${m}: ${v ? [v.status ? `column ${v.status}` : '', v.addLabels?.length ? `add ${v.addLabels.join(', ')}` : '', v.removeLabels?.length ? `remove ${v.removeLabels.join(', ')}` : '', v.review === 'approve' ? 'approve the pull request' : v.review ? 'ask for changes' : ''].filter(Boolean).join('; ') : 'the board and the labels stay as they are'}`); }
+      out(`rework: ${now.rework.by === 'person' ? 'by a person' : `by an agent, up to ${now.rework.rounds} times${now.rework.ask ? ', after you say yes in the Inbox' : ', without asking'}`}`);
+      return 0;
+    }
+    if (sub === 'auto') {
+      if (rest[0] === 'on' || rest[0] === 'off') { out(setAutopilot(root, rest[0] === 'on', f.one('every') ?? '15m')); return 0; }
+      const a = autopilot(root);
+      out(a ? `On: every open pull request is tested ${a.at}${a.paused ? ', and it is paused' : ''}. onecrew qa auto off ends it.` : 'Off. onecrew qa auto on tests every open pull request by itself.');
+      return 0;
+    }
+    if (sub === 'ci') {
+      const w = writeWorkflow(root, qaSettings(root), VERSION, f.has('force'));
+      out(w.written ? `Wrote ${w.file}. Add these repository secrets on GitHub, then commit it: ${w.secrets.join(', ')}.` : `${w.file} is there and was changed by hand, so it is left as it is; --force writes it again.`);
+      return w.written ? 0 : 1;
+    }
     if (sub === 'run') {
       const { cases, wrong } = readCases(root);
+      // Drafted cases can be tried before anybody saves them.
+      for (const w of rest) if (w.startsWith('draft:')) { const d = readDrafts(root, io.home).drafts.find((x) => x.id === w.slice(6)); if (!d) throw new Error(`there is no draft ${w.slice(6)}`); cases.push(...d.cases.map((c) => ({ ...c, source: w }))); }
       for (const w of wrong) out(`! ${w.file}: ${w.errors.join('; ')}`);
       if (!rest.length) throw new Error('name a case, tag:<tag>, issue:<n>, module:<path> or all');
       const what = rest.join(' '), picked = [...new Set(rest.flatMap((w) => pick(cases, w)))];

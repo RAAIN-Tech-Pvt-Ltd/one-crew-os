@@ -9,11 +9,11 @@
  * Turning it on or off is a company owner's or a system administrator's, and they must prove who they are to do it, so
  * nobody turns it on without a sign-in that works, and nobody turns it off by typing someone else's id.
  */
-import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { signedInEmployee } from './github-org.ts';
 import { hasRegistry } from './people.ts';
 import type { GitHubApi } from '../roles/github.ts';
+import { companyRecord } from './home.ts';
 
 export interface SignInChange { required: boolean; by: string; at: string }
 export interface SignInSetting { version: 1; required: boolean; history: SignInChange[] }
@@ -21,10 +21,10 @@ export interface SignInSetting { version: 1; required: boolean; history: SignInC
 /** The profiles that may change the setting. */
 export const SIGN_IN_OWNERS = ['company_owner', 'system_administrator'] as const;
 
-const file = (root: string): string => join(root, '.onecrew', 'company', 'sign-in.json');
+const file = (root: string): string => companyRecord(root, 'sign-in.json');
 
 export function signInSetting(root: string): SignInSetting {
-  const s = readJson<Partial<SignInSetting> | null>(file(root), null);
+  const s = readRecord<Partial<SignInSetting> | null>(file(root), null);
   if (s === null) return { version: 1, required: false, history: [] };
   if (s.version !== 1 || typeof s.required !== 'boolean') throw new Error(`${file(root)} is not a sign-in setting: expected {"version": 1, "required": true|false}. It is read as required until it is fixed.`);
   return { version: 1, required: s.required, history: Array.isArray(s.history) ? s.history : [] };

@@ -5,6 +5,7 @@ import { apply, diff, list, planAdd, planFix, show, test, validate, type Change 
 import { loadedBy, ruleDocuments } from './rule-documents.ts';
 import { applySync, planSync, serviceFolder } from './company-rules.ts';
 import { applyText, instructionFiles, planInstructionAdd, planInstructionRemove, textDiff } from './instructions.ts';
+import { companyHome } from '../company/home.ts';
 
 export const GOVERNANCE_WORDS = ['list', 'show', 'validate', 'test', 'add', 'fix', 'files', 'instruction', 'sync'];
 
@@ -45,14 +46,14 @@ function change(io: GovIO, changes: Change[], doApply: boolean): number {
 
 export function governanceCommand(sub: string, args: string[], io: GovIO): number {
   const root = findStandardsRoot(io.cwd);
-  if (!root) { io.out('no repository with onecrew standards here; run: onecrew standards init'); return 1; }
+  if (!root) { io.out('the standards kit is not installed here; run: onecrew standards install'); return 1; }
   let a: ReturnType<typeof take>;
   try { a = take(args); } catch (e) { io.out((e as Error).message); return 2; }
   try {
     // A service is a folder, so its rules are that folder's project layer (ADR 0015).
     if (a.service) a.scope = serviceFolder(root, a.service);
     if (sub === 'sync') {
-      const plan = planSync(a.company ? resolve(io.cwd, a.company) : root, root);
+      const plan = planSync(a.company ? resolve(io.cwd, a.company) : companyHome(root), root);
       if (io.json) io.out(JSON.stringify({ repo: plan.repo ?? null, scopes: plan.scopes, changes: plan.changes.map((c) => ({ file: shown(c.file), summary: c.summary })), problems: plan.problems, applied: a.apply && !plan.problems.length }, null, 2));
       else {
         const lines = [`company rules for ${plan.repo ?? 'this repository'}, from ${plan.scopes.join(', ') || 'no scope'}`];

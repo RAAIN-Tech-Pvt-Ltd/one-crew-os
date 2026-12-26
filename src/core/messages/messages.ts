@@ -72,7 +72,8 @@ interface Recipient { key: string; label: string; person?: { e: Employee; on: Ch
 
 /** An employee on a service they and the company use, or a delivery target people read. */
 export function recipient(d: MessageDesk, to: string, on?: string): Recipient {
-  const e = employees(d.root).find((x) => x.id === to && x.status === 'active');
+  const e = employees(d.root).find((x) => x.id === to);
+  if (e && e.status !== 'active') throw new Error(`${to} is ${e.status === 'offboarding' ? 'leaving the company' : 'no longer here'}, so nothing is sent to them`);
   if (e) {
     const services = chatServices(d.root), can = (Object.keys(e.contact ?? {}) as Channel[]).filter((ch) => services[ch]);
     if (on && !can.includes(on as Channel)) throw new Error(`${to} cannot be reached on ${on}: ${services[on as Channel] ? `their ${on} id is not known (onecrew company people contact ${to} --${on} <their id>)` : `${on} is not connected (onecrew message service ${on} --secret-env <NAME>)`}`);

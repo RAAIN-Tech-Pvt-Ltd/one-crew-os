@@ -21,7 +21,7 @@ export function recorded(step: AgentStep): AgentStep {
     note(() => {
       store = new RunStore(findWorkspaceRoot(d.root) ?? d.root, d.home);
       const route = routeChain(job, stage)[0];
-      id = store.create({ session: `job:${job.id}`, job: job.id, provider: route?.provider ?? 'any', account: route?.account ?? 'auto', request: `automation ${job.id}: ${stage}`, pid: process.pid, decided: kindOf('', { stage }) }).id;
+      id = store.create({ session: `job:${job.id}`, job: job.id, provider: route?.provider ?? 'any', account: route?.account ?? 'auto', dir, request: `automation ${job.id}: ${stage}`, pid: process.pid, decided: kindOf('', { stage }) }).id;
       store.move(id, 'UNDERSTANDING');
     });
     let result: Awaited<ReturnType<AgentStep>> | undefined;

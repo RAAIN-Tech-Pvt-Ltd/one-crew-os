@@ -7,9 +7,9 @@
  * The team data is a snapshot (`.onecrew/company/github-org.json`) that `company people import` reads from a file or from
  * `gh api`; this module never calls GitHub itself, so access changes when the snapshot changes and no code does.
  */
-import { readJson, writeJsonAtomic } from '../state.ts';
-import { join } from 'node:path';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { effectiveAccess, type Capped } from './access.ts';
+import { companyRecord } from './home.ts';
 
 export const PROFILES = ['employee', 'project_owner', 'department_lead', 'company_owner', 'system_administrator', 'auditor'] as const;
 /** Reads the audit trail and never approves, rejects or answers anything (ADR 0013): checking a decision is not making it. */
@@ -50,14 +50,13 @@ export interface Team { slug: string; members: number[]; repos: TeamGrant[] }
 export interface OrgSnapshot { version: 1; org: string; importedAt: string; teams: Team[]; logins?: Record<string, number> }
 interface Registry { version: 1; employees: Employee[] }
 
-const dir = (root: string): string => join(root, '.onecrew', 'company');
-const regFile = (root: string): string => join(dir(root), 'employees.json');
-const orgFile = (root: string): string => join(dir(root), 'github-org.json');
-const read = (root: string): Registry => readJson<Registry>(regFile(root), { version: 1, employees: [] });
+const regFile = (root: string): string => companyRecord(root, 'employees.json');
+const orgFile = (root: string): string => companyRecord(root, 'github-org.json');
+const read = (root: string): Registry => readRecord<Registry>(regFile(root), { version: 1, employees: [] });
 
 export const employees = (root: string): Employee[] => read(root).employees;
 export const hasRegistry = (root: string): boolean => read(root).employees.length > 0;
-export const snapshot = (root: string): OrgSnapshot | undefined => readJson<OrgSnapshot | null>(orgFile(root), null) ?? undefined;
+export const snapshot = (root: string): OrgSnapshot | undefined => readRecord<OrgSnapshot | null>(orgFile(root), null) ?? undefined;
 
 export function addEmployee(root: string, e: Omit<Employee, 'status'> & { status?: Employee['status'] }): Employee {
   if (!PROFILES.includes(e.authority)) throw new Error(`'${e.authority}' is not an authority profile (${PROFILES.join(', ')})`);
@@ -93,6 +92,17 @@ export function setContact(root: string, id: string, contact: Contact): Employee
 
 /** The active employee a chat service's id belongs to, or undefined. */
 export const employeeByContact = (root: string, ch: Channel, id: string): Employee | undefined => (id ? employees(root).find((e) => e.status === 'active' && e.contact?.[ch]?.toLowerCase() === id.toLowerCase()) : undefined);
+
+/** Where a person sits: their department, position and who they report to. An empty manager means no one. */
+export function setPlace(root: string, id: string, o: { department?: string; position?: string; manager?: string }): Employee {
+  const r = read(root);
+  const e = r.employees.find((x) => x.id === id);
+  if (!e) throw new Error(`no employee ${id}`);
+  const next: Employee = { ...e, ...(o.department ? { department: o.department } : {}), ...(o.position ? { position: o.position.trim() } : {}), ...(o.manager ? { manager: o.manager } : {}) };
+  if (o.manager === '') delete next.manager;
+  writeJsonAtomic(regFile(root), { ...r, employees: r.employees.map((x) => (x.id === id ? next : x)) });
+  return next;
+}
 
 export function setStatus(root: string, id: string, status: Employee['status']): Employee {
   const r = read(root);
@@ -142,13 +152,20 @@ export function resolve(root: string, who: string | number): Resolved | undefine
 export function actingEmployee(root: string, who: string | undefined, what: string): void {
   if (!hasRegistry(root)) return;
   if (!who) throw new Error(`refused: ${what} needs --as <your id>, an active employee in the registry`);
-  verified(root, who);
+  deciding(root, who);
 }
 
 /** The gate a sensitive operation calls: an identity that resolves to an active employee, or a refusal. With no registry there is nobody to verify against, so the operation is refused when `required`. */
 export function verified(root: string, who: string | number | undefined, required = true): Resolved | undefined {
   if (!hasRegistry(root)) { if (required) throw new Error('refused: no employee registry exists, so no identity can be verified (onecrew company people add)'); return undefined; }
   const r = who === undefined ? undefined : resolve(root, who);
-  if (!r) throw new Error(`refused: ${who ?? 'no identity'} is not an active employee`);
+  if (!r) throw new Error(who ? `refused: ${who} is not an active employee` : 'refused: say who you are, with your employee id');
+  return r;
+}
+
+/** The gate for a decision, an approval or a change to the company: a verified person who is not on their way out. Someone being offboarded still reads what they work on and records their hours, and decides nothing. */
+export function deciding(root: string, who: string | number | undefined): Resolved {
+  const r = verified(root, who)!;
+  if (r.employee.status !== 'active') throw new Error(`refused: ${r.employee.id} is being offboarded and approves nothing`);
   return r;
 }

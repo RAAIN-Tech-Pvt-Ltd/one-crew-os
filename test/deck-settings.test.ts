@@ -27,6 +27,6 @@ test('an overview row of a list says open, and a check says run again', () => {
   assert.doesNotMatch(text, /architect/, 'the first role is not shown as if it were the result');
 });
 
-test('Settings opens on the settings and the accounts', () => {
-  assert.deepEqual(SETTINGS_SECTIONS.map((s) => s.command), ['config list', 'account']);
+test('Settings has the settings, the accounts, the company tools, the models and the server', () => {
+  assert.deepEqual(SETTINGS_SECTIONS.map((s) => s.command), ['config list', 'account', 'company connector list', 'models', 'host status']);
 });

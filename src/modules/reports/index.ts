@@ -3,12 +3,13 @@
  * evidence ledger (`onecrew verify`) and the work map. HTML with print styles (no scripts, no external requests),
  * PDF through a local Chrome or Chromium, and optional expiring share links on the onecrew platform.
  *
- *   onecrew reports build [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--title t] [--client name] [--out file.html]
+ *   onecrew reports build [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--title t] [--client name] [--out file.html] [--credit]
  *   onecrew reports pdf <file.html> [--out file.pdf]       needs Chrome/Chromium (CHROME_PATH to choose one)
  *   onecrew reports share <file.html> [--days 7]           upload to the platform; anyone with the link can read it
  *   onecrew reports shares | unshare <id>
  *
- * A report holds commit subjects, file counts, gate results and work item titles: never source code or diffs.
+ * A report is the person's own: it names onecrew only with --credit.
+ * It holds commit subjects, file counts, gate results and work item titles: never source code or diffs.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -52,7 +53,7 @@ function kindOf(subject: string): string {
   return k === 'feat' ? 'Features' : k === 'fix' ? 'Fixes' : k === 'perf' ? 'Performance' : k === 'docs' ? 'Documentation' : k === 'test' ? 'Tests' : 'Other changes';
 }
 
-function build(root: string, o: { since: string; until: string; title: string; client?: string }): string {
+function build(root: string, o: { since: string; until: string; title: string; client?: string; credit?: boolean }): string {
   const list = commits(root, o.since, o.until);
   const st = stats(root, o.since, o.until);
   const ledger = readLedger(root);
@@ -86,9 +87,9 @@ ul{padding-left:1.2rem}@media print{body{margin:0;max-width:none}.card{border:1p
 <div class="cards">${card('commits', String(list.length))}${card('files changed', String(st.files))}${card('lines added / removed', `+${st.added} / -${st.removed}`)}${card('gate runs passed', passRate === null ? 'n/a' : `${passRate}%`)}${card('approvals', String(approvals.length))}${card('work items done', String(done.length))}</div>
 <h2>What was delivered</h2>${done.length ? `<ul>${done.map((i) => `<li>${esc(i.title)}${i.evidence ? ` <span class="muted">(checks ${esc(i.evidence.checks)})</span>` : ''}</li>`).join('')}</ul>` : ''}${sections || '<p class="muted">No commits in this period.</p>'}
 <h2>How it was proven</h2>
-${evidenceRows ? `<table><thead><tr><th>#</th><th>when (UTC)</th><th>kind</th><th>result</th><th>detail</th><th>change</th></tr></thead><tbody>${evidenceRows}</tbody></table>` : '<p class="muted">No recorded evidence in this period. Gates run with onecrew verify run are listed here.</p>'}
+${evidenceRows ? `<table><thead><tr><th>#</th><th>when (UTC)</th><th>kind</th><th>result</th><th>detail</th><th>change</th></tr></thead><tbody>${evidenceRows}</tbody></table>` : '<p class="muted">No recorded evidence in this period.</p>'}
 <p class="muted">Evidence ledger: ${ledger.length} entries, hash chain ${chain.ok ? 'intact' : `<span class="bad">broken at line ${chain.line}</span>`}. Each entry fingerprints the exact change it covers, so any later edit needs new evidence.</p>
-<p class="muted">Generated ${esc(new Date().toISOString().slice(0, 16).replace('T', ' '))} UTC by onecrew reports. Contains commit subjects and results only, no source code.</p>
+<p class="muted">Generated ${esc(new Date().toISOString().slice(0, 16).replace('T', ' '))} UTC${o.credit ? ' with OneCrew OS' : ''}. Contains commit subjects and results only, no source code.</p>
 </body></html>`;
 }
 
@@ -106,14 +107,14 @@ function chrome(): string | null {
 
 export function activate(ctx: Ctx): void {
   command(ctx, 'build', 'build a client-ready HTML report from git, the evidence ledger and the work map', (argv) => {
-    const p = args(argv, [], ['since', 'until', 'title', 'client', 'out']);
+    const p = args(argv, ['credit'], ['since', 'until', 'title', 'client', 'out']);
     const root = repoRoot();
     const until = p.str('until') ?? today();
     const since = p.str('since') ?? today(new Date(Date.now() - 30 * 86400_000));
-    for (const d of [since, until]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new UsageError('build [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--title t] [--client name] [--out file.html]');
+    for (const d of [since, until]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new UsageError('build [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--title t] [--client name] [--out file.html] [--credit]');
     const title = p.str('title') ?? `${basename(root)}: delivery report`;
-    const file = resolve(p.str('out') ?? `onecrew-report-${since}-to-${until}.html`);
-    writeFileSync(file, build(root, { since, until, title, ...(p.str('client') ? { client: p.str('client')! } : {}) }));
+    const file = resolve(p.str('out') ?? `delivery-report-${since}-to-${until}.html`);
+    writeFileSync(file, build(root, { since, until, title, ...(p.str('client') ? { client: p.str('client')! } : {}), credit: p.has('credit') }));
     out(`Report written: ${file}`);
     return 0;
   });

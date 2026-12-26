@@ -26,7 +26,7 @@ export function secretsIn(dir: string, files: readonly string[]): string[] {
   for (const f of files) {
     let text: string;
     try { text = readFileSync(join(dir, f), 'utf8'); } catch { continue; }
-    if (text.length > 2_000_000 || text.includes('\u0000')) continue;
+    if (text.includes('\u0000')) continue;
     for (const name of findSecrets(text)) problems.push(`${f}: looks like a ${name}`);
   }
   return problems;

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /** A small JSON file written atomically (temp file, then rename). Replaced by SQLite when tasks and workflows arrive. */
@@ -7,6 +7,20 @@ export function readJson<T>(path: string, fallback: T): T {
     return JSON.parse(readFileSync(path, 'utf8')) as T;
   } catch {
     return fallback;
+  }
+}
+
+/**
+ * A file people keep, such as a company record: missing gives `fallback`, and one that is there but cannot be read (a
+ * merge left half done, a slip in an edit) stops here. Read as missing, it would loosen the rules it holds, and the next
+ * save would write over it.
+ */
+export function readRecord<T>(path: string, fallback: T): T {
+  if (!existsSync(path)) return fallback;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T;
+  } catch (err) {
+    throw new Error(`refused: ${path} cannot be read, so nothing goes by it or changes it: ${(err as Error).message}. Fix it, or take the last good copy from git`);
   }
 }
 

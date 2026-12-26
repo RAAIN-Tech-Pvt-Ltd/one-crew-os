@@ -24,11 +24,13 @@ import { readRelay, relayIn } from '../roles/relay.ts';
 import { RoleStore } from '../roles/store.ts';
 import { PROTOCOL_VERSION, createLineParser, encode } from '../protocol.ts';
 import type { DaemonEvent, Message, Request } from '../protocol.ts';
-import { writeJsonAtomic } from '../state.ts';
+import { readJson, writeJsonAtomic } from '../state.ts';
 import { CONFIG_KEYS } from '../workspace.ts';
 import type { Config } from '../workspace.ts';
 import { Supervisor, VERSION } from './supervisor.ts';
-import { WebHost } from '../../web/server.ts';
+import { WebHost, type Handover } from '../../web/server.ts';
+import { updatePageApi } from '../../web/update-page.ts';
+import { checkReleases, newest } from '../update/releases.ts';
 import { WebTerminal } from '../../web/terminal.ts';
 import { rolePagesApi } from '../../web/pages.ts';
 import { onecrewEntry } from '../entry.ts';
@@ -46,8 +48,13 @@ import { repoPagesApi } from '../../web/repo-pages.ts';
 import { modelsPageApi } from '../../web/models-page.ts';
 import { QaRuns } from '../qa/runs.ts';
 import { qaPageApi } from '../../web/qa-page.ts';
+import { chatAppsApi } from '../../web/chat-apps-page.ts';
 import { socialPageApi } from '../../web/social-page.ts';
 import { opsPagesApi } from '../../web/ops-pages.ts';
+import { CompanyView } from '../host/company-view.ts';
+import { whereHere } from '../hub/where.ts';
+import { jobsPageApi } from '../../web/jobs-page.ts';
+import { testsPageApi } from '../../web/tests-page.ts';
 import { setupPageApi } from '../../web/setup-page.ts';
 import { chatPageApi } from '../../web/chat-page.ts';
 import { answerForServer } from '../host/relay.ts';
@@ -111,13 +118,17 @@ const rolePages = rolePagesApi({ root });
 const repoPages = repoPagesApi(root);
 // The Quality, Releases and Settings pages: the verification record, the audit, the release flow and `configure` below.
 const opsPages = opsPagesApi({ root, configure: (p) => configure(p) });
+const testsPage = testsPageApi({ root });
+// Scheduled jobs, through the schedule command itself.
+const jobsPage = jobsPageApi({ root });
 // The Models page, through the models and usage commands themselves.
 const modelsPage = modelsPageApi({ root, store: () => new AgentOpsStore(join(dataHome(), 'agentops')) });
 // Company posts: the accounts on the Connections page, through what the social command calls.
 const socialPage = socialPageApi({ root });
+const chatAppsPage = chatAppsApi({ root, home: dataHome() });
 // Test cases and their runs, through what the qa command calls.
 const qaPage = qaPageApi({ root });
-// Test and release: a version on its way through each environment, through what the release and qa commands call.
+// Releases: a version on its way through each environment, through what the release and qa commands call.
 const pipelinePage = pipelinePageApi({ root });
 // The People and Decisions pages, through the employee registry and decision register the company commands use.
 const companyPages = companyPagesApi(root);
@@ -130,14 +141,20 @@ const chatPage = chatPageApi({
   root, home: dataHome(),
   companions: () => Object.entries(supervisor.config.companions ?? {}).flatMap(([role, path]) => (path && existsSync(path) ? [{ root: path, label: role }] : [])),
 });
+const handoverFile = join(paths.dir, 'web-handover.json');
+const updatePage = updatePageApi();
 const web = new WebHost({
+  update: () => newest(),
   landing: '/inbox',
+  where: () => whereHere(),
+  company: new CompanyView(dataHome()),
   // The web application (src/web/app) when it is built; the older pages otherwise.
   app: true,
   files: { ...socialPage.files, ...qaPage.files },
   screens: qaPage.screens,
   terminal: new WebTerminal({ cwd: root, command: process.execPath, args: [onecrewEntry(), 'deck'] }),
   endpoints: {
+    ...updatePage.endpoints,
     status: () => supervisor.status(),
     workspace: () => ({ root, companions: supervisor.config.companions ?? {} }),
     // Background work, merged into one list the terminal's `jobs` also reads: jobs, supervised processes and schedules.
@@ -188,11 +205,14 @@ const web = new WebHost({
     ...rolePages.endpoints,
     ...repoPages.endpoints,
     ...opsPages.endpoints,
+    ...testsPage.endpoints,
+    ...jobsPage.endpoints,
     ...pipelinePage.endpoints,
     ...setupPage.endpoints,
     ...chatPage.endpoints,
     ...modelsPage.endpoints,
     ...socialPage.endpoints,
+    ...chatAppsPage.endpoints,
     ...qaPage.endpoints,
     ...companyPages.endpoints,
     ...sessionPage.endpoints,
@@ -220,24 +240,28 @@ const web = new WebHost({
   // Writes the browser may make: start or restart a project, stop named entries. The same supervisor calls the terminal uses;
   // stopping needs an explicit confirm, and every call (done or refused) is written to the daemon log.
   actions: {
+    ...updatePage.actions,
     ...rolePages.actions,
     ...repoPages.actions,
     ...opsPages.actions,
+    ...testsPage.actions,
     ...pipelinePage.actions,
     ...setupPage.actions,
     ...chatPage.actions,
     ...modelsPage.actions,
     ...socialPage.actions,
+    ...chatAppsPage.actions,
     ...qaPage.actions,
+    ...jobsPage.actions,
     ...companyPages.actions,
     ...sessionPage.actions,
-    // Yes or no to a waiting request, nothing wider; it needs the same confirm a stop does, and is written to the log.
+    // An answer to a waiting request: yes or no from a list, and the card's others from the open session; it needs the same confirm a stop does, and is written to the log.
     approve: {
       confirm: true,
       run: (body) => {
         if (typeof body.session !== 'string' || typeof body.answer !== 'string') throw new Error('session and answer are required');
         if (body.workspace !== undefined && typeof body.workspace !== 'string') throw new Error('workspace is the path of a workspace');
-        return { answered: answerAcross(new PaneStore(root), body.workspace, body.session, body.answer) };
+        return { answered: answerAcross(new PaneStore(root), body.workspace, body.session, body.answer, body.whole === true) };
       },
     },
     start: {
@@ -356,9 +380,13 @@ const handlers: Record<string, Handler> = {
     log(`auto-start ${decision.start ? `yes (${decision.names.join(', ')})` : 'no'}: ${decision.reason}`);
     return decision;
   },
-  shutdown: async (p: { stopServices?: boolean; endSession?: boolean }) => {
+  shutdown: async (p: { stopServices?: boolean; endSession?: boolean; keepWeb?: boolean }) => {
     const stopped = p?.stopServices ? await supervisor.stop(supervisor.runningNames()) : [];
     if (p?.endSession) supervisor.endSession();
+    // The next daemon opens the same address for the same signed-in pages. The file is for this account only, like the
+    // daemon's own token beside it, and it is read once.
+    const kept = p?.keepWeb ? web.handOver() : undefined;
+    if (kept) writeJsonAtomic(handoverFile, { at: Date.now(), ...kept }, 0o600);
     setTimeout(() => void exit(0), 100);
     return { stopped, leftRunning: supervisor.runningNames() };
   },
@@ -528,6 +556,12 @@ log(`listening on ${paths.endpoint} pid ${process.pid} root ${root}`);
 ready = supervisor.init();
 await ready;
 log('ready');
+const handed = readJson<(Handover & { at: number }) | undefined>(handoverFile, undefined);
+rmSync(handoverFile, { force: true });
+if (handed && Date.now() - handed.at < 2 * 60_000) await web.start(handed.port, handed).catch((e: Error) => log(`the web page could not carry on: ${e.message}`));
+// Looks for a new version once a day; every terminal and page of this computer reads what it found.
+setTimeout(() => void checkReleases(), 30_000).unref();
+setInterval(() => void checkReleases(), 60 * 60_000).unref();
 answerForServer(root, dataHome(), log);
 workForServer(root, dataHome(), { view: pipelinePage.view, log, actions: Object.fromEntries(Object.entries({ ...pipelinePage.actions, ...qaPage.actions, ...rolePages.actions }).map(([n, a]) => [n, (b) => a.run(b)])) });
 scheduleWatch();

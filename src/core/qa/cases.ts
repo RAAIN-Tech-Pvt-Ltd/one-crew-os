@@ -127,7 +127,7 @@ export function saveCase(root: string, c: Case): string {
 /** The cases a person means: an id, `tag:<tag>`, `issue:<n>`, `module:<path>`, or `all`. */
 export function pick(cases: readonly Case[], what: string): Case[] {
   const [kind, v = ''] = what.includes(':') ? [what.slice(0, what.indexOf(':')), what.slice(what.indexOf(':') + 1)] : ['id', what];
-  const got = cases.filter((c) => what === 'all' || (kind === 'id' ? c.id === v : kind === 'tag' ? c.tags.includes(v) : kind === 'issue' ? c.source === `issue ${v}` : kind === 'module' ? c.source === `module ${v}` : false));
+  const got = cases.filter((c) => what === 'all' || (kind === 'id' ? c.id === v : kind === 'tag' ? c.tags.includes(v) : kind === 'issue' ? c.source === `issue ${v}` : kind === 'module' ? c.source === `module ${v}` : kind === 'draft' ? c.source === what : false));
   if (!got.length) throw new Error(`no case is '${what}'; onecrew qa cases lists them`);
   return got;
 }

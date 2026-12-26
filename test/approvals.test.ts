@@ -27,7 +27,12 @@ test('yes and no reach the waiting session; anything else, or no question, is re
   assert.throws(() => answerApproval(store, a.id, 'yes'), /not waiting for an answer/);
   waiting(store, a.id);
   for (const risky of ['always', 'modify', 'cancel', 'maybe']) assert.throws(() => answerApproval(store, a.id, risky), /yes or no only/);
+  waiting(store, a.id, 'high');
+  assert.throws(() => answerApproval(store, a.id, 'always', true), /never for the whole session/);
+  assert.throws(() => answerApproval(store, a.id, 'cancel', true), /the answers are/);
   assert.ok(!existsSync(join(store.dir, `${a.id}.answer`)), 'a refused answer leaves no file');
+  waiting(store, a.id);
+  assert.match(answerApproval(store, a.id, 'always', true), /always to Bash/, 'the open session shows the whole request');
   assert.match(answerApproval(store, a.id, 'no'), /no to Bash/);
   assert.equal(readFileSync(join(store.dir, `${a.id}.answer`), 'utf8'), 'no');
 });

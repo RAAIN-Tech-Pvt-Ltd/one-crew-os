@@ -23,6 +23,8 @@ export interface RepoFacts {
   branch: string;
   head: string;
   ahead: number;
+  /** Whether the branch follows one on a remote; without it nothing is ahead or behind. */
+  upstream: boolean;
   behind: number;
   dirty: string[];
   commits: string[];
@@ -34,7 +36,7 @@ export function repoFacts(root: string): RepoFacts {
   const counts = /(\d+)\s+(\d+)/.exec(git(root, ['rev-list', '--left-right', '--count', '@{u}...HEAD']));
   const dirty = git(root, ['status', '--porcelain']).split(/\r?\n/).filter(Boolean).map((l) => l.slice(3).replace(/"/g, ''));
   const commits = git(root, ['log', '-3', '--pretty=format:%h %s']).split(/\r?\n/).filter(Boolean).map((l) => clean(l, 100));
-  return { branch, head, ahead: counts ? Number(counts[2]) : 0, behind: counts ? Number(counts[1]) : 0, dirty, commits };
+  return { branch, head, ahead: counts ? Number(counts[2]) : 0, behind: counts ? Number(counts[1]) : 0, upstream: Boolean(counts), dirty, commits };
 }
 
 // ---- session identity and local state -------------------------------------------------------------------------------
@@ -185,7 +187,7 @@ export function sessionBrief(root: string, o: Pick<StandardsOptions, 'workDir'> 
   sections.push({
     title: 'Where the repository is (measured now)', keep: 3,
     lines: [
-      `branch ${facts.branch} at ${facts.head}; ${facts.ahead} ahead, ${facts.behind} behind its upstream`,
+      `branch ${facts.branch} at ${facts.head}; ${facts.upstream ? `${facts.ahead} ahead, ${facts.behind} behind its upstream` : 'no upstream'}`,
       facts.dirty.length ? `${facts.dirty.length} uncommitted file(s): ${facts.dirty.slice(0, 8).join(', ')}${facts.dirty.length > 8 ? ', ...' : ''}` : 'working tree clean',
       ...(facts.commits.length ? [`last commits: ${facts.commits.join(' | ')}`] : []),
       `last checks: ${lastChecks(root)}`,

@@ -38,7 +38,7 @@ export interface BuildResult extends IndexInfo { indexed: number; removed: numbe
 
 export const indexFile = (root: string, home: string = dataHome()): string => join(home, 'index', `${workspaceId(root)}.db`);
 
-const git = (root: string, args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+const git = (root: string, args: string[]): string => execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
 const hash = (text: string | Buffer): string => createHash('sha1').update(text).digest('hex');
 
 function excluded(root: string): string[] {

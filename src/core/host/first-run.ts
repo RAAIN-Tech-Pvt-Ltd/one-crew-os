@@ -12,18 +12,19 @@ import { employees } from '../company/people.ts';
 import { setSignInRequired, signInRequired } from '../company/signin-rule.ts';
 import type { GitHubApi } from '../roles/github.ts';
 import { hubSettings, httpFetch, setClientId, type Http } from '../hub/signin.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { git } from './company-git.ts';
+import { companyRecord } from '../company/home.ts';
 
 export const codeFile = (home: string): string => join(home, 'host', 'setup-code');
-const nameFile = (root: string): string => join(root, '.onecrew', 'company', 'company.json');
+const nameFile = (root: string): string => companyRecord(root, 'company.json');
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 const owner = (root: string) => employees(root).find((e) => e.status === 'active' && e.authority === 'company_owner');
 
 export interface HostState { ready: boolean; owner?: string; clientId: boolean; company?: string }
 export function hostState(root: string): HostState {
-  const o = owner(root), clientId = Boolean(hubSettings(root).githubClientId), company = readJson<{ name?: string }>(nameFile(root), {}).name;
+  const o = owner(root), clientId = Boolean(hubSettings(root).githubClientId), company = readRecord<{ name?: string }>(nameFile(root), {}).name;
   return { ready: Boolean(o) && clientId, clientId, ...(o ? { owner: o.id } : {}), ...(company ? { company } : {}) };
 }
 
@@ -41,7 +42,7 @@ export function codeMatches(home: string, given: unknown): boolean {
   if (typeof given !== 'string' || !existsSync(codeFile(home))) return false;
   const plain = (s: string): Buffer => Buffer.from(s.toUpperCase().replace(/[^A-Z0-9]/g, ''));
   const a = plain(given), b = plain(setupCode(home));
-  return a.length === b.length && timingSafeEqual(a, b);
+  return b.length > 0 && a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** GitHub as the person signed in to the server: who they are is what the sign-in proved; everything else is the server's own GitHub sign-in. */

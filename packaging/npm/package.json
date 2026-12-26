@@ -1,6 +1,5 @@
 {
   "name": "@raaintech/onecrewos-cli",
-  "version": "0.1.0",
   "description": "Keep every coding agent and repository on track: nothing is lost between sessions, and nothing is called done without proof.",
   "type": "module",
   "license": "Apache-2.0",
@@ -9,7 +8,8 @@
   "bugs": "https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/issues",
   "keywords": ["cli", "developer-tools", "monorepo", "dev-environment", "solo-founder"],
   "bin": { "onecrew": "bin/onecrew.js" },
-  "files": ["bin/", "dist/", "brand.json", "brand-icon.png", "brand-icon-192.png", "brand-icon-512.png", "LICENSE", "NOTICE", "README.md"],
+  "files": ["bin/", "dist/", "web-app/", "brand.json", "brand-icon.png", "brand-icon-192.png", "brand-icon-512.png", "LICENSE", "NOTICE", "README.md"],
   "engines": { "node": ">=24" },
+  "companyServer": { "imageLevel": 1 },
   "publishConfig": { "access": "public", "provenance": true }
 }

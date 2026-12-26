@@ -113,7 +113,20 @@ export interface StandardsOptions {
   agents?: ('claude' | 'gemini' | 'codex')[];
   /** How `onecrew tests` runs: retries (0 unless you choose; a pass after a retry is reported as flaky), a time limit, and
    * the services end-to-end suites need (started through onecrew when not already running, then stopped again). */
-  tests?: { retries?: number; timeoutMinutes?: number; e2e?: { needs: string[]; url?: string; timeoutSec?: number } };
+  tests?: {
+    retries?: number; timeoutMinutes?: number;
+    /** Paths whose change runs a project's whole suite, as globs. Replaces the built-in list (migrations, sign-in, permissions). */
+    escalate?: string[];
+    /** Paths no test covers on purpose, as globs: changing one names it instead of running everything. */
+    untested?: string[];
+    /** `--changed` follows this many links between files from a change; unset follows them all. Fewer is faster and can miss more. */
+    steps?: number;
+    /** How many test files a change does not reach join each `--changed` run in turn, to find what the choice misses. 2 unless you choose; 0 for none. */
+    rotate?: number;
+    /** How many projects' suites or steps run at once; by default half the processors, 4 at most. 1 runs one at a time. */
+    jobs?: number;
+    e2e?: { needs: string[]; url?: string; timeoutSec?: number };
+  };
   /** The local Ollama server this project uses: its host (bare `host:port` is allowed) and the model pointed at.
    * `OLLAMA_HOST` is honored when no host is set; no account and no key exist for Ollama. */
   ollama?: { host?: string; model?: string };
@@ -152,8 +165,8 @@ export const DEFAULT_PROTECTED: ProtectedPath[] = [
   { glob: '**/pnpm-lock.yaml', why: 'a resolved lockfile', instead: 'Change package.json and run pnpm install.' },
   { glob: '**/yarn.lock', why: 'a resolved lockfile', instead: 'Change package.json and run yarn.' },
   { glob: '**/*.lock', why: 'a resolved lockfile', instead: 'Use the package manager to change dependencies.' },
-  { glob: '.env', why: 'a local secrets file', instead: 'Ask the person who owns the secrets; never write them into the repository.' },
-  { glob: '.env.*', why: 'a local secrets file', instead: 'Edit a .env.example with placeholder values instead.' },
+  { glob: '**/.env', why: 'a local secrets file', instead: 'Ask the person who owns the secrets; never write them into the repository.' },
+  { glob: '**/.env.*', why: 'a local secrets file', instead: 'Edit a .env.example with placeholder values instead.' },
   { glob: '**/*.pem', why: 'a private key', instead: 'Keys are never created or edited by an agent.' },
 ];
 
@@ -197,6 +210,9 @@ export function loadOptions(root: string): StandardsOptions | null {
   }
 }
 
+/** Steps run in the repository's folder, and the file is committed: a path of this computer in one becomes a path from that folder. */
+const portable = (root: string, steps: readonly Step[]): Step[] => steps.map((s) => ({ ...s, command: [`${root}\\`, `${root}/`, `${root.replaceAll('\\', '/')}/`].reduce((c, at) => (c.includes(at) ? c.split(at).join('') : c), s.command) }));
+
 /**
  * Commands written from here were chosen on this computer, so they may run on it. A repository whose commands nobody has
  * allowed yet stays that way: changing one of its settings is not a yes to what it came with.
@@ -204,8 +220,9 @@ export function loadOptions(root: string): StandardsOptions | null {
 export function saveOptions(root: string, o: StandardsOptions): void {
   const before = loadOptions(root);
   const keep = !before || checksAllowed(root, before);
-  writeJsonAtomic(join(root, OPTIONS_FILE), o);
-  if (keep) allowChecks(root, o);
+  const shared = { ...o, steps: { fast: portable(root, o.steps.fast), full: portable(root, o.steps.full), pr: portable(root, o.steps.pr) } };
+  writeJsonAtomic(join(root, OPTIONS_FILE), shared);
+  if (keep) allowChecks(root, shared);
 }
 
 export function applyPreset(o: StandardsOptions, preset: Exclude<Preset, 'custom'>): StandardsOptions {

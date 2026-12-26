@@ -8,8 +8,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readJson, readRecord, writeJsonAtomic } from '../state.ts';
 import { workspacePaths } from '../paths.ts';
+import { companyRecord } from './home.ts';
 
 export const KINDS = ['department', 'product', 'project'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -40,14 +41,14 @@ export interface Tree {
 
 const PARENT: Record<Kind, Kind | 'company'> = { department: 'company', product: 'department', project: 'product' };
 const ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-const file = (root: string): string => join(root, '.onecrew', 'company', 'scopes.json');
+const file = (root: string): string => companyRecord(root, 'scopes.json');
 const listOf = (t: Tree, k: Kind): Unit[] => (k === 'department' ? t.departments : k === 'product' ? t.products : t.projects);
 
 export const hasScopes = (root: string): boolean => existsSync(file(root));
 
 export function tree(root: string): Tree {
   if (!hasScopes(root)) return { version: 1, company: {}, departments: [], products: [], projects: [{ id: 'workspace', name: basename(root) }], answers: {}, implicit: true };
-  const t = readJson<Partial<Tree>>(file(root), {});
+  const t = readRecord<Partial<Tree>>(file(root), {});
   return { version: 1, company: t.company ?? {}, departments: t.departments ?? [], products: t.products ?? [], projects: t.projects ?? [], answers: t.answers ?? {} };
 }
 

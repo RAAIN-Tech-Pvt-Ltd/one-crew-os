@@ -7,12 +7,12 @@
  * are not sent twice. The Google Workspace account is made by hand, and the Claude account, Project and Claude Code steps
  * are the person's own, because Claude subscriptions are individual: the result lists them as manual steps.
  */
-import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { authorityFor, requireDecision } from './decisions.ts';
 import { effectiveAccess, cappedLine } from './access.ts';
-import { employees, importSnapshot, snapshot, verified, type Employee, type Permission } from './people.ts';
+import { employees, importSnapshot, snapshot, deciding, type Employee, type Permission } from './people.ts';
+import { companyRecord } from './home.ts';
 
 export type GrantState = 'active' | 'pending' | 'none';
 const RANK: Record<Permission, number> = { read: 1, triage: 2, write: 3, maintain: 4, admin: 5 };
@@ -69,8 +69,8 @@ export interface OnboardRecord {
   repos: { repo: string; permission: Permission; state: Permission | 'pending' | 'none' }[];
 }
 interface Book { version: 1; people: Record<string, OnboardRecord> }
-const file = (root: string): string => join(root, '.onecrew', 'company', 'onboarding.json');
-const read = (root: string): Book => readJson<Book>(file(root), { version: 1, people: {} });
+const file = (root: string): string => companyRecord(root, 'onboarding.json');
+const read = (root: string): Book => readRecord<Book>(file(root), { version: 1, people: {} });
 export const onboardingOf = (root: string, id: string): OnboardRecord | undefined => read(root).people[id];
 
 /** The steps a person does for themself: they cannot be provisioned or checked from here. */
@@ -103,7 +103,7 @@ export function onboard(root: string, id: string, o: { as?: string; decision?: s
   const e = must(root, id);
   if (e.status !== 'active') throw new Error(`refused: ${id} is ${e.status}; only an active employee is onboarded`);
   if (!o.as) throw new Error('refused: onboarding grants access; say who you are with --as <your id>');
-  const by = verified(root, o.as)!;
+  const by = deciding(root, o.as);
   const may = authorityFor(root, 'hiring') ?? [];
   if (!may.includes(by.authority)) throw new Error(`refused: onboarding follows a hiring decision, approved by ${may.join(' or ')}; ${by.employee.id} is ${by.authority}`);
   const decisionId = e.decision ?? o.decision;

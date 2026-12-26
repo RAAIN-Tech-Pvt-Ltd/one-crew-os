@@ -3,16 +3,16 @@
  * person through `onecrew company objective` and read by the chief of staff, which reports objectives that share a rank
  * (conflicting priorities), objectives past their due day and objectives with no owner. Nothing here runs work.
  */
-import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { isDay } from '../work/model.ts';
+import { companyRecord } from './home.ts';
 
 export type ObjectiveStatus = 'active' | 'done' | 'dropped';
 export interface Objective { id: string; title: string; rank: number; owner?: string; due?: string; status: ObjectiveStatus; createdAt: string; closedAt?: string }
 
-const file = (root: string): string => join(root, '.onecrew', 'company', 'objectives.json');
+const file = (root: string): string => companyRecord(root, 'objectives.json');
 interface Record_ { version: 1; objectives: Objective[] }
-const read = (root: string): Record_ => readJson<Record_>(file(root), { version: 1, objectives: [] });
+const read = (root: string): Record_ => readRecord<Record_>(file(root), { version: 1, objectives: [] });
 const write = (root: string, r: Record_): void => writeJsonAtomic(file(root), r);
 
 function checkRank(rank: number): number {
@@ -39,6 +39,25 @@ export function addObjective(root: string, o: { title: string; rank: number; own
   r.objectives.push(ob);
   write(root, r);
   return ob;
+}
+
+/** The titles of the active objectives in rank order: what the assistants measure the work against. */
+export const objectiveTitles = (root: string): string[] => objectives(root).filter((o) => o.status === 'active').map((o) => o.title);
+export const hasObjectives = (root: string): boolean => read(root).objectives.length > 0;
+
+/** Makes the active objectives this list, in this order. One that stays keeps its id, owner and due day; one left out is closed as dropped. */
+export function setObjectives(root: string, titles: readonly string[]): void {
+  const want = [...new Set(titles.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+  if (JSON.stringify(want) === JSON.stringify(objectiveTitles(root))) return;
+  const r = read(root), at = new Date().toISOString();
+  let n = r.objectives.reduce((m, x) => Math.max(m, Number(x.id.slice(2)) || 0), 0);
+  for (const o of r.objectives) if (o.status === 'active' && !want.includes(o.title)) { o.status = 'dropped'; o.closedAt = at; }
+  want.forEach((title, i) => {
+    const had = r.objectives.find((o) => o.status === 'active' && o.title === title);
+    if (had) had.rank = Math.min(99, i + 1);
+    else r.objectives.push({ id: `O-${++n}`, title, rank: Math.min(99, i + 1), status: 'active', createdAt: at });
+  });
+  write(root, r);
 }
 
 /** Changes the rank, owner or due day of one objective, or closes it as done or dropped. `none` clears owner and due. */

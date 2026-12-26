@@ -68,6 +68,9 @@ export function browserEnv(from: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
+/** The program of the panel under a page is another one than the whole window's: it leaves out the menu that the page already has. */
+export const panelOf = (session: string, forWhat: string | null): { id: string; panel: boolean } => (forWhat === 'panel' ? { id: `${session}:panel`, panel: true } : { id: session, panel: false });
+
 export class WebTerminal {
   private readonly running = new Map<string, Promise<Running | string>>();
   private readonly opts: TerminalOptions;
@@ -76,10 +79,10 @@ export class WebTerminal {
     this.opts = opts;
   }
 
-  private async open(id: string): Promise<Running | string> {
+  private async open(id: string, panel: boolean): Promise<Running | string> {
     const deps = await (this.opts.load ?? loadShellDeps)();
     if (typeof deps === 'string') return `The terminal cannot run here: ${deps}. Run npm install in the product folder.`;
-    const env = browserEnv(this.opts.env ?? process.env);
+    const env = { ...browserEnv(this.opts.env ?? process.env), ...(panel ? { ONECREW_EMBEDDED: '1' } : {}) };
     const pty = deps.spawn(this.opts.command, this.opts.args, { name: 'xterm-256color', cols: 120, rows: 32, cwd: this.opts.cwd, env });
     const state: Running = { pty, past: '', cut: false, modes: new Map(), carry: '', watchers: new Set() };
     pty.onData((d) => {
@@ -102,12 +105,12 @@ export class WebTerminal {
   }
 
   /** Sends this session's screen to the page as it changes, starting the product when it is not running yet. */
-  async watch(id: string, res: ServerResponse): Promise<void> {
+  async watch(id: string, res: ServerResponse, panel = false): Promise<void> {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
     // The page waits for the headers, and there may be no output for a while.
     res.flushHeaders();
     let starting = this.running.get(id);
-    if (!starting) { starting = this.open(id); this.running.set(id, starting); }
+    if (!starting) { starting = this.open(id, panel); this.running.set(id, starting); }
     const state = await starting.catch((err: Error) => err.message);
     if (typeof state === 'string') { this.running.delete(id); event(res, 'ended', state); res.end(); return; }
     clearTimeout(state.idle);

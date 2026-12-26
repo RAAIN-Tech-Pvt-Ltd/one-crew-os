@@ -39,6 +39,7 @@ export const GIT_SECTIONS: readonly Section[] = [
 export const QUALITY_SECTIONS: readonly Section[] = [
   { command: 'tests list', short: 'Tests', title: 'The test suites found, by kind; tests runs them, tests --changed only those touched', auto: true },
   { command: 'tests history', short: 'Test runs', title: 'Earlier test runs and how each ended', auto: true },
+  { command: 'tests report', short: 'Test health', title: 'Suites that grow slower, flaky and failing test files, and tests the choice missed', auto: true },
   { command: 'standards check', short: 'Checks', title: "The repository's checks (takes a while)", auto: false },
   { command: 'audit', short: 'Audit', title: 'Security, dependencies, secrets and repository hygiene (takes a minute or more)', auto: false },
   { command: 'governance', short: 'Governance', title: 'Rules, hooks and agent instructions are in place', auto: true },
@@ -69,10 +70,28 @@ export const ROLE_SECTIONS: readonly Section[] = [
   { command: 'inbox --all', short: 'History', title: 'Every Inbox item, including those done, rejected or failed', auto: true, summary: historySummary },
 ];
 
+/** Releases: where the open one stands, and what the next would hold. */
+export const RELEASE_SECTIONS: readonly Section[] = [
+  { command: 'release status', short: 'Status', title: 'The open release and its next step, or what the next version would be', auto: true },
+  { command: 'release', short: 'What changed', title: 'What changed since the last release', auto: true },
+];
+
+/** Company: the people, what was decided, what the assistants spent and what is published. */
+export const COMPANY_SECTIONS: readonly Section[] = [
+  { command: 'company people list', short: 'People', title: 'Who works here; company people add <id> adds a person', auto: true },
+  { command: 'company decision list', short: 'Decisions', title: 'What waits for a decision and what was decided; company decision approve <id> --reason "<why>" --as me', auto: true },
+  { command: 'role spend', short: 'Spending', title: 'What each assistant spent this month against its budget', auto: true },
+  { command: 'role runs', short: 'Runs', title: 'Every assistant run, how it ended and why', auto: true },
+  { command: 'social list', short: 'Posts', title: 'Company posts and where each stands', auto: true },
+];
+
 /** Settings: the workspace settings and the accounts the product uses. */
 export const SETTINGS_SECTIONS: readonly Section[] = [
   { command: 'config list', short: 'Workspace', title: 'Every workspace setting, set or not; config set <setting> <value> changes one', auto: true, summary: settingsSummary },
   { command: 'account', short: 'Accounts', title: 'Coding agent accounts, local models and Git hosting', auto: true, summary: accountSummary },
+  { command: 'company connector list', short: 'Company tools', title: 'The tools your company connected, such as Google Drive and Slack', auto: true },
+  { command: 'models', short: 'Models', title: 'Which model each kind of work uses', auto: true },
+  { command: 'host status', short: 'Server', title: 'The company server: whether one is here, and whether this computer is connected to one', auto: true },
 ];
 
 /** `config list` as one line: how many settings are set. */

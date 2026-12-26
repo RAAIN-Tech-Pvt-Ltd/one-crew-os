@@ -27,7 +27,7 @@ type Said = { said: string; id?: string; lines?: string[] };
 const doer = (actions: Record<string, WebAction>) => async (name: string, body: Record<string, unknown>): Promise<Said> => (await actions[name]!.run(body)) as Said;
 const none = new URLSearchParams();
 
-const USERS: Record<string, number> = { dana: 1, lee: 2, ann: 3 };
+const USERS: Record<string, number> = { dana: 1, lee: 2, ann: 3, sam: 4, kit: 5 };
 const github: GitHubApi = { call: (_m, path) => {
   const login = /^users\/(.+)$/.exec(path)?.[1];
   if (login && USERS[login]) return { id: USERS[login], login };
@@ -43,7 +43,7 @@ test('people are added, hired and onboarded from the page under the rules of the
     repoState: () => 'none', addCollaborator: () => ({ ok: true, response: '' }),
   };
   const page = companyPagesApi(root, github, seam), act = doer(page.actions);
-  const choices = () => (page.endpoints.people!(none) as { choices: { needsDecision: boolean; hiring: { id: string }[]; teams: string[] } }).choices;
+  const choices = () => (page.endpoints.people!(none) as { choices: { needsDecision: boolean; alone: string[]; approvals: number; hiring: { id: string }[]; teams: string[] } }).choices;
   for (const a of ['people-add', 'people-onboard']) assert.equal(page.actions[a]!.confirm, true, `${a} changes who can reach what`);
 
   const dana = { id: 'dana', login: '@dana', email: 'd@a.test', department: 'ops', position: 'CEO', authority: 'company_owner' };
@@ -58,8 +58,9 @@ test('people are added, hired and onboarded from the page under the rules of the
   const lee = { id: 'lee', login: 'lee', email: 'l@a.test', department: 'eng', position: 'Engineer', authority: 'employee' };
   assert.equal(choices().needsDecision, true);
   await assert.rejects(act('people-add', lee), /employee id/);
-  await assert.rejects(act('people-add', { ...lee, by: 'dana' }), /decision/);
-  assert.match((await act('decision-propose', { title: 'Hire lee', action: 'hiring', sources: 'a.md\nb.md', by: 'ann' })).said, /D-0001 is proposed. It needs approval by company_owner/);
+  await assert.rejects(act('people-add', { ...lee, by: 'ann' }), /hiring is approved by/);
+  assert.deepEqual(choices().alone, ['dana']);
+  assert.match((await act('decision-propose', { title: 'Hire lee', action: 'hiring', sources: 'a.md\nb.md', by: 'ann' })).said, /D-0001 is proposed. It needs approval by company owner/);
   await assert.rejects(act('decision-propose', { title: 'x', action: 'hiring', by: 'stranger' }), /not an active employee/);
   assert.deepEqual(list(root)[0]!.sources, ['a.md', 'b.md']);
   assert.deepEqual(choices().hiring, [], 'only an approved decision is offered');
@@ -67,12 +68,20 @@ test('people are added, hired and onboarded from the page under the rules of the
   assert.deepEqual(choices().hiring.map((h) => h.id), ['D-0001']);
   assert.match((await act('people-add', { ...lee, by: 'dana', decision: 'D-0001' })).said, /under D-0001/);
   assert.deepEqual(choices().hiring, [], 'a decision adds one person');
+  assert.match((await act('people-add', { ...lee, id: 'sam', login: 'sam', by: 'dana' })).said, /sam is added .* under D-0002/, 'the only approver needs no decision of their own');
+
+  assert.equal(page.actions['hiring-rule']!.confirm, true);
+  await assert.rejects(act('hiring-rule', { approvals: '2', by: 'ann' }), /only a company owner/);
+  await assert.rejects(act('hiring-rule', { approvals: '3', by: 'dana' }), /1 or 2/);
+  await act('hiring-rule', { approvals: '2', by: 'dana' });
+  assert.equal(choices().approvals, 2);
 
   await assert.rejects(act('people-onboard', { id: 'lee', by: 'dana', teams: ['eng'] }), /import the org first/);
   importSnapshot(root, { version: 1, org: 'acme', importedAt: 'x', teams: [{ slug: 'eng', members: [1], repos: [] }] });
   await assert.rejects(act('people-onboard', { id: 'lee', by: 'lee', teams: ['eng'] }), /lee is employee/);
   const r = await act('people-onboard', { id: 'lee', by: 'dana', teams: ['eng'], repos: '' });
   assert.match(r.said, /lee is onboarded/);
+  assert.match((await act('people-add', { id: 'kit', login: 'kit', email: 'k@a.test', department: 'eng', position: 'Engineer', authority: 'employee', by: 'dana', teams: ['eng'], repos: '' })).said, /kit is added .*GitHub confirmed every grant/, 'teams chosen on the form are granted at once');
   assert.deepEqual(granted, ['eng/lee']);
   assert.ok(r.lines!.some((l) => l.includes('Claude Code')), 'the steps the person does themself are told');
   assert.doesNotMatch(JSON.stringify(page.endpoints.people!(none)), /@a\.test/, 'an email address is taken and never shown');
@@ -182,4 +191,41 @@ test('an agent session is started and carried on from the page, as the same sess
   await act('session-say', { id, request: 'And the tax' });
   assert.equal(store.take(id!), 'And the tax');
   await assert.rejects(act('session-say', { id: 's99', request: 'x' }), /no session s99/);
+
+  // What the terminal sets with edits, /model, /thinking and /mode.
+  type View = { entries: { kind: string }[]; set: { edits: boolean; model: string; effort: string; mode: string; allowed: string[] } };
+  const view = async (): Promise<View> => await log() as unknown as View;
+  assert.deepEqual((await view()).entries.map((e) => e.kind), ['you', 'you']);
+  assert.deepEqual((await view()).set, { edits: false, model: 'auto', effort: 'default', mode: 'ask', allowed: [] });
+  await act('session-set', { id, edits: true });
+  await act('session-set', { id, model: 'opus', effort: 'high', mode: 'pinned' });
+  assert.deepEqual((await view()).set, { edits: true, model: 'opus', effort: 'high', mode: 'pinned', allowed: [] });
+  await assert.rejects(act('session-set', { id, effort: 'huge' }), /thinking is one of/);
+  await assert.rejects(act('session-set', { id, model: '--dangerous flag' }), /not a model/);
+  await assert.rejects(act('session-set', { id }), /say what to change/);
+
+  // Only a tool the last reply was refused can be allowed, and the message is sent again.
+  await assert.rejects(act('session-allow', { id, tool: 'Bash' }), /was not refused/);
+  store.say(id!, ['! Bash was not allowed. To allow it: allow Bash, then ask again', '-- done']);
+  running = [];
+  await act('session-allow', { id, tool: 'Bash' });
+  assert.deepEqual((await view()).set.allowed, ['Bash']);
+  assert.equal(store.take(id!), 'And the tax');
+
+  running = [`agent:${id}`];
+  await assert.rejects(act('session-delete', { id }), /still answering/);
+  running = [];
+  await act('session-delete', { id });
+  assert.equal(store.list().length, 0);
+});
+
+test('the people read from GitHub teams who are not in the registry are listed, with their teams, until they are added', async () => {
+  const root = temp('unlisted');
+  const page = companyPagesApi(root, github, undefined as never), act = doer(page.actions);
+  const view = () => page.endpoints.people!(none) as { unlisted: { login: string; githubId: number; teams: string[] }[] };
+  await act('people-add', { id: 'dana', login: 'dana', email: 'd@a.test', department: 'ops', position: 'CEO', authority: 'company_owner' });
+  importSnapshot(root, { version: 1, org: 'acme', importedAt: 'x', teams: [{ slug: 'eng', members: [1, 2], repos: [] }, { slug: 'ops', members: [1, 3], repos: [] }], logins: { dana: 1, lee: 2, ann: 3 } });
+  assert.deepEqual(view().unlisted, [{ login: 'ann', githubId: 3, teams: ['ops'] }, { login: 'lee', githubId: 2, teams: ['eng'] }]);
+  await act('people-add', { id: 'lee', login: 'lee', email: 'l@a.test', department: 'eng', position: 'Engineer', authority: 'employee', by: 'dana' });
+  assert.deepEqual(view().unlisted.map((u) => u.login), ['ann']);
 });

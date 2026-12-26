@@ -305,7 +305,10 @@ export function onecrewHooks(o: StandardsOptions): Record<string, HookEntry[]> {
   };
   // Between messages: background check results, and a response style the person has switched. Silent otherwise.
   hooks.UserPromptSubmit = [{ hooks: [cmd('check-results', 30)] }];
-  if (o.packs.includes('continuity') || o.packs.includes('git-hooks')) hooks.SessionStart = [{ hooks: [cmd('session-start', 30)] }];
+  if (o.packs.includes('continuity') || o.packs.includes('git-hooks')) {
+    hooks.SessionStart = [{ hooks: [cmd('session-start', 30)] }];
+    hooks.SessionEnd = [{ hooks: [cmd('session-end', 30)] }];
+  }
   return hooks;
 }
 
@@ -320,7 +323,7 @@ export function mergeClaudeSettings(root: string, o: StandardsOptions, only?: st
     try { settings = JSON.parse(before) as Record<string, unknown>; } catch { throw new Error('.claude/settings.json is not valid JSON; fix it or choose "keep" for the agent hooks'); }
   }
   const hooks = (settings.hooks ?? {}) as Record<string, HookEntry[]>;
-  for (const [event, mine] of Object.entries(onecrewHooks(o)).filter(([e]) => !only || e === only)) {
+  for (const [event, mine] of Object.entries(onecrewHooks(o)).filter(([e]) => !only || e === only || (only === 'SessionStart' && e === 'SessionEnd'))) {
     hooks[event] = [...(hooks[event] ?? []).filter((e) => !isOwnEntry(e)), ...mine];
   }
   settings.hooks = hooks;

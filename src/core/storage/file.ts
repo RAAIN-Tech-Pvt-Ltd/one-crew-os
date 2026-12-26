@@ -1,7 +1,7 @@
 /** The default adapter: one JSON file per key under `<root>/<collection>/<key>.json`, written atomically. No database file is ever created. */
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { refuseSecrets } from './guard.ts';
 import { checkName, type Capabilities, type Json, type Storage } from './types.ts';
 
@@ -18,7 +18,7 @@ export class FileStorage implements Storage {
 
   get(collection: string, key: string): Json | undefined {
     const p = this.path(collection, key);
-    return existsSync(p) ? readJson<Json>(p, null) : undefined;
+    return existsSync(p) ? readRecord<Json>(p, null) : undefined;
   }
   put(collection: string, key: string, value: Json): void {
     refuseSecrets(collection, key, value);
@@ -49,7 +49,9 @@ export class FileStorage implements Storage {
     for (;;) {
       try { writeFileSync(lock, String(process.pid), { flag: 'wx' }); break; } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { rmSync(lock, { force: true }); continue; }
+        const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+        if (since === undefined) continue; // let go between the two calls
+        if (Date.now() - since > LOCK_STALE_MS) { rmSync(lock, { force: true }); continue; }
         if (Date.now() > deadline) throw new Error(`storage is locked by another process (${lock}); wait for it or remove the lock if that process is gone`);
         const until = Date.now() + 20;
         while (Date.now() < until) { /* spin */ }

@@ -38,11 +38,15 @@ test('the local web signs in by token, serves only its own endpoints, and stops'
   assert.match(cookie, /^onecrew_web=/);
   const reuse = await drain(fetch(base + '/login?token=' + token));
   assert.equal(reuse.status, 403, 'the token signs in once');
+  for (const none of ['/login', '/login?token=']) assert.equal((await drain(fetch(base + none, { redirect: 'manual' }))).status, 403, `${none} signs nobody in after the token was used`);
 
   // with the session: the shell and the data answer
   const page = await fetch(base + '/', { headers: { cookie } });
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /OneCrew OS/);
+  const text = await page.text(), once = /<script nonce="([\w-]+)">/.exec(text)![1]!;
+  assert.match(text, /OneCrew OS/);
+  assert.ok(page.headers.get('content-security-policy')!.includes(`script-src 'nonce-${once}'`), 'only the page\'s own script runs');
+  assert.deepEqual([page.headers.get('x-content-type-options'), page.headers.get('referrer-policy')], ['nosniff', 'same-origin']);
   const view = await fetch(base + '/api/status', { headers: { cookie } });
   assert.equal(view.status, 200);
   const body = (await view.json()) as { root: string; projects: { name: string }[] };
@@ -197,7 +201,7 @@ test('a write needs the session, the Origin, the CSRF token, JSON and an idempot
 test('the page escapes values it shows', () => {
   // the shell builds HTML from workspace data; every interpolated value must pass through esc()
   const src = readFileSync(new URL('../src/web/server.ts', import.meta.url), 'utf8');
-  const script = src.slice(src.indexOf('<script>'), src.indexOf('</script>'));
+  const script = src.slice(src.indexOf('<script nonce='), src.indexOf('</script>'));
   assert.match(script, /const esc = /);
   const raw = script.match(/\b(?:c|e|p|j|s)\.(?:command|description|state|name|project|root|stop|id|at|control)\b/g) ?? [];
   const unescaped = script.split('\n').flatMap((line) => (line.match(/'\s*\+\s*\(?(?:c|e|p|j|s)\.(?!last\b)\w+(?!\w|\s*(?:===|\?))/g) ?? []).filter((m) => !/esc\(/.test(m)));

@@ -1,6 +1,6 @@
 /** `onecrew storage plan`: show, default and set the provider of each data category. Nothing is written without --yes. */
 import { moveRecords, type MoveOptions } from '../company/records.ts';
-import { CATEGORIES, DEFAULTS, matrix, planChanges, PROVIDERS, readPlan, savePlan, validate, withoutAdapter, type Choices, type Mode, type Provider } from './plan.ts';
+import { CATEGORIES, DEFAULTS, matrix, planChanges, PROVIDERS, readPlan, savePlan, validate, withoutAdapter, type Choices, type Mode, type Provider, planFile } from './plan.ts';
 
 export function planCommand(args: string[], root: string, out: (t: string) => void, move: MoveOptions = {}): number {
   const yes = args.includes('--yes');
@@ -22,7 +22,7 @@ export function planCommand(args: string[], root: string, out: (t: string) => vo
     for (const r of report.filter((x) => x.records)) out(`${yes ? 'Moved' : 'Would move'} ${r.records} ${r.kind} record${r.records === 1 ? '' : 's'} from ${PROVIDERS[r.from as Provider]?.label ?? r.from} to ${PROVIDERS[r.to as Provider]?.label ?? r.to}, each checked after copying${yes ? '; the old copy is left as it was' : ''}.`);
     if (!yes) { out('Nothing saved. Add --yes to save this plan.'); return 0; }
     savePlan(root, { version: 1, mode, choices });
-    out('Saved to .onecrew/storage-plan.json.');
+    out(`Saved to ${planFile(root)}.`);
     return 0;
   };
 

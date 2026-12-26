@@ -11,6 +11,9 @@ export interface Evidence { /** Where it is, from the run's folder. */ file: str
 export interface StepRun { n: number; text: string; state: 'waiting' | 'running' | 'done' | 'failed' | 'not reached'; /** What was on the screen, in words. */ saw?: string; /** What was done, as code the tool gives for it. */ did: string[]; at?: number; /** Carried out from pictures of the screen. */ vision?: boolean }
 export interface Judged { text: string; met?: boolean; saw?: string; /** The statement of a script that proves it again. */ proof?: string }
 export type CaseState = 'waiting' | 'running' | 'passed' | 'failed' | 'blocked' | 'stopped';
+/** Something a tester would tell the team although no expectation names it. */
+export const FOUND = ['bug', 'improvement', 'gap'] as const;
+export interface Found { type: (typeof FOUND)[number]; title: string; /** What the screen showed. */ saw: string; /** What it should do instead. */ better: string; severity: 'high' | 'medium' | 'low'; /** The step it was seen in. */ step?: number }
 export interface CaseRun {
   id: string; name: string; target: Target; project?: string; source?: string; state: CaseState;
   /** Why it failed or could not run. */
@@ -24,10 +27,11 @@ export interface CaseRun {
   refused?: string[];
   evidence: Evidence[];
   notes: string[];
+  found?: Found[];
   /** The finding its failure is counted under. */
   finding?: string;
 }
-export interface QaRun { id: string; /** What was asked for: `tag:smoke`, a case. */ what: string; startedAt: number; endedAt?: number; pid: number; state: 'running' | 'done' | 'stopped'; trigger: 'by hand' | 'schedule' | 'fix'; /** The environment it ran on; this computer's own app when absent. */ on?: string; cases: CaseRun[] }
+export interface QaRun { id: string; /** What was asked for: `tag:smoke`, a case. */ what: string; startedAt: number; endedAt?: number; pid: number; state: 'running' | 'done' | 'stopped'; trigger: 'by hand' | 'schedule' | 'fix' | 'pull'; /** The pull request it tests. */ pull?: number; /** The environment it ran on; this computer's own app when absent. */ on?: string; cases: CaseRun[] }
 
 export const freshCase = (c: Case): CaseRun => ({
   id: c.id, name: c.name, target: c.target, ...(c.project ? { project: c.project } : {}), ...(c.source ? { source: c.source } : {}), state: 'waiting',
@@ -45,8 +49,8 @@ export class QaRuns {
   constructor(root: string, home?: string) { this.dir = join(qaDir(root, home), 'runs'); }
   folder(id: string, ...more: string[]): string { if (!/^Q-[\w-]+$/.test(id)) throw new Error(`there is no QA run ${id || '(none given)'}`); return join(this.dir, id, ...more); }
 
-  create(what: string, cases: readonly Case[], trigger: QaRun['trigger'], now: number, on?: string): QaRun {
-    const run: QaRun = { id: `Q-${now.toString(36)}${randomBytes(2).toString('hex')}`, what, startedAt: now, pid: process.pid, state: 'running', trigger, ...(on ? { on } : {}), cases: cases.map(freshCase) };
+  create(what: string, cases: readonly Case[], trigger: QaRun['trigger'], now: number, on?: string, pull?: number): QaRun {
+    const run: QaRun = { id: `Q-${now.toString(36)}${randomBytes(2).toString('hex')}`, what, startedAt: now, pid: process.pid, state: 'running', trigger, ...(on ? { on } : {}), ...(pull ? { pull } : {}), cases: cases.map(freshCase) };
     mkdirSync(this.folder(run.id), { recursive: true, mode: 0o700 });
     this.write(run);
     for (const old of this.ids().slice(KEPT)) rmSync(this.folder(old), { recursive: true, force: true });

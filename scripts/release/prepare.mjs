@@ -6,14 +6,15 @@
 // Dry run by default: it prints the version and the notes and writes nothing.
 //
 //   node scripts/release/prepare.mjs patch|minor|major|X.Y.Z            dry run
-//   node scripts/release/prepare.mjs minor --write                      write the version and CHANGELOG.md, then run the
-//                                                                       tests and record them on the site's status page
+//   node scripts/release/prepare.mjs minor --write                      write the version, CHANGELOG.md and the guides'
+//                                                                       "tested with" lines, then run the tests and
+//                                                                       record them on the site's status page
 //
 // Then: review CHANGELOG.md, commit "release: vX.Y.Z" and run scripts/release/release-local.mjs (or publish a
 // GitHub release on this repository for the release workflow). A change record says "Release: none" to stay out of
 // the notes; the notes are public, so they say what a user sees and never name a private path.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -135,7 +136,7 @@ export function lastTag() {
   try { return execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
 }
 
-function main() {
+async function main() {
   const argv = process.argv.slice(2);
   const part = argv.find((a) => !a.startsWith('--'));
   if (!part || argv.includes('--help')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 14).join('\n')); process.exit(part ? 0 : 2); }
@@ -161,9 +162,16 @@ function main() {
   if (next !== current) for (const [file, , after] of versionEdits(read, current, next)) writeFileSync(join(ROOT, file), after);
   writeFileSync(join(ROOT, 'CHANGELOG.md'), updated);
   console.log(`wrote v${next} to package.json, package-lock.json, src/core/daemon/supervisor.ts and CHANGELOG.md.`);
+  // The tests below follow every guide on this computer, so each says it was tested with this version, here and today.
+  const { testedNow } = await import('../../apps/onecrew-website/src/guides.mjs');
+  const docs = join(ROOT, 'apps', 'onecrew-website', 'content', 'docs');
+  const os = { win32: 'Windows', darwin: 'macOS' }[process.platform] ?? 'Linux';
+  for (const f of readdirSync(docs).filter((n) => n.startsWith('guide-'))) writeFileSync(join(docs, f), testedNow(readFileSync(join(docs, f), 'utf8'), { version: next, date, os }));
+  // Without the network the page keeps the counts it has, with their date.
+  try { execFileSync('npm', ['run', 'site:feedback', '--', '--file'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' }); } catch { console.error('The public capability reports were not read, so the capabilities page keeps its last counts. To try again: npm run site:feedback'); }
   // The status page names the version, commit and test counts of what is released, so they are recorded now, not typed.
   for (const script of ['site:status', 'site:build']) execFileSync('npm', ['run', script], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
   console.log(`next: read CHANGELOG.md, then  git commit -am "release: v${next}"  and  node scripts/release/release-local.mjs`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();

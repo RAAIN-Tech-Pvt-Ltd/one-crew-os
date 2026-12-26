@@ -8,9 +8,11 @@ import { patchFor, renderChanges, type ChangeSet } from '../changes.ts';
 import { verificationLine } from './verification.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { PlatformCall } from '../schedule/platform.ts';
 import { VERSION } from '../daemon/supervisor.ts';
+import { agentWorkKept, shareRuns, teamLines, teamWork } from './team.ts';
 
-export interface RunsIo { out: (t: string) => void; store: RunStore; start?: LifecycleDeps['start']; /** Whether the work map holds this item; absent where it cannot be asked. */ hasItem?: (id: string) => boolean }
+export interface RunsIo { out: (t: string) => void; store: RunStore; start?: LifecycleDeps['start']; /** Whether the work map holds this item; absent where it cannot be asked. */ hasItem?: (id: string) => boolean; /** The account's part of our platform; this computer's sign-in when absent. */ platform?: PlatformCall }
 
 const KIND_FROM = { person: 'you said so', work: 'the work says so', rules: 'from the words of the request', model: 'a small model read the request', default: 'nothing said otherwise' } as const;
 const MARK = { pending: '[ ]', in_progress: '[>]', completed: '[x]' } as const;
@@ -55,6 +57,23 @@ export async function runsCommand(args: string[], io: RunsIo): Promise<number> {
     if (json) { io.out(JSON.stringify({ summary: counts, runs: all }, null, 2)); return 0; }
     const filtered = Boolean(state || words);
     io.out([RUN_GROUPS.map((g) => `${counts[g]} ${g}`).join(' · '), all.length ? all.map(line).join('\n') : filtered ? 'no run matches' : 'no agent runs recorded yet'].join('\n'));
+    return 0;
+  }
+  if (sub === 'platform') {
+    const { platformRuns } = await import('../schedule/platform.ts');
+    return platformRuns({ out: io.out, json, ...(io.platform ? { call: io.platform } : {}) });
+  }
+  if (sub === 'share') {
+    if (!agentWorkKept(io.store.root)) { io.out(teamLines(teamWork(io.store.root)).at(-1)!); return 1; }
+    const n = shareRuns(io.store.root, io.store);
+    io.out(n ? `${n} ${n === 1 ? 'run' : 'runs'} added to the company's record` : 'Nothing new: every finished run is in the company\'s record');
+    return 0;
+  }
+  if (sub === 'team') {
+    const days = Number(flag('--days') ?? 30);
+    if (!(Number.isInteger(days) && days >= 1 && days <= 366)) { io.out('--days takes a number from 1 to 366'); return 2; }
+    const w = teamWork(io.store.root, days);
+    io.out(json ? JSON.stringify(w, null, 2) : teamLines(w).join('\n'));
     return 0;
   }
   if (sub === 'show' || sub === 'changes' || sub === 'events' || sub === 'cancel' || sub === 'observe' || sub === 'audit' || sub === 'plan' || sub === 'link' || sub === 'timeline' || sub === 'tool' || sub === 'export' || ACTIONS.includes(sub as Action)) {
@@ -157,6 +176,6 @@ export async function runsCommand(args: string[], io: RunsIo): Promise<number> {
       await new Promise((ok) => setTimeout(ok, 500));
     }
   }
-  io.out('usage: onecrew runs [list|show|plan|link|timeline|tool|export|observe|audit|events|pause|resume|interfere|redirect|modify|stop|cancel] <run|last> [text] [--json]');
+  io.out('usage: onecrew runs [list|team|platform|share|show|plan|link|timeline|tool|export|observe|audit|events|pause|resume|interfere|redirect|modify|stop|cancel] <run|last> [text] [--json]');
   return 2;
 }

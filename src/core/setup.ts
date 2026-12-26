@@ -49,19 +49,29 @@ import { inspectSite } from './site/existing.ts';
 import { checkVisibility } from './site/visibility.ts';
 import { boardCommand } from './board/cli.ts';
 import { BOARD_FILE } from './board/config.ts';
+import { TEMPLATES } from './board/template.ts';
 import { ghCli, type Gh } from './git/github.ts';
 import { readPlan, type Mode as StorageMode } from './storage/plan.ts';
 import { runCompanySetup, saveStoragePlan, type CompanySetupIO } from './company/setup.ts';
 import { signInChecker } from './agents/sign-in.ts';
 import type { AgentProviderId } from './agents/providers.ts';
 import type { SetupProgress } from './setup-progress.ts';
+import { choice, type SetupEvent, type SetupForm } from './setup-show.ts';
+import { recordsLines, recordsState } from './company/home.ts';
+import { which } from './agents/providers.ts';
+import { AgentOpsStore } from './agentops/store.ts';
+import { DEFAULT_FILTER, type FreeFilter } from './routing/trust.ts';
 
 export interface SetupIO {
   say: (text: string) => void;
   /** `key` identifies the question; an empty answer means "take the default". */
-  ask: (question: string, key: string) => Promise<string>;
+  ask: (question: string, key: string, form?: SetupForm) => Promise<string>;
+  /** What a page draws its steps from. Absent in a terminal, which reads the printed words. */
+  show?: (e: SetupEvent) => void;
   /** Whether a local Ollama server answers, so the assistant step can say it. Replaced in tests. */
   ollama?: () => Promise<OllamaState | null>;
+  /** Whether OpenCode, whose free models can carry on, is installed here. */
+  openCode?: () => Promise<boolean>;
   /** Installs a missing coding agent. Absent uses the real npm installer; tests say what happens without installing. */
   ensure?: (tool: { name: string; command: string; install?: string }, out: (line: string) => void) => Promise<string | null>;
   /** Runs a provider's own sign-in screen interactively. Absent uses the same runner `onecrew account login` uses. */
@@ -97,6 +107,8 @@ export interface SetupOptions {
 
 /** Steps of the whole setup; one repository alone takes three. */
 const EVERY = 11;
+const SHORT_STEPS = ['Your coding agent', 'A few rules for it', 'Check and save'];
+const EVERY_STEP = ['Your computer', 'Your project folder', 'Extra folders', 'Your projects', 'Start automatically', 'Testing and the live screen', 'Your AI assistants', 'Rules for your AI assistant', 'Shared to-do list', 'Company OS', 'Check and save'];
 const RULE = '─'.repeat(64);
 
 /** The person left the questions; nothing has been written. */
@@ -122,6 +134,7 @@ export async function runSetup(io: SetupIO, o: SetupOptions): Promise<InitResult
   const progress = o.yes ? undefined : io.progress;
   const probes: Probes = {
     tools: () => (tools ??= checkTools()), agents: () => (found ??= (io.detect ?? detectAll)()), ollama: () => io.ollama?.() ?? ollamaState(),
+    openCode: () => io.openCode?.() ?? which('opencode').then(Boolean),
     signedIn: async (id, path) => (io.signedIn ? io.signedIn(id, path) : checker.signedIn(id, path)),
     signInCommand: checker.command,
     keep: progress ? (step) => progress.save(Object.fromEntries([...memory].filter(([id]) => !notKept(id))), step) : () => undefined,
@@ -143,7 +156,7 @@ export async function runSetup(io: SetupIO, o: SetupOptions): Promise<InitResult
     io.say('    2) Start over');
     let pick = '';
     for (let tries = 0; tries < 3 && !pick; tries++) {
-      const a = (await io.ask('  Type 1 or 2 (Enter = 1) ', 'resume')).trim().toLowerCase();
+      const a = (await io.ask('  Type 1 or 2 (Enter = 1) ', 'resume', { label: `You started this before and got to step ${saved.step}`, help: 'Your answers were kept on this computer. Nothing in your project was changed.', kind: 'choice', value: '1', options: [{ value: '1', label: 'Continue where I left off' }, { value: '2', label: 'Start over' }] })).trim().toLowerCase();
       if (/^(quit|exit)$/.test(a)) throw new Cancelled();
       if (!a || /^(1|c|continue)$/.test(a)) pick = 'continue';
       else if (/^(2|s|start over|restart)$/.test(a)) pick = 'restart';
@@ -177,6 +190,7 @@ interface Probes {
   agents: () => ReturnType<typeof detectAll>;
   /** Whether a local Ollama server answers. Replaced in tests so setup can be driven without one. */
   ollama: () => Promise<OllamaState | null>;
+  openCode: () => Promise<boolean>;
   /** Whether a provider is signed in with an account. */
   signedIn: (id: AgentProviderId, path: string | null) => Promise<boolean>;
   /** The arguments that open a provider's sign-in, and what to tell the person about it. */
@@ -203,7 +217,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   const seen = new Map<string, number>();
   const trail: string[] = [];
   const say = (text: string) => { if (quiet) held.push(text); else io.say(text); };
-  const ask = async (q: string, key: string, fallback = ''): Promise<string> => {
+  const ask: Ask = async (q, key, fallback = '', form) => {
     const nth = seen.get(key) ?? 0;
     seen.set(key, nth + 1);
     const id = `${key}#${nth}`;
@@ -222,7 +236,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     }
     if (before) io.say(`  your earlier answer: ${before}   (Enter keeps it)`);
     for (;;) {
-      const typed = (await io.ask(q, key)).trim();
+      const typed = (await io.ask(q, key, form && before ? { ...form, value: before } : form)).trim();
       if (!o.yes && /^(quit|exit)$/i.test(typed)) throw new Cancelled();
       if (!o.yes && /^(back|<)$/i.test(typed)) {
         const previous = trail.at(-1);
@@ -240,7 +254,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   };
   const yesNo = async (q: string, key: string, def: boolean): Promise<boolean> => {
     for (let tries = 0; tries < 3; tries++) {
-      const a = (await ask(`${q} (y/n, Enter = ${def ? 'yes' : 'no'}) `, key)).toLowerCase();
+      const a = (await ask(`${q} (y/n, Enter = ${def ? 'yes' : 'no'}) `, key, '', { label: q.trim(), kind: 'yesno', value: def ? 'y' : 'n' })).toLowerCase();
       if (!a) return def;
       if (/^(y|yes|true|1)$/.test(a)) return true;
       if (/^(n|no|false|0)$/.test(a)) return false;
@@ -252,7 +266,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     say(`\n  ${question}`);
     options.forEach((text, i) => say(`    ${i + 1}) ${text}`));
     for (let tries = 0; tries < 3; tries++) {
-      const a = await ask(`  Type a number from 1 to ${options.length} (Enter = ${def}) `, key, String(def));
+      const a = await ask(`  Type a number from 1 to ${options.length} (Enter = ${def}) `, key, String(def), { label: question.trim(), kind: 'choice', value: String(def), options: options.map((text, i) => choice(String(i + 1), text)) });
       const n = Number(a);
       if ((Number.isInteger(n) && n >= 1 && n <= options.length) || names.includes(a.toLowerCase())) return a;
       say(`  "${a}" is not one of the choices.`);
@@ -261,6 +275,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   };
   const step = (n: number, title: string, why: string) => {
     current = n;
+    io.show?.({ part: n, titles: total === EVERY ? EVERY_STEP : SHORT_STEPS, why: why.replace(/\n/g, ' '), saves: 'end' });
     heading = `\n${RULE}\nStep ${n} of ${total}: ${title}\n${why}\n${RULE}`;
     held = [];
     if (!quiet) io.say(heading);
@@ -317,16 +332,21 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     step(3, 'Check and save', 'Nothing has been written yet.');
     const first = runs[0];
     const wide = Math.max(12, ...suites.map((s) => s.project.length + 6));
-    say(`\n  ${'folder'.padEnd(wide)}  ${root}`);
-    say(`  ${'coding agent'.padEnd(wide)}  ${agent ? `${agent.name}, ${stands(agent)}` : 'none for now'}`);
-    say(`  ${'rules'.padEnd(wide)}  ${kit ? (rules === 3 ? 'as they are now' : `${kit.adds} new file${kit.adds === 1 ? '' : 's'} in this repository`) : 'none'}`);
-    for (const s of suites) say(`  ${`test ${s.project}`.padEnd(wide)}  ${s.command}`);
-    if (!suites.length) say(`  ${'tests'.padEnd(wide)}  none found`);
+    const review: { step?: number; label: string; value: string }[] = [
+      { label: 'folder', value: root }, { label: 'coding agent', value: agent ? `${agent.name}, ${stands(agent)}` : 'none for now' },
+      { label: 'rules', value: kit ? (rules === 3 ? 'as they are now' : `${kit.adds} new file${kit.adds === 1 ? '' : 's'} in this repository`) : 'none' },
+      ...(suites.length ? suites.map((s) => ({ label: `test ${s.project}`, value: s.command })) : [{ label: 'tests', value: 'none found' }]),
+    ];
+    say('');
+    for (const r of review) say(`  ${r.label.padEnd(wide)}  ${r.value}`);
     const commands = kit ? checkCommands(root, kit.options) : [];
     if (commands.length) say(`\n  The checks may run ${commands.length === 1 ? 'this command' : 'these commands'} on this computer:`);
     for (const c of commands) say(`    ${c}`);
+    if (commands.length) review.push({ label: 'checks may run', value: commands.join('\n') });
     for (;;) {
-      const a = (await ask(first ? `Press Enter to save and start ${first.name}. s = save only, n = cancel: ` : 'Press Enter to save, n = cancel: ', 'confirm')).toLowerCase();
+      const a = (await ask(first ? `Press Enter to save and start ${first.name}. s = save only, n = cancel: ` : 'Press Enter to save, n = cancel: ', 'confirm', '', {
+        label: 'Is this right?', kind: 'choice', value: '', review, options: [{ value: '', label: first ? `Save and start ${first.name}` : 'Save' }, ...(first ? [{ value: 's', label: 'Save only' }] : []), { value: 'n', label: 'Do not save' }],
+      })).toLowerCase();
       memory.delete(`confirm#${(seen.get('confirm') ?? 1) - 1}`);
       if (/^(n|no|cancel)$/.test(a)) { say('Nothing was saved. Run onecrew setup again whenever you like.'); return null; }
       if (/^(|y|yes|s|save)$/.test(a)) {
@@ -397,7 +417,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   // A mistyped path is asked again rather than ending the setup.
   for (let tries = 0; tries < 3 && !root; tries++) {
     say(`\n  Folder   ${guess}`);
-    const typed = resolve(o.cwd, await ask('Press Enter to use this folder, or type another one: ', 'root', guess));
+    const typed = resolve(o.cwd, await ask('Press Enter to use this folder, or type another one: ', 'root', guess, { label: 'Where is your project?', help: 'The folder on this computer that holds it.', kind: 'text', value: guess }));
     if (existsSync(typed)) root = typed;
     else say(`  there is no folder at ${typed}. Press Enter for the one shown above, or type a folder that exists.`);
   }
@@ -437,7 +457,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     say('\n  Already set up here. Nothing below is asked again unless you choose it:');
     for (const n of keep) say(`    [${n}] ${before[n]}`);
     for (let tries = 0; tries < 3; tries++) {
-      const a = o.yes ? '' : (await ask('  Enter = keep all of these as they are. Or type the step numbers to change, such as 3,7: ', 'again')).trim();
+      const a = o.yes ? '' : (await ask('  Enter = keep all of these as they are. Or type the step numbers to change, such as 3,7: ', 'again', '', { label: 'This is set up already. What do you want to change?', help: 'Tick what to go through again. Everything else stays as it is.', kind: 'checks', none: '', options: [...keep].map((n) => ({ value: String(n), label: EVERY_STEP[n - 1]!, note: before[n]! })) })).trim();
       const nums = a ? a.split(/[\s,]+/).map(Number) : [];
       if (nums.every((n) => keep.has(n) || (n === 9 && keep.has(8)))) { for (const n of nums) keep.delete(n === 9 ? 8 : n); break; }
       say(`  "${a}" is not one of the steps listed above.`);
@@ -496,7 +516,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       say('\n  COMPANY: one business repository for the whole company, with a folder inside it for each product.');
       const typed = (await ask(guess
         ? `  Your company is ${guess.name}${remote ? ` (the GitHub owner ${remote.owner})` : ''}. Press Enter if that is right, type its name if not, or "none" if this is just you: `
-        : '  What is your company called? (Enter = none, this is just you): ', 'company:name')).trim();
+        : '  What is your company called? (Enter = none, this is just you): ', 'company:name', '', { label: 'What is your company called?', kind: 'text', ...(guess ? { value: guess.name, help: remote ? `Found from the GitHub owner ${remote.owner}.` : 'Found from what is on this computer.' } : {}), skip: { value: 'none', label: 'It is just me' } })).trim();
       if (/^(none|no|n)$/i.test(typed)) confirmed = null;
       else if (typed) confirmed = { owner: guess?.owner ?? typed, ...companyName(typed) };
       else confirmed = guess;
@@ -505,7 +525,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     if (company) {
       product = kebab(o.preset?.product ?? config.product ?? basename(root));
       if (!o.preset?.product) {
-        const typed = (await ask(`  This repository is the product ${product} of ${company.name}. Press Enter if that is right, or type its name: `, 'company:product')).trim();
+        const typed = (await ask(`  This repository is the product ${product} of ${company.name}. Press Enter if that is right, or type its name: `, 'company:product', '', { label: `Which product of ${company.name} is this repository?`, kind: 'text', value: product })).trim();
         if (typed) product = kebab(typed);
       }
       around = neighbours(root, company.owner);
@@ -513,7 +533,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
         say(`\n  Other repositories of ${company.name} beside this one:`);
         around.same.forEach((s, i) => say(`    ${i + 1}) ${s.name}`));
         for (let tries = 0; tries < 3; tries++) {
-          const a = (await ask('  Are they products of the same company? Enter = all, "none", or numbers such as 1,3: ', 'company:products')).trim().toLowerCase();
+          const a = (await ask('  Are they products of the same company? Enter = all, "none", or numbers such as 1,3: ', 'company:products', '', { label: `Which of these are products of ${company!.name} too?`, help: 'They are the other repositories beside this one.', kind: 'checks', none: 'none', value: around!.same.map((_, i) => i + 1).join(','), options: around!.same.map((s, i) => ({ value: String(i + 1), label: s.name })) })).trim().toLowerCase();
           const picked = a === '' || a === 'all' ? around.same.map((_, i) => i + 1) : a === 'none' ? [] : a.split(/[\s,]+/).map(Number);
           if (picked.every((n) => Number.isInteger(n) && n >= 1 && n <= around.same.length)) {
             opts.otherProducts = picked.map((n) => ({ name: kebab(around.same[n - 1]!.name), dir: around.same[n - 1]!.dir }));
@@ -551,7 +571,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       const act = choices[Number(await choose(at ? `We found one: ${at}` : 'You do not have one yet.', 'company:os', choices.map((c) => c.label), def)) - 1]?.act ?? 'none';
       if (act === 'none') opts.skip.push(role);
       else if (act === 'other') {
-        const p = await ask('  Type the folder (Enter = I do not want one): ', 'company:os:path');
+        const p = await ask('  Type the folder (Enter = I do not want one): ', 'company:os:path', '', { label: 'Where is the company repository on this computer?', kind: 'text', skip: { value: '', label: 'I do not want one' } });
         if (!p) opts.skip.push(role);
         else {
           opts.paths[role] = p;
@@ -559,7 +579,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
         }
       } else if (act === 'create') {
         for (let tries = 0; tries < 3; tries++) {
-          const name = (await ask(`  Name for the company OS (Enter = ${osName}): `, 'company:os:name')).trim() || osName;
+          const name = (await ask(`  Name for the company OS (Enter = ${osName}): `, 'company:os:name', '', { label: 'Name for the company repository', kind: 'text', value: osName })).trim() || osName;
           if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) { opts.names[role] = name; opts.create = true; break; }
           say(`  "${name}" is not a usable folder name (letters, digits, dot, dash and underscore).`);
         }
@@ -603,7 +623,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     }
     // Somewhere else on this computer cannot be searched for, so it is asked before offering to make one.
     if (!found) {
-      const at = await ask('  If you already have one, type where it is (Enter = I do not): ', `companion:${role}:where`);
+      const at = await ask('  If you already have one, type where it is (Enter = I do not): ', `companion:${role}:where`, '', { label: `Do you already have a folder for ${holds}?`, help: 'Type where it is on this computer.', kind: 'text', skip: { value: '', label: 'I do not have one' } });
       if (at) {
         if (existsSync(resolve(o.cwd, at))) { opts.paths[role] = at; say(`  using ${resolve(o.cwd, at)}`); continue; }
         say(`  there is no folder at ${resolve(o.cwd, at)}.`);
@@ -617,14 +637,14 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     ], found ? 1 : 4);
     if (pick === '4') opts.skip.push(role);
     else if (pick === '2') {
-      const p = await ask('  Type the folder (Enter = I do not want one): ', `companion:${role}:path`);
+      const p = await ask('  Type the folder (Enter = I do not want one): ', `companion:${role}:path`, '', { label: `The folder for ${holds}`, kind: 'text', skip: { value: '', label: 'I do not want one' } });
       if (!p) opts.skip.push(role);
       else {
         opts.paths[role] = p;
         if (!existsSync(resolve(o.cwd, p))) { opts.create = true; say(`  ${resolve(o.cwd, p)} does not exist yet; it will be created.`); }
       }
     } else if (pick === '3') {
-      const name = await ask(`  Name for the new folder, such as ${basename(asDefault)} (Enter = none): `, `companion:${role}:name`);
+      const name = await ask(`  Name for the new folder, such as ${basename(asDefault)} (Enter = none): `, `companion:${role}:name`, '', { label: 'Name for the new folder', kind: 'text', value: basename(asDefault), skip: { value: '', label: 'I do not want one' } });
       if (name) { opts.names[role] = name; opts.create = true; } else opts.skip.push(role);
     } else if (!found) { opts.create = true; if (companyWide) opts.names[role] = companyWide; }
     else if (!g.path) opts.paths[role] = found;
@@ -718,7 +738,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     } else say('\n  Examples: npm test, yarn test, python -m pytest, dotnet test. Not sure? Skip it.');
     let check = '';
     for (let tries = 0; tries < 3; tries++) {
-      const typed = await ask(`  ${offered.length ? 'Type a number, or your own command' : 'Type the command'} (Enter = ${suggestion || 'skip'}) `, 'check', suggestion);
+      const typed = await ask(`  ${offered.length ? 'Type a number, or your own command' : 'Type the command'} (Enter = ${suggestion || 'skip'}) `, 'check', suggestion, { label: 'Which command tests the whole project?', help: offered.length ? `Found here: ${offered.map((s) => s.command).join(', ')}.` : 'Such as npm test, python -m pytest or dotnet test.', kind: 'text', ...(suggestion ? { value: suggestion } : {}), skip: { value: 'skip', label: 'Skip it' } });
       if (!/^\d+$/.test(typed)) { check = /^(none|skip)$/i.test(typed) ? '' : typed; break; }
       const picked = offered[Number(typed) - 1];
       if (picked) { check = picked.command; break; }
@@ -831,6 +851,14 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     if (preset) presets.push({ provider: p.id as Provider, preset });
   }
   if (presets.length > 1) say(`  Work goes to ${presets.map((x) => chosen.find((c) => c.id === x.provider)!.name).join(', then ')}: the first one with room. Change the order any time: onecrew models prefer`);
+  // OpenCode's free models carry on when every paid account is at its limit; which of them may is the person's to say.
+  let freeFilter: FreeFilter | undefined;
+  if (chosen.length && (new AgentOpsStore().accounts().some((a) => a.provider === 'opencode') || await probes.openCode())) {
+    const before = new AgentOpsStore().settings().freeModels?.filter ?? DEFAULT_FILTER;
+    const pick = await choose('When your paid accounts are at their limit, which free models may take over?', 'free-models', ['only models hosted in the EU or the US that you trust (recommended)', 'any free model, wherever it is hosted'], before === 'all' ? 2 : 1, ['eu-us', 'all']);
+    freeFilter = pick === '2' || pick.toLowerCase() === 'all' ? 'all' : 'eu-us';
+    say(freeFilter === 'all' ? '  Each free model shows where it is hosted, or that this is unknown.' : '  Name the ones you trust with: onecrew usage free-models --trust');
+  }
 
   // 8 ---------------------------------------------------------------------------------------------------------------
   step(8, 'Rules for your AI assistant', 'Written rules that keep the AI careful. They are ordinary files you can edit,\nand a file you changed is never overwritten.');
@@ -846,7 +874,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     const current = kit.options.workDir;
     const theirs = existsSync(join(root, current)) && readdirSync(join(root, current)).filter((f) => !ONECREW_WORK_FILES.has(f.toLowerCase()));
     if (theirs && theirs.length) say(`  ${current}/ already has ${theirs.length} file(s) of yours (${theirs.slice(0, 3).join(', ')}). onecrew writes only queue.json, journal.jsonl, next.md, handoff.md, handoff.json and items/ there.`);
-    const dir = await ask(`  Folder to keep the list in (Enter = ${current}) `, 'work-dir', current);
+    const dir = await ask(`  Folder to keep the list in (Enter = ${current}) `, 'work-dir', current, { label: 'Which folder should the to-do list be in?', kind: 'text', value: current });
     kit.options.workDir = dir.replace(/[\\/]+$/, '') || '.todo';
     say(`\n  Tasks are written in ${kit.options.workDir}/tasks.md, one "- [ ] task" to a line. That is the only list.`);
     kit.options.work = { ...kit.options.work, source: 'manual', oneList: true };
@@ -889,36 +917,39 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   // 11 --------------------------------------------------------------------------------------------------------------
   step(11, 'Check and save', 'Nothing has been written yet. Look over your choices.');
   const where = workspacePaths(root).config;
-  say(`\n  [2] project folder   ${root}`);
-  say(`      settings saved   ${where}`);
+  const review: { step?: number; label: string; value: string }[] = [];
+  const row = (n: number, label: string, value: string, first = true): void => { review.push({ ...(first ? { step: n } : {}), label, value }); say(`  ${(first ? `[${n}]` : '').padEnd(n > 9 ? 4 : 3)} ${label.padEnd(n > 9 ? 15 : 16)} ${value}`); };
+  say('');
+  row(2, 'project folder', root);
+  row(2, 'settings saved', where, false);
   if (company) {
-    say(`  [3] company          ${company.name} (${company.owner})`);
-    say(`  [3] product          ${product}${opts.otherProducts?.length ? `; also ${opts.otherProducts.map((x) => x.name).join(', ')}` : ''}`);
+    row(3, 'company', `${company.name} (${company.owner})`);
+    row(3, 'product', `${product}${opts.otherProducts?.length ? `; also ${opts.otherProducts.map((x) => x.name).join(', ')}` : ''}`);
   }
   for (const role of COMPANION_ROLES) {
     const p = opts.paths[role];
     const named = opts.names[role] ? defaultCompanionPath(root, role, opts.singleRepo, opts.names[role]) : undefined;
     const g = guessCompanion(root, role);
     const shown = opts.skip.includes(role) ? 'none' : p ? resolve(o.cwd, p) : named ?? g.path ?? `${defaultCompanionPath(root, role, opts.singleRepo)} (will be created)`;
-    say(`  [3] ${`${role} folder`.padEnd(16)} ${role === 'business' && opts.rename ? `${shown}, renamed to ${opts.rename.to} when you save` : shown}`);
+    row(3, `${role} folder`, role === 'business' && opts.rename ? `${shown}, renamed to ${opts.rename.to} when you save` : shown);
   }
-  say(`  [4] \`start\` runs     ${opts.defaults?.join(', ') || listRunnable().filter((p) => p.kind === 'dev-run').map((p) => p.name).join(', ') || 'only what you name'}`);
-  say(`  [5] starts itself    ${auto.join(', ') || 'none'}${auto.length && extra.autoStartOnOpen === false ? ' (only with onecrew up)' : ''}`);
-  say(`  [6] test command     ${opts.checkCommand ?? 'not set'}`);
-  say(`  [6] live screen      ${extra.autoDash ? 'shown after start' : 'only when you ask'}`);
-  say(`  [7] AI assistant     ${describeSetting(extra.agent)}`);
-  say(`  [8] AI rules         ${kit ? kit.options.preset : keepRules ? 'kept as they are' : 'none'}`);
+  row(4, '`start` runs', `${opts.defaults?.join(', ') || listRunnable().filter((p) => p.kind === 'dev-run').map((p) => p.name).join(', ') || 'only what you name'}`);
+  row(5, 'starts itself', `${auto.join(', ') || 'none'}${auto.length && extra.autoStartOnOpen === false ? ' (only with onecrew up)' : ''}`);
+  row(6, 'test command', `${opts.checkCommand ?? 'not set'}`);
+  row(6, 'live screen', `${extra.autoDash ? 'shown after start' : 'only when you ask'}`);
+  row(7, 'AI assistant', `${describeSetting(extra.agent)}`);
+  row(8, 'AI rules', `${kit ? kit.options.preset : keepRules ? 'kept as they are' : 'none'}`);
   if (kit) for (const a of ACTIONS) {
     const parts = PACKS.filter((p) => kit.actions[p.id] === a.id).map((p) => p.title);
-    if (parts.length) say(`      ${a.title}: ${parts.join(', ')}`);
+    if (parts.length) row(8, a.title, parts.join(', '), false);
   }
-  for (const [i, c] of (kit ? checkCommands(root, kit.options) : []).entries()) say(`  ${i ? '   ' : '[8]'} ${i ? ' '.repeat(16) : 'checks may run  '} ${c}`);
-  if (kit?.options.packs.includes('continuity')) say(`  [9] to-do list       ${kit.options.workDir}/tasks.md${kit.options.work.push ? `, matched with GitHub (new tasks: ${kit.options.work.newIssues})` : ', on this computer'}${moving.length ? `; ${moving.length} list(s) to move in` : ''}`);
-  for (const x of presets) say(`  [7] quality or cost  ${chosen.find((c) => c.id === x.provider)?.name ?? x.provider}: ${x.preset} (for all your projects)`);
-  say(`  [10] company records ${savedPlan ? `kept as before (${savedPlan.mode === 'team' ? 'team' : 'one person'})` : storage === 'team' ? 'a team: GitHub and PostgreSQL' : storage === 'solo' ? 'one person: local files and SQLite' : 'decide later'}`);
-  say(`  [10] Company OS      ${companyNow ? 'set up right after saving' : 'later, with onecrew company setup'}`);
+  for (const [i, c] of (kit ? checkCommands(root, kit.options) : []).entries()) row(8, i ? '' : 'checks may run', c, !i);
+  if (kit?.options.packs.includes('continuity')) row(9, 'to-do list', `${kit.options.workDir}/tasks.md${kit.options.work.push ? `, matched with GitHub (new tasks: ${kit.options.work.newIssues})` : ', on this computer'}${moving.length ? `; ${moving.length} list(s) to move in` : ''}`);
+  for (const x of presets) row(7, 'quality or cost', `${chosen.find((c) => c.id === x.provider)?.name ?? x.provider}: ${x.preset} (for all your projects)`);
+  row(10, 'company records', `${savedPlan ? `kept as before (${savedPlan.mode === 'team' ? 'team' : 'one person'})` : storage === 'team' ? 'a team: GitHub and PostgreSQL' : storage === 'solo' ? 'one person: local files and SQLite' : 'decide later'}`);
+  row(10, 'Company OS', `${companyNow ? 'set up right after saving' : 'later, with onecrew company setup'}`);
   for (;;) {
-    const answer = (await ask('Press Enter to save. To change something, type its [number]. n = cancel: ', 'confirm')).toLowerCase();
+    const answer = (await ask('Press Enter to save. To change something, type its [number]. n = cancel: ', 'confirm', '', { label: 'Is this right?', kind: 'choice', value: '', review, options: [{ value: '', label: 'Save' }, { value: 'n', label: 'Do not save' }] })).toLowerCase();
     const redo = Number(answer);
     memory.delete(`confirm#${(seen.get('confirm') ?? 1) - 1}`);
     // Naming a step here changes it, even one that was kept.
@@ -937,6 +968,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   if (result.productFiles.length) say(`  company OS: ${result.productFiles.length} file(s) written for the product folders under products/`);
   // The assistants picked in step 7, whose sign-in is already here, become accounts: picking one is choosing to use it.
   for (const id of useHere) addAccount(id, undefined, undefined, true);
+  if (freeFilter) { const ops = new AgentOpsStore(); const s = ops.settings(); ops.saveSettings({ ...s, freeModels: { trusted: s.freeModels?.trusted ?? [], filter: freeFilter } }); }
   if (presets.length) savePersonalPolicy(join(dataHome(), 'agentops'), presetPolicy(presets));
   if (storage) saveStoragePlan(root, storage, say);
   // The saved record says what a workspace holds, including what this account cannot read: named, never hidden.
@@ -1049,12 +1081,22 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     }
   }
   // The project board (#268): offered when the repository is on GitHub and has no mapping yet. It maps each state onto a
-  // status the project already has; creating a status stays a person's act on GitHub. Written only on a yes.
+  // status the project already has, or makes a new project from a template. Written only on a yes.
   let boardSaved = false;
   if (!o.yes && /github\.com/.test(gitRemote(root)) && !existsSync(join(root, BOARD_FILE))) {
-    say('\nonecrew can move your GitHub project board as pull requests open, checks fail and reviews approve. It needs the\n  project, and which of its statuses each state of the work moves to. It never creates or renames a status.');
-    const ref = await later('  The project, as owner/number such as my-org/7 (Enter = skip the board for now) ', 'board-project');
-    if (ref) {
+    say('\nonecrew can move your GitHub project board as pull requests open, checks fail and reviews approve. It needs the\n  project, and which of its statuses each state of the work moves to. On a project you have, it never creates or renames a status.');
+    say(`  No project yet? Type a template and it makes one: ${TEMPLATES.map((t) => t.id).join(', ')}.`);
+    const ref = await later('  The project, as owner/number such as my-org/7, or a template (Enter = skip the board for now) ', 'board-project');
+    const owner = /github\.com[/:]([\w.-]+)\//.exec(gitRemote(root))?.[1];
+    if (owner && TEMPLATES.some((t) => t.id === ref)) {
+      const make = (...more: string[]) => boardCommand(['create', ref, '--owner', owner, '--title', basename(root), ...more], root, { gh: io.gh ?? ghCli });
+      for (const l of make().lines.filter((x) => !/--yes to make/.test(x))) say(`  ${l}`);
+      if (/^y(es)?$/i.test(await later('  Make this project on GitHub? (y/n, Enter = no) ', 'board-make'))) {
+        const made = make('--yes');
+        boardSaved = made.changed === true && existsSync(join(root, BOARD_FILE));
+        for (const l of made.lines) say(`  ${l}`);
+      }
+    } else if (ref) {
       const gh = io.gh ?? ghCli;
       const shown = boardCommand(['map', '--auto', '--project', ref], root, { gh });
       for (const l of shown.lines.filter((x) => !/--yes to write/.test(x))) say(`  ${l}`);
@@ -1072,12 +1114,14 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   }
   // Company OS writes part by part, so it comes after everything above is saved; leaving it keeps what is done.
   if (companyNow) {
-    try { await runCompanySetup({ say, ask: (q, key) => io.ask(q, key), ...io.company }, { root, yes: false }); } catch (e) {
+    try { await runCompanySetup({ say, ask: (q, key, form) => io.ask(q, key, form), ...(io.show ? { show: io.show } : {}), ...io.company }, { root, yes: false }); } catch (e) {
       if (!(e instanceof Cancelled)) throw e;
       say('\nLeft Company OS. Your setup is saved, and the parts already done are kept: onecrew company setup carries on.');
       return result;
     }
   }
+  const records = recordsState(root);
+  if (records.left.length || records.database) { say(''); for (const l of recordsLines(records)) say(`  ${l}`); }
   say('\nDone. Next, type one of these:');
   say('  onecrew                 open OneCrew OS' + (auto.length ? ` (${auto.join(', ')} start on their own)` : ''));
   say('  onecrew scripts         see everything your projects can run');
@@ -1097,7 +1141,7 @@ const gitRemote = (root: string): string => { try { return execFileSync('git', [
 
 const ONECREW_WORK_FILES = new Set(['tasks.md', 'queue.json', 'journal.jsonl', 'next.md', 'next.onecrew.md', 'handoff.md', 'handoff.onecrew.md', 'handoff.json', 'items', '.lock']);
 
-type Ask = (q: string, key: string, fallback?: string) => Promise<string>;
+type Ask = (q: string, key: string, fallback?: string, form?: SetupForm) => Promise<string>;
 type YesNo = (q: string, key: string, def: boolean) => Promise<boolean>;
 type Choose = (question: string, key: string, options: string[], def: number, names?: string[]) => Promise<string>;
 
@@ -1183,7 +1227,7 @@ const AGENT_NAMES: AgentName[] = ['claude', 'gemini', 'codex'];
  * files for the others would trip its own governance.
  */
 export async function askAgents(
-  ask: (q: string, key: string, fallback?: string) => Promise<string>,
+  ask: Ask,
   say: (text: string) => void,
   current: StandardsOptions['agents'],
 ): Promise<AgentName[]> {
@@ -1193,7 +1237,7 @@ export async function askAgents(
   say('    Type claude, gemini, codex, or all.');
   say('    If your company allows only one, name only that one: its own checks may reject the others.');
   for (let tries = 0; tries < 3; tries += 1) {
-    const typed = (await ask(`  AI tools (Enter = ${shown}) `, 'agents', shown)).trim().toLowerCase() || shown;
+    const typed = (await ask(`  AI tools (Enter = ${shown}) `, 'agents', shown, { label: 'Which AI tools may work on this project?', help: 'If your company allows only one, tick only that one: its own checks may reject the others.', kind: 'checks', value: now.join(','), options: AGENT_NAMES.map((n) => ({ value: n, label: n })) })).trim().toLowerCase() || shown;
     const names = typed === 'all' ? AGENT_NAMES : typed.split(/[\s,]+/).filter(Boolean);
     const unknown = names.filter((n) => !(AGENT_NAMES as string[]).includes(n));
     if (unknown.length || !names.length) { say(`  not known: ${unknown.join(', ') || '(nothing)'}`); continue; }
@@ -1208,10 +1252,10 @@ export async function askAgents(
  * there says. A wrong answer is reported and skipped; the setup goes on.
  */
 export async function askProject(
-  ask: (q: string, key: string, fallback?: string) => Promise<string>, say: (text: string) => void,
+  ask: Ask, say: (text: string) => void,
   root: string, cwd: string, registered: ExtraProject[],
 ): Promise<ExtraProject | null> {
-  const typed = (await ask(`  Which folder is it? A path inside ${root}, such as src/backend: `, 'project:dir')).trim();
+  const typed = (await ask(`  Which folder is it? A path inside ${root}, such as src/backend: `, 'project:dir', '', { label: 'Which folder is it?', help: `A path inside ${root}, such as src/backend.`, kind: 'text', skip: { value: '', label: 'Never mind' } })).trim();
   if (!typed) return null;
   const dir = resolve(root, typed);
   const config: Config = { extraProjects: registered };
@@ -1220,8 +1264,8 @@ export async function askProject(
     if (known) { say(`  ${known}`); return null; }
     const detected = detectStart(dir);
     if (detected) say(`  ${relative(root, dir) || '.'}: ${detected}`);
-    const name = (await ask(`  Its name (Enter = ${defaultName(dir)}) `, 'project:name', defaultName(dir))).trim() || defaultName(dir);
-    const command = detected ? '' : (await ask('  Nothing in that folder says how it starts. Its start command, such as npm run dev: ', 'project:command')).trim();
+    const name = (await ask(`  Its name (Enter = ${defaultName(dir)}) `, 'project:name', defaultName(dir), { label: 'What is it called?', kind: 'text', value: defaultName(dir) })).trim() || defaultName(dir);
+    const command = detected ? '' : (await ask('  Nothing in that folder says how it starts. Its start command, such as npm run dev: ', 'project:command', '', { label: 'How does it start?', help: 'Nothing in that folder says it. A command such as npm run dev.', kind: 'text' })).trim();
     const entry = newProject([name, '--dir', dir, ...(command ? ['--command', command] : [])], root, cwd, config);
     say(`  added ${entry.name}: ${entry.command ?? detected} in ${entry.dir}`);
     return entry;
@@ -1233,7 +1277,7 @@ export async function askProject(
 
 /** Numbers or names, comma separated. Enter keeps what is set now; "none" clears it. */
 async function pickProjects(
-  ask: (q: string, key: string, fallback?: string) => Promise<string>, say: (text: string) => void, question: string, names: string[], key: string, current: string[] | undefined, emptyLabel: string,
+  ask: Ask, say: (text: string) => void, question: string, names: string[], key: string, current: string[] | undefined, emptyLabel: string,
 ): Promise<string[]> {
   if (!names.length) return [];
   const keep = (current ?? []).filter((n) => names.includes(n));
@@ -1242,7 +1286,7 @@ async function pickProjects(
   const across = Math.max(1, Math.floor(68 / wide));
   const menu = Array.from({ length: Math.ceil(cells.length / across) }, (_, row) => `    ${cells.slice(row * across, (row + 1) * across).map((c) => c.padEnd(wide)).join('').trimEnd()}`).join('\n');
   for (let tries = 0; ; tries++) {
-    const answer = await ask(`\n  ${question}\n\n${menu}\n  Type numbers such as 1,3 or none (Enter = ${keep.join(', ') || emptyLabel}) `, key, '');
+    const answer = await ask(`\n  ${question}\n\n${menu}\n  Type numbers such as 1,3 or none (Enter = ${keep.join(', ') || emptyLabel}) `, key, '', { label: question.trim(), kind: 'checks', value: keep.map((n) => names.indexOf(n) + 1).join(','), none: 'none', options: names.map((n, i) => ({ value: String(i + 1), label: n })) });
     if (answer === '') return keep;
     if (/^none$/i.test(answer)) return [];
     const chosen: string[] = [];

@@ -1,6 +1,9 @@
 // What jsdom lacks that the app's components use.
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// A wait ends as soon as what it waits for is there. One second is too short on a computer that is busy with other work.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => { cleanup(); localStorage.clear(); history.replaceState(null, '', '/app/inbox'); });
 class RO { observe() {} unobserve() {} disconnect() {} }

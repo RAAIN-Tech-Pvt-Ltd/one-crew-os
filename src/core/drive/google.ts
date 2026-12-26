@@ -2,7 +2,8 @@
  * The Google Drive adapter (issue 171). The company connects once: it makes a Google service account, shares only the
  * chosen folders or Shared Drive with that account's address, and gives OneCrew the account's key file through the
  * ONECREW_DRIVE_KEY environment variable (a path; the key itself never goes into the repository or a OneCrew file). No
- * domain-wide delegation: the account sees what was shared with it and nothing else. People never connect their own
+ * domain-wide delegation: the account sees what was shared with it and nothing else. On a company server an owner can
+ * instead sign in on Google's page, and the same file then holds that lasting access. People never connect their own
  * Drive; access.ts decides what each person may open through it.
  *
  * Only the calls on the port exist here. Requests are GET, POST (create) and PATCH of a file's content; a PATCH never
@@ -21,6 +22,10 @@ const FIELDS = 'id,name,mimeType,parents,modifiedTime,webViewLink,owners(emailAd
 const ALL = 'supportsAllDrives=true';
 
 export interface ServiceKey { client_email: string; private_key: string; token_uri?: string }
+/** Lasting access of the account that signed in on Google's page. */
+export interface OAuthKey { type: 'oauth'; client_id: string; client_secret: string; refresh_token: string; account: string }
+const signedIn = (k: ServiceKey | OAuthKey): k is OAuthKey => 'refresh_token' in k;
+const TOKEN = 'https://oauth2.googleapis.com/token';
 type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
 const b64 = (s: string | Buffer): string => Buffer.from(s).toString('base64url');
@@ -39,25 +44,27 @@ const quoted = (v: string): string => `'${v.replace(/\\/g, '\\\\').replace(/'/g,
 export class GoogleDrive implements DriveApi {
   readonly kind = 'google' as const;
   private token: { value: string; until: number } | undefined;
-  private readonly key: ServiceKey;
+  private readonly key: ServiceKey | OAuthKey;
   private readonly fetcher: Fetch;
-  constructor(key: ServiceKey, fetcher: Fetch = fetch as unknown as Fetch) { this.key = key; this.fetcher = fetcher; }
+  constructor(key: ServiceKey | OAuthKey, fetcher: Fetch = fetch as unknown as Fetch) { this.key = key; this.fetcher = fetcher; }
 
   /** The key file named by ONECREW_DRIVE_KEY, or nothing when the company has not connected its Drive. */
   static fromEnv(env: NodeJS.ProcessEnv = process.env, fetcher?: Fetch): GoogleDrive | undefined {
     const path = env.ONECREW_DRIVE_KEY;
     if (!path) return undefined;
-    const key = JSON.parse(readFileSync(path, 'utf8')) as ServiceKey;
-    if (!key.client_email || !key.private_key) throw new Error(`${path} is not a service account key (client_email and private_key are missing)`);
+    const key = JSON.parse(readFileSync(path, 'utf8')) as ServiceKey | OAuthKey;
+    if (!signedIn(key) && (!key.client_email || !key.private_key)) throw new Error(`${path} is not a service account key (client_email and private_key are missing)`);
     return new GoogleDrive(key, fetcher);
   }
 
-  get account(): string { return this.key.client_email; }
+  get account(): string { return signedIn(this.key) ? this.key.account : this.key.client_email; }
 
   private async bearer(): Promise<string> {
     if (this.token && this.token.until > Date.now() + 60_000) return this.token.value;
-    const r = await this.fetcher(this.key.token_uri ?? 'https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(this.key) }).toString() });
-    const body = JSON.parse(await r.text()) as { access_token?: string; expires_in?: number; error_description?: string };
+    const k = this.key, ask: Record<string, string> = signedIn(k) ? { grant_type: 'refresh_token', client_id: k.client_id, client_secret: k.client_secret, refresh_token: k.refresh_token } : { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(k) };
+    const r = await this.fetcher(signedIn(k) ? TOKEN : k.token_uri ?? TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(ask).toString() });
+    const body = JSON.parse(await r.text()) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+    if (signedIn(k) && body.error === 'invalid_grant') throw new Error('Google ended the Drive sign-in: an owner connects Google Drive again on the Server page');
     if (!r.ok || !body.access_token) throw new Error(`Google refused the Drive sign-in: ${body.error_description ?? r.status}`);
     this.token = { value: body.access_token, until: Date.now() + (body.expires_in ?? 3600) * 1000 };
     return this.token.value;
@@ -70,6 +77,9 @@ export class GoogleDrive implements DriveApi {
     if (!r.ok) throw new Error(`Google Drive answered ${r.status}: ${text.slice(0, 200)}`);
     return text;
   }
+
+  /** Whose Drive this is, as Google says it. */
+  async email(): Promise<string> { return (JSON.parse(await this.call(`${API}/about?fields=user(emailAddress)`)) as { user: { emailAddress: string } }).user.emailAddress; }
 
   children(folderId: string): Promise<DriveFile[]> { return this.search(`${quoted(folderId)} in parents and trashed = false`); }
   sharedWith(email: string): Promise<DriveFile[]> { return this.search(`(${['owners', 'writers', 'readers'].map((r) => `${quoted(email)} in ${r}`).join(' or ')}) and trashed = false`); }

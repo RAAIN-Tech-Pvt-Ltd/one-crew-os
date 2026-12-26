@@ -77,14 +77,14 @@ test('local script files run through the right interpreter for the platform, nat
   });
   const win = discoverScripts(dir, { plat: 'win32', hasBash: true });
   const byName = Object.fromEntries(win.map((x) => [x.name, x]));
-  assert.match(byName['release']?.command ?? '', /^powershell\.exe .* -File ".*release\.ps1"$/);
+  assert.match(byName['release']?.command ?? '', /^powershell\.exe .* -File "scripts\/release\.ps1"$/);
   assert.equal(byName['release']?.detail, 'Prepares a release.');
-  assert.match(byName['seed']?.command ?? '', /^node ".*seed\.mjs"$/);
+  assert.match(byName['seed']?.command ?? '', /^node "scripts\/seed\.mjs"$/);
   assert.equal(byName['seed']?.detail, 'Seeds the database.');
   assert.ok(byName['bin/tool'], 'scripts outside scripts/ are prefixed with their folder');
   assert.equal(byName['_private'], undefined);
   const posix = discoverScripts(dir, { plat: 'posix' });
-  assert.match(posix.find((x) => x.name === 'release')?.command ?? '', /^bash ".*release\.sh"$/);
+  assert.match(posix.find((x) => x.name === 'release')?.command ?? '', /^bash "scripts\/release\.sh"$/);
   assert.ok(!posix.some((x) => x.from.endsWith('.ps1')));
 });
 

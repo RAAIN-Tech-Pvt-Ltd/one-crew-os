@@ -5,7 +5,7 @@ import * as g from '../src/core/git/git.ts';
 import { callRepo } from '../src/core/repo/api.ts';
 import { runRepo } from '../src/core/repo/commands.ts';
 import { defaultOptions } from '../src/core/standards/options.ts';
-import { gitRows } from '../src/ui/gitview.ts';
+import { gitSectionRows } from '../src/ui/gitview.ts';
 import { makeRepo } from './helpers.ts';
 
 test('the tab shows branch, changed files and recent commits of a scratch repository', async () => {
@@ -17,7 +17,8 @@ test('the tab shows branch, changed files and recent commits of a scratch reposi
   await g.commit(r.root, o, { message: 'feat: keep a file' });
   r.write('kept.txt', 'two\n');
   r.write('new.txt', 'x\n');
-  const screen = gitRows({ status: g.status(r.root), branches: g.branches(r.root, o), commits: g.log(r.root, 5) }, 100, 60).map((x) => x.text).join('\n');
+  const data = { status: g.status(r.root), branches: g.branches(r.root, o), commits: g.log(r.root, 5) };
+  const screen = (['changes', 'history'] as const).flatMap((s) => gitSectionRows(s, data, 100)).map((x) => x.text).join('\n');
   assert.match(screen, /^feat\/tab/);
   assert.match(screen, /STATE +FILE/);
   assert.match(screen, /modified +kept\.txt/);

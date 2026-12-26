@@ -35,11 +35,11 @@ test('two started projects have tabs that stay after one stops, a tab fills 40 r
   try {
     const done = runDash({ root: '/w', call: async (m: string) => (m === 'status' ? status : m === 'describe' ? { tasks: [], hasChoices: false, hasLinks: false } : []), onEvent: () => () => undefined } as never, { run: async () => undefined });
     await wait();
-    assert.match(screen(), /Projects ● 1/, 'the running one is counted on the Projects tab');
+    assert.match(screen(), /Projects +●1/, 'the running one is counted beside Projects');
     status.entries[1]!.exitCode = 1;
     written.length = 0;
     await new Promise((r) => setTimeout(r, 1500));
-    assert.match(screen(), /Projects ● 1 ✗ 1/, 'a failed project does not hide the running one');
+    assert.match(screen(), /Projects +●1 ✗1/, 'a failed project does not hide the running one');
     status.entries[1]!.exitCode = 0;
     await type('tab projects');
     for (const name of ['api', 'web', 'idle']) assert.match(screen(), new RegExp(name), `the overview lists ${name}`);

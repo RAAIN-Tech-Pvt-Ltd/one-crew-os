@@ -226,5 +226,5 @@ test('filing can be changed per repository or skipped, and what is skipped is na
   const skipped = workspace();
   const later = await run(skipped, { ...base, 'company:products': 'skip' }, { drive: () => drive, repos: rich });
   assert.equal(tree(skipped).products.length, 0);
-  assert.match(later.said, /not filed under a product yet: onecrew company scope answer/);
+  assert.match(later.said, /not filed under a product yet\.\s+Command: onecrew company scope answer/);
 });

@@ -169,10 +169,10 @@ test('help keys lists every tab with its command and shortcut, and help lists he
   const ctx = { client: { call: async () => ({}) } as never, out: (t: string) => out.push(t), interactive: false, json: false, ask: null, quit: () => undefined };
   await execute('help keys', ctx);
   const text = out.join('\n');
-  for (const needle of ['tab home', 'tab git', 'tab <project>', 'tab agents', 'tab work', 'tab quality', 'tab inbox', 'tab roles', 'tab settings', 'Alt+1 to Alt+4', 'Ctrl+Left, Ctrl+Right', 'PageUp, PageDown', 'Esc']) assert.ok(text.includes(needle), needle);
+  for (const needle of ['tab inbox', 'tab git', 'tab <project>', 'tab agents', 'tab work', 'tab code', 'tab company', 'tab settings', 'Ctrl+K', 'Alt+1 to Alt+7', 'Ctrl+Left, Ctrl+Right', 'PageUp, PageDown', 'Esc']) assert.ok(text.includes(needle), needle);
   assert.ok(commandList().some((c) => c.command === 'help keys'), 'help is listed with its keys form');
   out.length = 0;
   await execute('help', ctx);
-  assert.match(out.join('\n'), /help keys +every tab/);
+  assert.match(out.join('\n'), /help keys +every place and key/);
 });
 

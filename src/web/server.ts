@@ -8,7 +8,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { terminalAsset, terminalPage, type WebTerminal } from './terminal.ts';
+import type { CompanyView } from '../core/host/company-view.ts';
+import type { WhereBadge } from '../core/places.ts';
+import { panelOf, terminalAsset, terminalPage, type WebTerminal } from './terminal.ts';
 import { SESSIONS_SCRIPT } from './sessions-page.ts';
 import { APP_LANDING, isPage, pageHtml, pagesAsset } from './pages.ts';
 
@@ -40,6 +42,10 @@ export interface Screen { next: (after: number) => { jpeg: Buffer; at: number } 
 export interface WebHostOptions {
   /** The real terminal screen; when given, it is the main page and the status view moves to /status. */
   terminal?: WebTerminal;
+  /** Where the product runs, for the badge at the top of every page. */
+  where?: () => WhereBadge;
+  /** A newer version of the product, for the button at the top of every page. */
+  update?: () => string | undefined;
   /** The data endpoints the browser may read, by name. A name outside this map is a 404, not a leak. */
   endpoints: Record<string, (query: URLSearchParams) => Promise<unknown> | unknown>;
   /**
@@ -57,6 +63,8 @@ export interface WebHostOptions {
   screens?: Record<string, (query: URLSearchParams) => Screen>;
   /** Actions the browser may run with POST, by name. A name outside this map is a 404. Each runs the same core call the terminal does. */
   actions?: Record<string, WebAction>;
+  /** The company server this computer is signed in to: its pages can be shown in place of this computer's. */
+  company?: Pick<CompanyView, 'address' | 'ask'>;
   /** Written for every action that ran or was refused, so a write always leaves a record. */
   audit?: (entry: { action: string; outcome: 'ok' | 'error' | 'unconfirmed'; detail?: string }) => void;
   /** Written when the server starts or stops. */
@@ -72,6 +80,19 @@ export interface WebHostOptions {
   appDirs?: string[];
 }
 
+/** What a daemon passes to the one that follows it, so that open pages carry on. */
+export interface Handover { port: number; sessions: [string, { at: number; csrf: string; company?: boolean }][] }
+
+/** A file, or the part of it a video player asks for. */
+export function sendFile(req: IncomingMessage, res: ServerResponse, m: { file: string; type: string }, headers: Record<string, string> = {}): void {
+  const size = statSync(m.file).size;
+  const r = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  const from = r ? Number(r[1]) : 0, to = r?.[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
+  if (from > to) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return; }
+  res.writeHead(r ? 206 : 200, { ...headers, 'content-type': m.type, 'content-length': to - from + 1, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", ...(r ? { 'content-range': `bytes ${from}-${to}/${size}` } : {}) });
+  createReadStream(m.file, { start: from, end: to }).on('error', () => res.destroy()).pipe(res);
+}
+
 export interface WebAction {
   run: (body: Record<string, unknown>) => Promise<unknown> | unknown;
   /** True for anything that stops work or changes state the person may not expect: the request must carry `confirm: true`. */
@@ -81,7 +102,7 @@ export interface WebAction {
 const MAX_BODY = 16 * 1024;
 const MAX_REPLAYS = 200;
 
-interface Session { at: number; csrf: string }
+interface Session { at: number; csrf: string; /** The pages show the company server's data, not this computer's. */ company?: boolean }
 interface Reply { code: number; text: string }
 
 export interface WebInfo {
@@ -107,7 +128,7 @@ export class WebHost {
   }
 
   /** Starts on the given port, or on a free one. Returns the sign-in URL that carries the one-time token. */
-  start(port = 0): Promise<WebInfo> {
+  start(port = 0, from?: Handover): Promise<WebInfo> {
     if (this.server) {
       // Already running: report the same address, with a fresh sign-in token (the earlier one may be spent).
       this.token = randomBytes(24).toString('base64url');
@@ -122,11 +143,16 @@ export class WebHost {
         if (!address || typeof address === 'string') { rejectStarted(new Error('could not read the chosen port')); return; }
         this.server = server;
         this.port = address.port;
+        for (const [id, s] of from?.sessions ?? []) this.sessions.set(id, s);
         this.token = randomBytes(24).toString('base64url');
         this.opts.log?.(`local web listening on ${this.info().url}`);
         resolveStarted({ running: true, port: this.port, url: `http://127.0.0.1:${this.port}/login?token=${this.token}` });
       });
     });
+  }
+
+  handOver(): Handover | undefined {
+    return this.server ? { port: this.port, sessions: [...this.sessions] } : undefined;
   }
 
   async stop(): Promise<WebInfo> {
@@ -163,7 +189,8 @@ export class WebHost {
   private signIn(url: URL, res: ServerResponse): void {
     const given = Buffer.from(url.searchParams.get('token') ?? '');
     const expected = Buffer.from(this.token);
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+    // Once used the token is empty, and an empty one must not match it.
+    if (!expected.length || given.length !== expected.length || !timingSafeEqual(given, expected)) {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('the sign-in token is wrong or already used; run: onecrew ui start');
       return;
@@ -208,11 +235,14 @@ export class WebHost {
   }
 
   private serve(req: IncomingMessage, res: ServerResponse): void {
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'same-origin');
     if (!this.hostAllowed(req.headers.host)) return this.plain(res, 421, 'wrong Host header; use the address onecrew ui start prints');
     const origin = req.headers.origin;
     if (origin !== undefined && !this.originAllowed(origin)) return this.plain(res, 403, 'wrong Origin header');
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${this.port}`);
     if (req.method === 'POST' && url.pathname.startsWith('/api/action/')) return this.act(req, res, url.pathname.slice('/api/action/'.length), origin);
+    if (req.method === 'POST' && url.pathname.startsWith('/api/sign-in/')) return this.signInThere(req, res, url, origin);
     if (req.method === 'POST' && this.opts.terminal && url.pathname.startsWith('/api/terminal/')) return this.type(req, res, url.pathname.slice('/api/terminal/'.length), origin);
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (url.pathname === '/login') return this.signIn(url, res);
@@ -245,7 +275,9 @@ export class WebHost {
       // Script and style come from this server only; the terminal sets inline styles, so styles may be inline.
       const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
       if (found.index) {
-        const html = readFileSync(found.file, 'utf8').replace('<html lang="en">', `<html lang="en" data-terminal="${this.opts.terminal ? '1' : '0'}">`);
+        // The company server's pages leave out the terminal, which is this computer's.
+        const via = this.showing(this.session(req)!);
+        const html = readFileSync(found.file, 'utf8').replace('<html lang="en">', via ? `<html lang="en" data-host="1" data-via="${via.replace(/["&<]/g, '')}" data-terminal="0">` : `<html lang="en" data-terminal="${this.opts.terminal ? '1' : '0'}">`);
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': csp });
         res.end(html);
         return;
@@ -266,8 +298,10 @@ export class WebHost {
     if (url.pathname === '/' || url.pathname === '/status') {
       if (!this.session(req)) return this.plain(res, 401, 'not signed in; run: onecrew ui start, and open the link it prints');
       const live = url.pathname === '/' && this.opts.terminal;
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(live ? { 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" } : {}) });
-      res.end(live ? terminalPage() : page());
+      // The page's own script carries a number made for this answer, so no other script on it runs.
+      const once = randomBytes(18).toString('base64url');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `default-src 'self'; ${live ? '' : `script-src 'nonce-${once}'; base-uri 'none'; form-action 'none'; `}style-src 'self' 'unsafe-inline'; frame-ancestors 'none'` });
+      res.end(live ? terminalPage() : page(once));
       return;
     }
     if (this.opts.terminal) {
@@ -277,7 +311,8 @@ export class WebHost {
         const id = this.session(req);
         if (!id) return this.plain(res, 401, 'not signed in');
         this.opts.audit?.({ action: 'terminal', outcome: 'ok' });
-        void this.opts.terminal.watch(id, res);
+        const own = panelOf(id, url.searchParams.get('for'));
+        void this.opts.terminal.watch(own.id, res, own.panel);
         return;
       }
     }
@@ -292,10 +327,17 @@ export class WebHost {
     if (url.pathname === '/api/session') {
       const id = this.session(req);
       if (!id) return this.plain(res, 401, 'not signed in');
+      if (this.showing(id)) { void this.sessionThere(res, id); return; }
       const actions = Object.entries(this.opts.actions ?? {}).map(([name, a]) => ({ name, confirm: a.confirm === true }));
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ csrf: this.sessions.get(id)!.csrf, actions }));
+      const update = this.opts.update?.();
+      res.end(JSON.stringify({ csrf: this.sessions.get(id)!.csrf, actions, ...(update ? { update } : {}), ...(this.opts.where ? { where: this.opts.where() } : {}), ...(this.opts.company?.address() ? { view: { address: this.opts.company.address(), on: false } } : {}) }));
       return;
+    }
+    if (url.pathname.startsWith('/api/')) {
+      const id = this.session(req), there = /^\/api\/(sign-in\/)?([\w-]+)$/.exec(url.pathname);
+      if (id && url.pathname === '/api/company-waiting') { void this.waitingThere(res); return; }
+      if (id && there && this.showing(id)) { void this.pass(res, 'GET', `${there[1] ?? 'read/'}${there[2]}${url.search}`); return; }
     }
     const screen = this.opts.screens?.[url.pathname.slice('/api/'.length)];
     if (screen) {
@@ -312,7 +354,7 @@ export class WebHost {
       try { name = decodeURIComponent(kept![2]!); } catch { /* not a name */ }
       const m = find(name);
       if (!m) return this.plain(res, 404, 'no such file');
-      this.file(req, res, m);
+      sendFile(req, res, m);
       return;
     }
     if (url.pathname.startsWith('/api/')) {
@@ -327,6 +369,45 @@ export class WebHost {
       return;
     }
     this.plain(res, 404, 'not found');
+  }
+
+  /** The company server whose pages this browser shows now. */
+  private showing(id: string): string | undefined { return this.sessions.get(id)?.company ? this.opts.company?.address() : undefined; }
+
+  private async pass(res: ServerResponse, method: 'GET' | 'POST', path: string, body?: unknown, key?: string): Promise<void> {
+    const a = await this.opts.company!.ask(method, path, body, key);
+    let data = false;
+    try { JSON.parse(a.text); data = true; } catch { /* words */ }
+    // A write is answered with JSON on every path, so the page can say why it was refused.
+    if (!data && method === 'POST') { data = true; a.text = JSON.stringify({ error: a.text }); }
+    res.writeHead(a.status, { 'content-type': data ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(a.text);
+  }
+
+  /** What the person may do on the company server, under this browser's own token. */
+  private async sessionThere(res: ServerResponse, id: string): Promise<void> {
+    const address = this.showing(id)!, a = await this.opts.company!.ask('GET', 'read/session'), csrf = this.sessions.get(id)?.csrf ?? '';
+    let s: Record<string, unknown> | undefined;
+    if (a.status === 200) { try { s = JSON.parse(a.text) as Record<string, unknown>; } catch { /* not ours */ } }
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(s ? { ...s, csrf, view: { address, on: true } } : { csrf, actions: [], view: { address, on: true, problem: a.status === 200 ? 'It did not answer as a company server.' : a.text } }));
+  }
+
+  /** How many findings wait on the company server, for the switch. A server that is away counts nothing. */
+  private async waitingThere(res: ServerResponse): Promise<void> {
+    const a = this.opts.company?.address() ? await this.opts.company.ask('GET', 'read/inbox') : undefined;
+    let waiting = 0;
+    try { waiting = a?.status === 200 ? (JSON.parse(a.text) as { items: { status: string }[] }).items.filter((i) => i.status === 'open').length : 0; } catch { /* nothing to count */ }
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ waiting }));
+  }
+
+  private signInThere(req: IncomingMessage, res: ServerResponse, url: URL, origin: string | undefined): void {
+    const id = this.mayWrite(req, res, origin);
+    if (!id) return;
+    const step = /^\/api\/(sign-in\/(?:start|code|cancel))$/.exec(url.pathname)?.[1];
+    if (!step || !this.showing(id)) return this.plain(res, 404, 'not found');
+    this.body(req, res, (b) => void this.pass(res, 'POST', step + url.search, b));
   }
 
   private show(req: IncomingMessage, res: ServerResponse, s: Screen): void {
@@ -344,33 +425,61 @@ export class WebHost {
     tick();
   }
 
-  /** A file, or the part of it a video player asks for. */
-  private file(req: IncomingMessage, res: ServerResponse, m: { file: string; type: string }): void {
-    const size = statSync(m.file).size;
-    const r = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ''));
-    const from = r ? Number(r[1]) : 0, to = r?.[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
-    if (from > to) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return; }
-    res.writeHead(r ? 206 : 200, { 'content-type': m.type, 'content-length': to - from + 1, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", ...(r ? { 'content-range': `bytes ${from}-${to}/${size}` } : {}) });
-    createReadStream(m.file, { start: from, end: to }).on('error', () => res.destroy()).pipe(res);
-  }
-
   /**
    * A write. It needs the session cookie, a same-origin Origin, the session's CSRF token, a JSON body and an
    * Idempotency-Key; a repeated key gets the stored answer instead of running the action again.
    */
   private act(req: IncomingMessage, res: ServerResponse, name: string, origin: string | undefined): void {
-    const id = this.session(req);
-    if (!id) return this.plain(res, 401, 'not signed in');
-    if (origin === undefined) return this.plain(res, 403, 'a write needs an Origin header');
-    const csrf = String(req.headers['x-onecrew-csrf'] ?? '');
-    const expected = this.sessions.get(id)!.csrf;
-    if (csrf.length !== expected.length || !timingSafeEqual(Buffer.from(csrf), Buffer.from(expected))) return this.plain(res, 403, 'missing or wrong CSRF token');
-    if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return this.plain(res, 415, 'send application/json');
+    const id = this.mayWrite(req, res, origin);
+    if (!id) return;
     const key = String(req.headers['idempotency-key'] ?? '');
     if (!/^[\w.-]{8,100}$/.test(key)) return this.plain(res, 400, 'send an Idempotency-Key header (8 to 100 letters, digits, . _ -)');
+    if (name === 'company-view' && this.opts.company) {
+      return this.body(req, res, (b) => {
+        if (b.on === true && !this.opts.company!.address()) return this.reply(res, 409, { error: 'Connect this computer to the company server first.' });
+        this.sessions.get(id)!.company = b.on === true;
+        this.reply(res, 200, { ok: true, result: { on: b.on === true } });
+      });
+    }
+    if (this.showing(id)) {
+      return this.body(req, res, (b) => { this.opts.audit?.({ action: `${name} on the company server`, outcome: 'ok' }); void this.pass(res, 'POST', `do/${name}`, b, key); });
+    }
     const action = this.opts.actions?.[name];
     if (!action) return this.plain(res, 404, `no action '${name}'`);
 
+    this.body(req, res, (body) => {
+      const replayKey = `${id}:${name}:${key}`;
+      let reply = this.replays.get(replayKey);
+      if (!reply) {
+        reply = this.runAction(name, action, body);
+        this.replays.set(replayKey, reply);
+        if (this.replays.size > MAX_REPLAYS) this.replays.delete(this.replays.keys().next().value!);
+      }
+      void reply.then((r) => {
+        res.writeHead(r.code, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(r.text);
+      });
+    });
+  }
+
+  private reply(res: ServerResponse, code: number, body: unknown): void {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+  }
+
+  /** The session a write comes from: signed in, from this site's own page, with its token and JSON. Refuses otherwise. */
+  private mayWrite(req: IncomingMessage, res: ServerResponse, origin: string | undefined): string | undefined {
+    const no = (code: number, why: string): undefined => { this.plain(res, code, why); };
+    const id = this.session(req);
+    if (!id) return no(401, 'not signed in');
+    if (origin === undefined) return no(403, 'a write needs an Origin header');
+    const csrf = Buffer.from(String(req.headers['x-onecrew-csrf'] ?? '')), expected = Buffer.from(this.sessions.get(id)!.csrf);
+    if (csrf.length !== expected.length || !timingSafeEqual(csrf, expected)) return no(403, 'missing or wrong CSRF token');
+    if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return no(415, 'send application/json');
+    return id;
+  }
+
+  private body(req: IncomingMessage, res: ServerResponse, then: (b: Record<string, unknown>) => void): void {
     const chunks: Buffer[] = [];
     let size = 0;
     let tooBig = false;
@@ -387,29 +496,14 @@ export class WebHost {
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
         body = parsed as Record<string, unknown>;
       } catch { return this.plain(res, 400, 'the body must be a JSON object'); }
-      const replayKey = `${id}:${name}:${key}`;
-      let reply = this.replays.get(replayKey);
-      if (!reply) {
-        reply = this.runAction(name, action, body);
-        this.replays.set(replayKey, reply);
-        if (this.replays.size > MAX_REPLAYS) this.replays.delete(this.replays.keys().next().value!);
-      }
-      void reply.then((r) => {
-        res.writeHead(r.code, { 'content-type': 'application/json; charset=utf-8' });
-        res.end(r.text);
-      });
+      then(body);
     });
   }
 
   /** Keys and size for the terminal: the same session, origin and CSRF checks as any write. */
   private type(req: IncomingMessage, res: ServerResponse, what: string, origin: string | undefined): void {
-    const id = this.session(req);
-    if (!id) return this.plain(res, 401, 'not signed in');
-    if (origin === undefined) return this.plain(res, 403, 'a write needs an Origin header');
-    const csrf = Buffer.from(String(req.headers['x-onecrew-csrf'] ?? ''));
-    const expected = Buffer.from(this.sessions.get(id)!.csrf);
-    if (csrf.length !== expected.length || !timingSafeEqual(csrf, expected)) return this.plain(res, 403, 'missing or wrong CSRF token');
-    if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return this.plain(res, 415, 'send application/json');
+    const id = this.mayWrite(req, res, origin);
+    if (!id) return;
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (c: Buffer) => { size += c.length; if (size <= MAX_BODY * 2) chunks.push(c); });
@@ -417,8 +511,9 @@ export class WebHost {
       if (size > MAX_BODY * 2) return this.plain(res, 413, 'request body too large');
       let body: { data?: unknown; cols?: unknown; rows?: unknown };
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof body; } catch { return this.plain(res, 400, 'the body must be a JSON object'); }
-      const done = what === 'input' && typeof body?.data === 'string' ? this.opts.terminal!.write(id, body.data)
-        : what === 'resize' ? this.opts.terminal!.resize(id, Number(body?.cols), Number(body?.rows)) : Promise.resolve(false);
+      const to = panelOf(id, new URL(req.url ?? '/', 'http://x').searchParams.get('for')).id;
+      const done = what === 'input' && typeof body?.data === 'string' ? this.opts.terminal!.write(to, body.data)
+        : what === 'resize' ? this.opts.terminal!.resize(to, Number(body?.cols), Number(body?.rows)) : Promise.resolve(false);
       void done.then((ok) => { res.writeHead(ok ? 204 : 409).end(); });
     });
   }
@@ -446,7 +541,7 @@ export class WebHost {
 }
 
 /** Read-only status shell: slice 1 shows what is running; parity with the terminal is gh-62. */
-function page(): string {
+function page(once: string): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>OneCrew OS</title>
 <style>
@@ -475,7 +570,7 @@ function page(): string {
 <pre id="runlog" class="muted" hidden></pre>
 <div id="jobs"></div>
 <div id="cmds"></div>
-<script>
+<script nonce="${once}">
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 fetch('/api/commands').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(d => {
   const all = d.commands ?? [];

@@ -6,7 +6,7 @@
  * pictures use), starts `onecrew ui start` on it (which, unlike `deck --web`, leaves the one-time link for it to use), signs in with the link it prints, and opens each page in headless
  * Chrome or Edge (the one `findBrowser` finds, or ONECREW_BROWSER) at a laptop and a phone size, in the light and the
  * dark theme. Each picture is a PNG; index.html shows them all. A page fails when the browser logs an error or an
- * uncaught exception, when it shows "could not be read", or when it shows nothing.
+ * uncaught exception, when it shows "could not be read", when controls lie over each other, or when it shows nothing.
  *
  *   node scripts/test/web-shots.mjs [--out build/web-shots] [--only inbox,people] [--sizes laptop,phone] [--themes light,dark]
  *
@@ -21,19 +21,38 @@ import { QaRuns } from '../../src/core/qa/runs.ts';
 import { fixture } from './ui-shots.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const PAGES = ['inbox', 'people', 'pipeline', 'server', 'decisions', 'briefings', 'roles', 'runs', 'posts', 'projects', 'work', 'agents', 'models', 'git', 'quality', 'qa', 'releases', 'connections', 'setup', 'settings'];
+export const PAGES = ['inbox', 'people', 'pipeline', 'server', 'decisions', 'briefings', 'roles', 'runs', 'posts', 'projects', 'work', 'jobs', 'agent-runs', 'agents', 'models', 'git', 'pulls', 'quality', 'qa', 'connections', 'setup', 'settings'];
 /** Views of a page that look nothing like the page itself, by the name of their pictures. */
-export const VIEWS = ['qa-run', 'qa-findings', 'qa-drafts'];
+export const VIEWS = ['qa-pulls', 'qa-run', 'qa-findings', 'qa-drafts'];
 export const SIZES = { laptop: [1440, 900], phone: [390, 844] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The words on a page that mean it did not work, whatever the browser logged. */
-export function pageProblems({ text, errors }) {
+export function pageProblems({ text, errors, over = 0, covered = [] }) {
   const found = [...errors.map((e) => `browser error: ${e}`)];
   if (/could not be read/i.test(text)) found.push('the page says it could not be read');
   if (/\bundefined\b|\bNaN\b|\[object Object\]/.test(text)) found.push('a value leaked from code (undefined, NaN or [object Object])');
+  if (over > 0) found.push(`the window scrolls as well as the page, by ${over} pixels`);
+  for (const c of covered) found.push(c);
   if (text.trim().length < 40) found.push('the page is empty');
   return found;
+}
+
+/** Runs in the page: controls that lie over each other, and a chosen tab that is outside the window. */
+export function coveredControls() {
+  const name = (e) => (e.getAttribute('aria-label') || e.innerText || e.tagName).trim().split('\n')[0].slice(0, 40);
+  const seen = [...document.querySelectorAll('main button, main a[href], main input, main select, main textarea')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width > 2 && r.height > 2);
+  const found = [];
+  for (const [i, a] of seen.entries()) for (const b of seen.slice(i + 1)) {
+    if (a.e.contains(b.e) || b.e.contains(a.e)) continue;
+    const wide = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), high = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+    if (wide > 3 && high > 3) found.push(`"${name(a.e)}" and "${name(b.e)}" lie over each other`);
+  }
+  for (const e of document.querySelectorAll('nav [aria-current="page"]')) {
+    const r = e.getBoundingClientRect();
+    if (r.width && r.left >= 0 && r.right > innerWidth + 3) found.push(`the chosen tab "${name(e)}" is cut off`);
+  }
+  return found.slice(0, 5);
 }
 
 /** A small Chrome DevTools Protocol client: commands by name, and the events the page sends. */
@@ -54,6 +73,8 @@ export async function browserSession(browser) {
     const m = JSON.parse(String(e.data));
     if (m.id !== undefined) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else for (const l of listeners) l(m);
   });
+  // A browser that is closing may end before it answers; what still waits is told so.
+  socket.addEventListener('close', () => { for (const answer of waiting.values()) answer({ error: { message: 'the browser has closed' } }); waiting.clear(); });
   const send = (method, params = {}) => new Promise((ok, no) => {
     const id = next++;
     waiting.set(id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result)));
@@ -61,7 +82,9 @@ export async function browserSession(browser) {
   });
   return {
     send, on: (l) => listeners.push(l),
-    close: async () => { try { await send('Browser.close'); } catch { /* gone */ } socket.close(); child.kill(); await sleep(300); rmSync(profile, { recursive: true, force: true }); },
+    close: async () => { try { await send('Browser.close'); } catch { /* gone */ } socket.close(); child.kill(); await sleep(300);
+      // The browser lets go of its profile a little after it ends; a folder left behind must not hide what went wrong before.
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.error(`The browser's temporary folder was left at ${profile}: ${e.code}`); } },
   };
 }
 
@@ -108,7 +131,7 @@ async function main(argv) {
     await b.send('Page.navigate', { url: web.login });
     await sleep(1500);
     const origin = new URL(web.login).origin;
-    const paths = { 'qa-run': `qa?run=${new QaRuns(ws.root, ws.home).list()[0]?.id}`, 'qa-findings': 'qa?view=findings', 'qa-drafts': 'qa?view=drafts' };
+    const paths = { 'qa-pulls': 'qa?view=pulls', 'qa-run': `qa?run=${new QaRuns(ws.root, ws.home).list()[0]?.id}`, 'qa-findings': 'qa?view=findings', 'qa-drafts': 'qa?view=drafts' };
     for (const page of [...PAGES, ...VIEWS].filter((p) => !only?.length || only.includes(p))) {
       for (const size of sizes) {
         const [width, height] = SIZES[size];
@@ -124,16 +147,21 @@ async function main(argv) {
           }
           await sleep(600);
           const text = (await b.send('Runtime.evaluate', { expression: `document.querySelector('main')?.innerText ?? ''`, returnByValue: true })).result.value;
+          const over = (await b.send('Runtime.evaluate', { expression: 'document.documentElement.scrollHeight - document.documentElement.clientHeight', returnByValue: true })).result.value;
+          const covered = (await b.send('Runtime.evaluate', { expression: `(${coveredControls})()`, returnByValue: true })).result.value;
           const shot = await b.send('Page.captureScreenshot', { format: 'png' });
           const name = `${page}-${size}-${theme}.png`;
           writeFileSync(join(out, name), Buffer.from(shot.data, 'base64'));
-          const problems = pageProblems({ text, errors });
+          const problems = pageProblems({ text, errors, over, covered });
           results.push({ page, size, theme, name, problems });
           console.log(`${problems.length ? 'fail' : 'pass'}  ${name}${problems.length ? '  ' + problems.join('; ') : ''}`);
         }
       }
     }
-  } finally { await b.close(); web.stop(); endService(ws); rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+  } finally { await b.close(); web.stop(); endService(ws);
+    // Windows may hold the folder a little longer than the service lives; the pictures are what was asked for.
+    try { rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.error(`The temporary workspace is still in use and was left at ${base}: ${e.code}`); }
+  }
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   writeFileSync(join(out, 'index.html'), `<!doctype html><meta charset="utf-8"><title>Web app pictures</title><style>body{font:14px system-ui;margin:24px;background:#f6f7f9}figure{display:inline-block;margin:0 16px 24px 0;vertical-align:top}img{max-width:720px;border:1px solid #ddd;border-radius:8px}figcaption{margin-top:6px}.fail{color:#b42318}</style>
 ${results.map((r) => `<figure><img src="${r.name}" alt="${esc(r.page)}, ${r.size}, ${r.theme}"><figcaption class="${r.problems.length ? 'fail' : ''}">${esc(r.name)}${r.problems.length ? ': ' + esc(r.problems.join('; ')) : ''}</figcaption></figure>`).join('\n')}`);

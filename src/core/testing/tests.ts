@@ -8,15 +8,16 @@
  *     the change reaches (affected.ts).
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { dataHome, workspacePaths } from '../paths.ts';
 import { discoverScripts } from '../scripts.ts';
 import type { ScriptDef } from '../scripts.ts';
-import { changedFiles } from '../standards/checks.ts';
+import { touchedPaths } from '../standards/checks.ts';
 import type { StandardsOptions } from '../standards/options.ts';
-import { affectedTests, failedCases, narrowCommand, under } from './affected.ts';
+import { affectedTests, failedCases, failedFiles, namedBy, narrowCommand, under } from './affected.ts';
 import { discoverProjects } from '../workspace.ts';
+import { together, type Passes } from './passes.ts';
 
 export type TestTier = 'unit' | 'integration' | 'e2e';
 export type Selection = TestTier | 'changed' | 'all';
@@ -33,6 +34,12 @@ export interface Suite {
   body?: string;
   /** The test files this run is limited to, from the suite's folder. */
   files?: string[];
+  /** The suite's own command, when `command` is limited to files. */
+  original?: string;
+  /** Files among `files` that the change does not reach, run in turn to test the choice. */
+  turn?: string[];
+  /** Chosen files left out because their pass still holds, and the oldest of those passes. */
+  held?: { files: number; at: number };
   /** declared by the project, or a standard command for its ecosystem. */
   source: 'declared' | 'standard';
 }
@@ -56,7 +63,7 @@ export function tierOf(name: string, body: string): TestTier {
 export function runnerOf(s: Pick<ScriptDef, 'name' | 'command' | 'detail'>): string {
   const t = `${s.name} ${s.detail} ${s.command}`.toLowerCase();
   for (const [re, name] of [
-    [/playwright/, 'playwright'], [/cypress/, 'cypress'], [/vitest/, 'vitest'], [/jest/, 'jest'], [/mocha/, 'mocha'], [/node --test|node:test/, 'node:test'],
+    [/playwright/, 'playwright'], [/cypress/, 'cypress'], [/\bng test\b/, 'angular'], [/vitest/, 'vitest'], [/jest/, 'jest'], [/mocha/, 'mocha'], [/\bnode\s([^|&;]*\s)?--test(\s|$)|node:test/, 'node:test'],
     [/pytest/, 'pytest'], [/go test/, 'go'], [/cargo test/, 'cargo'], [/dotnet test/, 'dotnet'], [/flutter test/, 'flutter'], [/gradle/, 'gradle'],
     [/mvn|mvnw/, 'maven'], [/rspec|rake test/, 'ruby'], [/phpunit|artisan test/, 'php'], [/mix test/, 'elixir'], [/swift test/, 'swift'], [/manage\.py test/, 'django'],
   ] as const) if (re.test(t)) return name;
@@ -91,9 +98,9 @@ export interface Counts { passed: number; failed: number; skipped: number }
 
 export function parseCounts(output: string): Counts | null {
   const n = (re: RegExp) => { const m = re.exec(output); return m ? Number(m[1]) : null; };
-  // node:test
-  const nodePass = n(/ℹ pass (\d+)/); const nodeFail = n(/ℹ fail (\d+)/);
-  if (nodePass !== null && nodeFail !== null) return { passed: nodePass, failed: nodeFail, skipped: (n(/ℹ skipped (\d+)/) ?? 0) + (n(/ℹ todo (\d+)/) ?? 0) };
+  // node:test, by its spec reporter or as TAP (what it writes to a pipe before Node 23)
+  const nodePass = n(/^(?:ℹ|#) pass (\d+)/m); const nodeFail = n(/^(?:ℹ|#) fail (\d+)/m);
+  if (nodePass !== null && nodeFail !== null) return { passed: nodePass, failed: nodeFail, skipped: (n(/^(?:ℹ|#) skipped (\d+)/m) ?? 0) + (n(/^(?:ℹ|#) todo (\d+)/m) ?? 0) };
   // jest / vitest: "Tests:  1 failed, 2 skipped, 10 passed, 13 total" / "Tests  10 passed | 1 failed (11)"
   const jest = /Tests:?\s+([^\n]*?(?:passed|failed)[^\n]*)/.exec(output);
   if (jest) {
@@ -125,13 +132,15 @@ export function parseCounts(output: string): Counts | null {
 
 // ---- running ------------------------------------------------------------------------------------------------------
 
-export interface Attempt { exitCode: number; ms: number; counts: Counts | null; tail: string[]; failed?: string[] }
+export interface Attempt { exitCode: number; ms: number; counts: Counts | null; tail: string[]; failed?: string[]; /** The test files that failed, when the output names all of them. */ files?: string[] }
 
 export interface SuiteResult {
   suite: Suite;
   status: 'pass' | 'fail' | 'flaky' | 'skip';
   attempts: Attempt[];
   why?: string;
+  /** When these exact inputs passed; the suite did not run now. */
+  reused?: number;
 }
 
 export interface TestRun {
@@ -142,6 +151,8 @@ export interface TestRun {
   partial: boolean;
   notes: string[];
   results: SuiteResult[];
+  /** Test files that failed although the change would not have chosen them. */
+  gaps?: string[];
   ok: boolean;
 }
 
@@ -164,73 +175,169 @@ export interface RunOptions {
   timeoutMs?: number;
   runner?: Runner;
   onSuite?: (s: Suite) => void;
+  /** Passes of earlier runs to reuse, and to add to. End-to-end suites depend on running services and are never reused. */
+  passes?: () => Passes;
+  root?: string;
+  /** How many projects' suites run at once. */
+  jobs?: number;
+  /** How long a suite took before, in milliseconds: the longest starts first. */
+  weight?: (s: Suite) => number;
 }
+
+/** The longest command one start takes: cmd.exe stops at 8191 characters and Linux at 128 KiB for one argument, and a package script is passed on quoted once more. */
+const COMMAND_LIMIT = process.platform === 'win32' ? 6000 : 100_000;
+
+/** The commands that run a suite: one, or several over parts of its files when naming them all makes it too long to start. */
+export function commandsOf(s: Suite, limit = COMMAND_LIMIT): string[] {
+  if (s.command.length <= limit || !s.files || s.files.length < 2) return [s.command];
+  const parts = (files: string[]): string[] | null => {
+    const command = narrowCommand({ command: s.original ?? s.command, runner: s.runner, body: s.body ?? '' }, files);
+    if (!command) return null;
+    if (command.length <= limit || files.length < 2) return [command];
+    const half = Math.ceil(files.length / 2), a = parts(files.slice(0, half)), b = parts(files.slice(half));
+    return a && b && [...a, ...b];
+  };
+  return parts(s.files) ?? [s.command];
+}
+
+/** Lines of output kept: a CI log is the only place its failure can be read. */
+const TAIL = process.env.GITHUB_ACTIONS || process.env.GITLAB_CI ? 400 : 15;
 
 export async function runSuites(suites: Suite[], o: RunOptions = {}): Promise<SuiteResult[]> {
   const run = o.runner ?? shellRunner;
   const retries = Math.max(0, Math.min(o.retries ?? 0, 5));
-  const results: SuiteResult[] = [];
-  for (const suite of suites) {
+  const before = o.passes?.();
+  const place = (s: Suite): string => relative(o.root!, s.dir).replace(/\\/g, '/');
+  const one = async (suite: Suite): Promise<SuiteResult> => {
+    if (suite.held && !suite.files?.length) return { suite, status: 'pass', attempts: [], reused: suite.held.at, why: `reused: its ${suite.held.files} chosen test file(s) passed within a day, and nothing that reaches them changed since; run with --no-cache to run them again` };
+    const known = before && o.root && suite.tier !== 'e2e' ? before.key(suite.command, place(suite)) : null;
+    const at = before?.passedAt(known);
+    if (at) return { suite, status: 'pass', attempts: [], reused: at, why: `reused: passed at ${new Date(at).toISOString().slice(0, 16)}Z on the same files; run with --no-cache to run it again` };
     o.onSuite?.(suite);
     const attempts: Attempt[] = [];
     for (let i = 0; i <= retries; i++) {
-      const r = await run(suite.command, suite.dir, o.timeoutMs ?? 30 * 60_000);
-      attempts.push({ exitCode: r.exitCode, ms: r.ms, counts: parseCounts(r.output), tail: r.output.trim().split(/\r?\n/).slice(-15), ...(r.exitCode ? { failed: failedCases(r.output) } : {}) });
-      if (r.exitCode === 0) break;
+      // Every part runs, also after one failed, so that one run names everything that is broken.
+      const ran: { exitCode: number; output: string; ms: number; counts: Counts | null }[] = [];
+      for (const command of commandsOf(suite)) { const r = await run(command, suite.dir, o.timeoutMs ?? 30 * 60_000); ran.push({ ...r, counts: parseCounts(r.output) }); }
+      const broken = ran.filter((r) => r.exitCode);
+      const files = broken.map((r) => failedFiles(r.output, suite.dir, r.counts?.failed));
+      const counts = ran.reduce<Counts | null>((a, { counts: c }) => a && c && { passed: a.passed + c.passed, failed: a.failed + c.failed, skipped: a.skipped + c.skipped }, { passed: 0, failed: 0, skipped: 0 });
+      attempts.push({
+        exitCode: broken[0]?.exitCode ?? 0, ms: ran.reduce((n, r) => n + r.ms, 0), counts, tail: (broken.length ? broken : ran.slice(-1)).flatMap((r) => r.output.trim().split(/\r?\n/).slice(-TAIL)),
+        ...(broken.length ? { failed: broken.flatMap((r) => failedCases(r.output)) } : {}), ...(broken.length && files.every((f) => f) ? { files: files.flatMap((f) => f!) } : {}),
+      });
+      if (!broken.length) break;
     }
     const last = attempts.at(-1) as Attempt;
     const status = last.exitCode !== 0 ? 'fail' : attempts.length > 1 ? 'flaky' : 'pass';
-    results.push({ suite, status, attempts, ...(status === 'flaky' ? { why: `failed ${attempts.length - 1} time(s), then passed: a flaky suite, not a clean pass` } : {}) });
-  }
-  return results;
+    if (known) before!.record(status === 'pass' ? o.passes!().keyAfter(before!, suite.command, place(suite)) : known, status === 'pass');
+    return { suite, status, attempts, ...(status === 'flaky' ? { why: `failed ${attempts.length - 1} time(s), then passed: a flaky suite, not a clean pass` } : {}) };
+  };
+  // End-to-end suites share ports and services, so they wait until the others are done and run one at a time.
+  const quick = suites.filter((s) => s.tier !== 'e2e');
+  const done = new Map<Suite, SuiteResult>();
+  for (const r of await together(quick, (s) => s.dir, o.jobs ?? 1, one, o.weight)) done.set(r.suite, r);
+  for (const s of suites) if (s.tier === 'e2e') done.set(s, await one(s));
+  return suites.map((s) => done.get(s)!);
 }
 
 // ---- selection ----------------------------------------------------------------------------------------------------
 
 /** Files outside every project, or shared configuration, can affect anything: their change runs everything. */
-const SHARED = /(^|\/)(package(-lock)?\.json|pnpm-(lock|workspace)\.yaml|yarn\.lock|tsconfig[^/]*\.json|\.github\/|\.onecrew\/|go\.work|Cargo\.lock|pyproject\.toml|poetry\.lock|uv\.lock|Directory\.Build\.props|global\.json)$/;
+export const SHARED = /(^|\/)(package(-lock)?\.json|pnpm-(lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|tsconfig[^/]*\.json|go\.work(\.sum)?|Cargo\.(toml|lock)|pyproject\.toml|requirements[^/]*\.txt|(poetry|uv|Pipfile|composer|Gemfile|pubspec)\.lock|pubspec\.yaml|composer\.json|Gemfile|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.properties|Directory\.Build\.props|global\.json|\.gitlab-ci\.yml|azure-pipelines\.yml)$|^\.(github\/(workflows|actions)|onecrew|circleci)\//;
 
-export interface Plan { suites: Suite[]; skipped: { suite: Suite; why: string }[]; partial: boolean; notes: string[] }
+export interface Plan {
+  suites: Suite[];
+  skipped: { suite: Suite; why: string }[];
+  partial: boolean;
+  notes: string[];
+  /** Files that are not documents changed, so a run without any suite proves nothing and is a failure. */
+  owed?: boolean;
+}
 
-export function plan(root: string, all: Suite[], selection: Selection, o: { base: string; branch: string; previouslyFailing: string[]; files?: string[] }): Plan {
+export interface PlanOptions {
+  base: string; branch: string; previouslyFailing: string[]; files?: string[];
+  /** The test files that failed last time, by suite, where they are known. */
+  failingFiles?: Record<string, string[]>;
+  /** `tests.escalate`, `tests.untested` and `tests.steps` of the repository. */
+  escalate?: string[]; untested?: string[]; steps?: number;
+}
+
+const DOCUMENT = /\.(md|mdx|txt|rst)$/i;
+
+export function plan(root: string, all: Suite[], selection: Selection, o: PlanOptions): Plan {
   const notes: string[] = [];
+  const everything = (why: string): Plan => ({ suites: all, skipped: [], partial: false, notes: [why], owed: true });
   if (selection === 'all') return { suites: all, skipped: [], partial: false, notes };
   if (selection !== 'changed') {
     const suites = all.filter((s) => s.tier === selection);
     return { suites, skipped: all.filter((s) => s.tier !== selection).map((s) => ({ suite: s, why: `not a ${selection} suite` })), partial: true, notes };
   }
-  if (o.branch === o.base) { notes.push(`on the base branch ${o.base}: everything runs`); return { suites: all, skipped: [], partial: false, notes }; }
-  const files = o.files ?? [...new Set([...changedFiles(root, 'working', o.base), ...changedFiles(root, 'pr', o.base)])];
-  if (!files.length) { notes.push('no changed files: nothing selected (run --all to run everything)'); return { suites: all.filter((s) => o.previouslyFailing.includes(s.id)), skipped: [], partial: true, notes }; }
-  const rel = (s: Suite) => relative(root, s.dir).replace(/\\/g, '/');
-  if (files.some((f) => SHARED.test(f))) { notes.push('shared configuration changed: everything runs'); return { suites: all, skipped: [], partial: false, notes }; }
-  const projectDirs = [...new Set(all.map(rel))].filter(Boolean);
-  const outside = files.filter((f) => !projectDirs.some((d) => f === d || f.startsWith(d + '/')) && !/\.(md|txt)$/i.test(f));
-  const rootSuites = all.filter((s) => rel(s) === '');
-  const reach = affectedTests(root, files);
-  const owner = (f: string) => projectDirs.filter((d) => f.startsWith(d + '/')).sort((a, b) => b.length - a.length)[0] ?? '';
-  const reached = reach.mode === 'selected' ? new Set(reach.tests.map(owner)) : new Set<string>();
+  // A suite that failed runs its failing files again; all of it when which files failed is unknown or one is gone.
+  const again = (s: Suite, files: string[]): Suite => {
+    const known = o.failingFiles?.[s.id];
+    return known?.length && known.every((f) => existsSync(join(s.dir, f))) ? narrow(s, [...new Set([...files, ...known])]) : s;
+  };
+  if (o.branch === o.base) return everything(`on the base branch ${o.base}: everything runs`);
+  const files = o.files ?? touchedPaths(root, o.base);
+  if (!files.length) { notes.push('no changed files: nothing selected (run --all to run everything)'); return { suites: all.filter((s) => o.previouslyFailing.includes(s.id)).map((s) => again(s, [])), skipped: [], partial: true, notes }; }
+  const shared = files.filter((f) => SHARED.test(f) && !DOCUMENT.test(f) || /(^|\/)requirements[^/]*\.txt$/.test(f));
+  if (shared.length) return everything(`shared configuration changed (${shared.slice(0, 3).join(', ')}): everything runs`);
+
+  const rel = (s: Suite): string => relative(root, s.dir).replace(/\\/g, '/');
+  const dirs = [...new Set(all.map(rel))];
+  const owner = (f: string): string => dirs.filter((d) => d && f.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0] ?? '';
+  const reach = affectedTests(root, files, { dirs, ...(o.escalate ? { escalate: o.escalate } : {}), ...(o.untested ? { untested: o.untested } : {}), ...(o.steps ? { steps: o.steps } : {}) });
+  const code = files.filter((f) => !DOCUMENT.test(f));
+  const touched = new Set(code.map(owner));
+  const whole = new Set((reach.whole ?? code).map(owner));
+  // A file outside every project with tests that no test reaches can matter to any of them.
+  if (whole.has('') && !dirs.includes('')) return everything(reach.reasons[0]!);
+  const reached = new Set(reach.picked.map(owner));
+  const chosen = new Map<Suite, string[]>(all.map((s) => [s, own(root, s, all, reach.picked.filter((t) => owner(t) === rel(s)))]));
   const picked = all.filter((s) => {
-    if (o.previouslyFailing.includes(s.id) || reached.has(rel(s))) return true;
-    const d = rel(s);
-    if (d === '') return outside.length > 0;
-    return files.some((f) => f.startsWith(d + '/') && !/\.(md|txt)$/i.test(f));
+    if (o.previouslyFailing.includes(s.id) || whole.has(rel(s))) return true;
+    if (!touched.has(rel(s)) && !reached.has(rel(s))) return false;
+    // Another suite of this project holds every test the change reaches, and this one's runner is known to hold none.
+    return !(reached.has(rel(s)) && !chosen.get(s)!.length && KNOWN.has(s.runner));
   });
-  const suites = picked.map((s) => (o.previouslyFailing.includes(s.id) || reach.mode === 'all' ? s : narrow(root, s, reach.tests.filter((t) => owner(t) === rel(s)))));
-  if (suites.some((s) => s.files)) notes.push(...reach.reasons.slice(0, 5), ...(reach.reasons.length > 5 ? [`and ${reach.reasons.length - 5} more`] : []));
-  else if (picked.length && reach.mode === 'all') notes.push(reach.reasons[0]!);
-  if (o.previouslyFailing.length) notes.push(`suites that failed last time always run: ${o.previouslyFailing.join(', ')}`);
-  if (outside.length && !rootSuites.length && !picked.length) notes.push(`${outside.length} changed file(s) belong to no project with tests: ${outside.slice(0, 3).join(', ')}`);
-  notes.push('changed-only selection is partial: it can miss an effect through a dependency. CI and the base branch run everything.');
-  return { suites, skipped: all.filter((s) => !picked.includes(s)).map((s) => ({ suite: s, why: 'not affected by the changed files' })), partial: true, notes };
+  const suites = picked.map((s) => (whole.has(rel(s)) ? s : o.previouslyFailing.includes(s.id) ? again(s, chosen.get(s)!) : narrow(s, chosen.get(s)!)));
+  if (picked.length) notes.push(...reach.reasons.slice(0, 5), ...(reach.reasons.length > 5 ? [`and ${reach.reasons.length - 5} more`] : []));
+  if (o.previouslyFailing.length) notes.push(`what failed last time always runs again: ${o.previouslyFailing.join(', ')}`);
+  if (o.steps) notes.push(`only tests within ${o.steps} link(s) of a change were chosen (tests.steps); the others wait for the run of everything`);
+  notes.push('changed-only selection is partial: it can miss an effect through a dependency. Run everything nightly and before a release (tests --all).');
+  return { suites, skipped: all.filter((s) => !picked.includes(s)).map((s) => ({ suite: s, why: 'not affected by the changed files' })), partial: true, notes, owed: code.length > 0 };
 }
 
-/** The suite limited to the test files a change reaches, where its command can be; otherwise the suite as it is. */
-function narrow(root: string, s: Suite, tests: string[]): Suite {
-  const files = under(root, s.dir, tests);
-  const command = files.length ? narrowCommand({ command: s.command, runner: s.runner, body: s.body ?? '' }, files) : null;
-  return command ? { ...s, command, files } : s;
+/** Runners whose test files are recognized by name. */
+const KNOWN = new Set(['node:test', 'vitest', 'jest', 'pytest', 'flutter', 'angular']);
+
+/** The chosen test files that belong to suite `s`, from its folder: a suite that names its files has those, and leaves the rest to the others. */
+function own(root: string, s: Suite, all: Suite[], tests: string[]): string[] {
+  const names = (x: Suite) => (x.runner === 'node:test' ? namedBy(x.body ?? '') : null);
+  const files = under(root, s.dir, tests).filter((f) => (s.tier === 'e2e') === E2E_FILE.test(f));
+  const mine = names(s);
+  if (mine) return files.filter(mine);
+  const others = all.filter((x) => x !== s && x.dir === s.dir).map(names).filter((x) => x !== null);
+  return files.filter((f) => !others.some((has) => has(f)));
 }
+
+/** Every test file suite `s` runs, or null when its command cannot be limited to files or what it runs is unknown. */
+export function filesOf(root: string, s: Suite, all: Suite[], tests: string[]): string[] | null {
+  if (!KNOWN.has(s.runner) || !narrowCommand({ command: s.original ?? s.command, runner: s.runner, body: s.body ?? '' }, ['x'])) return null;
+  const dirs = [...new Set(all.map((x) => relative(root, x.dir).replace(/\\/g, '/')))].filter((d) => d && d !== relative(root, s.dir).replace(/\\/g, '/'));
+  const inner = tests.filter((t) => !dirs.some((d) => t.startsWith(`${d}/`) && d.startsWith(relative(root, s.dir).replace(/\\/g, '/'))));
+  return own(root, s, all, inner);
+}
+
+/** The suite limited to `files`, where its command can be; otherwise the suite as it is. */
+function narrow(s: Suite, files: string[]): Suite {
+  const command = files.length ? narrowCommand({ command: s.command, runner: s.runner, body: s.body ?? '' }, files) : null;
+  return command ? { ...s, command, original: s.original ?? s.command, files } : s;
+}
+
+/** An end-to-end test belongs to its own runner: given to the unit runner it fails, or runs twice. */
+const E2E_FILE = /(^|\/)(e2e|playwright|cypress|integration_test)\//;
 
 /** The narrowest tier that would prove a change, with the reason. A suggestion; the choice is the developer's. */
 export function advise(files: string[]): { tier: Selection | 'none'; why: string } {
@@ -252,6 +359,13 @@ function historyFile(root: string): string {
 
 export function history(root: string): TestRun[] {
   try { return JSON.parse(readFileSync(historyFile(root), 'utf8')) as TestRun[]; } catch { return []; }
+}
+
+/** The test files that failed in each suite's last run, where its output named all of them. */
+export function failingFiles(root: string): Record<string, string[]> {
+  const last: Record<string, string[]> = {};
+  for (const run of history(root)) for (const r of run.results) if (r.status !== 'skip') last[r.suite.id] = r.attempts.find((a) => a.exitCode !== 0)?.files ?? [];
+  return last;
 }
 
 export function previouslyFailing(root: string): string[] {
@@ -286,11 +400,19 @@ export function flakyCases(runs: TestRun[]): { suite: string; name: string; flip
   return [...out.values()].sort((a, b) => b.flips - a.flips || b.failed - a.failed || a.name.localeCompare(b.name));
 }
 
-/** How long a passing run of these suites took the last times, in milliseconds; null when one was never measured. */
+/**
+ * How long a passing run of these suites took the last times, in milliseconds; null when one was never measured. For a
+ * choice of files that never ran together, the time of the run nearest to it in number of files.
+ */
 export function measuredMs(suites: Suite[], runs: TestRun[]): number | null {
   let total = 0;
   for (const s of suites) {
-    const ms = runs.flatMap((r) => r.results).filter((r) => r.status === 'pass' && r.suite.id === s.id && JSON.stringify(r.suite.files) === JSON.stringify(s.files)).slice(-5).map((r) => r.attempts.at(-1)!.ms);
+    if (s.files && !s.files.length) continue;
+    const passed = runs.flatMap((r) => r.results).filter((r) => r.status === 'pass' && !r.reused && r.suite.id === s.id);
+    const exact = passed.filter((r) => JSON.stringify(r.suite.files) === JSON.stringify(s.files));
+    const far = (r: SuiteResult): number => Math.abs(r.suite.files!.length - s.files!.length);
+    const near = s.files ? passed.filter((r) => r.suite.files).sort((a, b) => far(a) - far(b)).slice(0, 1) : [];
+    const ms = (exact.length ? exact.slice(-5) : near).map((r) => r.attempts.at(-1)!.ms);
     if (!ms.length) return null;
     total += ms.reduce((a, b) => a + b, 0) / ms.length;
   }
@@ -305,7 +427,8 @@ export function recordRun(root: string, run: TestRun): void {
 export function summarizeRun(run: TestRun): string {
   const c = (s: SuiteResult['status']) => run.results.filter((r) => r.status === s).length;
   const counts = run.results.reduce((a, r) => { const x = r.attempts.at(-1)?.counts; return x ? { p: a.p + x.passed, f: a.f + x.failed, s: a.s + x.skipped } : a; }, { p: 0, f: 0, s: 0 });
-  return `${c('pass')} suite(s) passed, ${c('fail')} failed, ${c('flaky')} flaky, ${c('skip')} skipped; tests counted: ${counts.p} passed, ${counts.f} failed, ${counts.s} skipped${run.partial ? ' (partial selection)' : ''}`;
+  const reused = run.results.filter((r) => r.reused).length;
+  return `${c('pass') - reused} suite(s) passed${reused ? `, ${reused} reused from an earlier pass` : ''}, ${c('fail')} failed, ${c('flaky')} flaky, ${c('skip')} skipped; tests counted: ${counts.p} passed, ${counts.f} failed, ${counts.s} skipped${run.partial ? ' (partial selection)' : ''}`;
 }
 
 export type { StandardsOptions };

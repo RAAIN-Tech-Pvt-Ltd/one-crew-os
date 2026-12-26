@@ -7,15 +7,15 @@
  * The client id belongs to a GitHub OAuth app the company registers, with device flow turned on. It is not a secret and
  * is kept with the company's records in `.onecrew/company/hub.json`.
  */
-import { join } from 'node:path';
 import { actingEmployee, resolve, type Resolved } from '../company/people.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
+import { companyRecord } from '../company/home.ts';
 
 export interface HubSettings { version: 1; githubClientId?: string }
-const settingsFile = (root: string): string => join(root, '.onecrew', 'company', 'hub.json');
+const settingsFile = (root: string): string => companyRecord(root, 'hub.json');
 const CLIENT_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
-export const hubSettings = (root: string): HubSettings => ({ version: 1, ...readJson<Partial<HubSettings>>(settingsFile(root), {}) });
+export const hubSettings = (root: string): HubSettings => ({ version: 1, ...readRecord<Partial<HubSettings>>(settingsFile(root), {}) });
 
 export function setClientId(root: string, id: string, by: string | undefined): HubSettings {
   actingEmployee(root, by, 'setting the hub sign-in app');

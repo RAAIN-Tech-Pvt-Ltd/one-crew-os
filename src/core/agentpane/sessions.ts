@@ -71,9 +71,9 @@ export interface PaneSession {
 export const askedLines = (request: string): string[] => ['', `you> ${request.split('\n').join('\n     ')}`];
 
 /** The foldable sections of the sessions column. */
-export const PANE_SECTIONS = ['sessions', 'subs', 'outside', 'elsewhere'] as const;
+export const PANE_SECTIONS = ['outside'] as const;
 export type PaneSection = typeof PANE_SECTIONS[number];
-export interface PaneLayout { open: boolean; folded: PaneSection[]; /** The account used last in this workspace. */ account?: string }
+export interface PaneLayout { open: boolean; /** Whether the details are shown. */ info?: boolean; folded: PaneSection[]; /** The account used last in this workspace. */ account?: string }
 
 export class PaneStore {
   readonly dir: string;
@@ -168,7 +168,7 @@ export class PaneStore {
     try {
       const raw = JSON.parse(readFileSync(join(this.dir, 'layout.json'), 'utf8')) as Partial<PaneLayout>;
       if (typeof raw.open !== 'boolean' || !Array.isArray(raw.folded)) return null;
-      return { open: raw.open, folded: raw.folded.filter((f): f is PaneSection => (PANE_SECTIONS as readonly string[]).includes(f as string)), ...(typeof raw.account === 'string' ? { account: raw.account } : {}) };
+      return { open: raw.open, ...(typeof raw.info === 'boolean' ? { info: raw.info } : {}), folded: raw.folded.filter((f): f is PaneSection => (PANE_SECTIONS as readonly string[]).includes(f as string)), ...(typeof raw.account === 'string' ? { account: raw.account } : {}) };
     } catch { return null; }
   }
 

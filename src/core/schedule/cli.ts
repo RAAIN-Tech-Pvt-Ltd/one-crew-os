@@ -1,6 +1,6 @@
 /** `onecrew schedule`: list, add, run and install the repository's scheduled jobs. */
-import { NPM_PACKAGE } from '../npm-package.ts';
 import { spawnSync } from 'node:child_process';
+import { NPM_PACKAGE } from '../npm-package.ts';
 import { hostname } from 'node:os';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import { repoRoot } from '../repo/api.ts';
 import { loadOptions } from '../standards/options.ts';
 import { storeFor } from '../work/brief.ts';
 import { WORKFLOW_FILE, workflow } from './export.ts';
-import { applyInstall, applyUninstall, installed, planInstall } from './install.ts';
+import { applyInstall, applyUninstall, installed, planHere } from './install.ts';
 import type { InstallPlan } from './install.ts';
 import { TRUSTED_LICENSE_KEYS } from '../modules/keys.ts';
 import { deviceId } from '../modules/device.ts';
@@ -37,10 +37,11 @@ import type { UsageRecord } from '../ledger/record.ts';
 import { CHECKS, nextSlot, parseCadence, scheduleWarnings, sharedServerProblems, validate } from './schedule.ts';
 import { runnerName, sharedDir } from '../shared-host.ts';
 import type { Job } from './schedule.ts';
+import type { PlatformCall } from './platform.ts';
 
 export const USAGE = `onecrew schedule                         the jobs, when each last ran and runs next, and whether this computer runs them
 onecrew schedule add <id> --check <name> --at "<when>"      a check: ${Object.keys(CHECKS).join(', ')}
-onecrew schedule add <id> --cases tag:smoke [--on staging] --at "daily 02:00"   QA cases (onecrew qa), on an environment with --on; --fixes instead of --cases runs those of the issues that new commits refer to, and says the result on each issue
+onecrew schedule add <id> --cases tag:smoke [--on staging] --at "daily 02:00"   QA cases (onecrew qa), on an environment with --on; --fixes instead of --cases runs those of the issues that new commits refer to, and says the result on each issue; --pulls tests every open pull request at its newest commit
 onecrew schedule add <id> --run "<command>" --at "<when>"   your own command (a non-zero exit is a finding)
 onecrew schedule add <id> --agent <name> <source>... --budget <usd> --at "<when>" [--mode report|propose|branch|push] [--target <branch>] [--unchecked] [--max-files 10]
                      [--task <your task for a template>] [--repo <owner/name|url|path>] [--also <repo>,<repo>] [--after <job>,<job>] [--notify always|findings|failure|never] [--desktop] [--quiet "weekdays 09:00-17:00"] [--session <id>] [--context <text|file>] [--fix-attempts 0-5] [--touches <path>,<path>] [--template <name>] [--save-as <name> [--scope repo|user]]
@@ -81,6 +82,7 @@ onecrew schedule history [n]              the last runs and what they found
 onecrew schedule history --show <n>       one run in full: what started it, what it did, what it cost, what is left for you (1 is the latest)
 onecrew schedule install [--print]        run due jobs every 15 minutes without a terminal (Task Scheduler, launchd, systemd or cron)
 onecrew schedule uninstall [--print]
+onecrew schedule platform [--yes]         show what our platform would hold for this repository (the jobs with --runner platform), and send it with --yes; what they did, on any of your computers: onecrew runs platform
 onecrew schedule export github [--print]  the same jobs as a GitHub Actions workflow, for when this computer is often off
 A finding files one work item per job (or adds to the open one): onecrew next shows it.`;
 
@@ -92,11 +94,15 @@ export interface ScheduleIO {
   now?: () => number;
   home?: string;
   env?: NodeJS.ProcessEnv;
+  /** The account's part of our platform; this computer's sign-in when absent. */
+  platform?: PlatformCall;
   /** The usage records `schedule usage` reads; the machine's ledger when absent. A test supplies its own. */
   usage?: () => Promise<UsageRecord[]>;
 }
 
 class Usage extends Error {}
+
+const originOf = (root: string): string => spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8', windowsHide: true }).stdout?.trim() ?? '';
 
 /** What the license on this machine says; a license can raise the number of platform automations. */
 function licenseCheck(io: { home?: string }): ReturnType<LicenseManager['check']> | undefined {
@@ -117,12 +123,7 @@ function flag(args: string[], name: string): string | undefined {
   return v;
 }
 
-function plan(root: string, io: ScheduleIO): InstallPlan {
-  const systemdUser = process.platform === 'linux' && spawnSync('systemctl', ['--user', 'is-system-running'], { windowsHide: true, encoding: 'utf8' }).status !== null
-    && spawnSync('systemctl', ['--user', 'show-environment'], { windowsHide: true, stdio: 'ignore' }).status === 0;
-  const [node = process.execPath, entry = ''] = io.onecrew;
-  return planInstall({ root, node, entry, stateDir: stateDir(root, io.home), systemdUser });
-}
+const plan = (root: string, io: ScheduleIO): InstallPlan => planHere(root, { ...(io.home ? { home: io.home } : {}), node: io.onecrew[0] ?? process.execPath, entry: io.onecrew[1] ?? '' });
 
 /** Appends timestamped lines to a log, keeping it under about a megabyte. */
 function logTo(file: string, now: () => number): (text: string) => void {
@@ -167,7 +168,7 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
     const on = installed(p);
     if (io.json) { io.out(JSON.stringify({ jobs: schedule.jobs, lastRun: last, installed: on, system: p.system }, null, 2)); return 0; }
     if (!schedule.jobs.length) {
-      io.out(`No scheduled jobs. Add one, for example:\n  onecrew schedule add nightly-audit --check audit --at "daily 02:00"\n\n${USAGE}`);
+      io.out(`No scheduled jobs. Add one, for example:\n  onecrew schedule add nightly-audit --check audit --at "daily 02:00"\nor from a template: onecrew schedule template list. Everything a job can do: onecrew schedule --help`);
       return 0;
     }
     for (const j of schedule.jobs) {
@@ -182,6 +183,12 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
     io.out('');
     io.out(on ? `This computer runs them every 15 minutes (${p.system}).` : 'This computer does not run them yet: onecrew schedule install (or onecrew schedule export github).');
     return 0;
+  }
+
+  if (sub === 'platform') {
+    const { sendJobs } = await import('./platform.ts');
+    const call = io.platform ? { call: io.platform } : {};
+    return sendJobs(readSchedule(root).jobs, originOf(root), rest.includes('--yes'), { out: io.out, ...(io.home ? { home: io.home } : {}), ...call });
   }
 
   if (sub === 'template') {
@@ -288,22 +295,22 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
       const jobsNow = editing ? schedule.jobs.map((j) => (j.id === id ? { ...job, ...(j.paused ? { paused: true } : {}) } : j)) : [...schedule.jobs, job];
       assertWithinCap({ ...schedule, jobs: jobsNow }, licenseCheck(io));
       writeSchedule(root, { ...schedule, jobs: jobsNow });
-      io.out(`${editing ? 'Updated' : 'Added'} ${id}: agent ${agent}, ${job.mode ?? 'report'}, ${at}. It works from ${describeSources(job)}${job.fromCheck && !job.item && !job.issues?.length && !job.files?.length && !job.prompt ? '; it starts only when the check finds something' : ''}. ${STAGES.filter((st) => routes[st] || accountA || modelA).map((st) => `${st}: ${showRoutes([routes[st] ?? {}].flat().map((x) => ({ ...(accountA ? { account: accountA } : {}), ...(modelA ? { model: modelA } : {}), ...x })))}`).join(', ')}${fallbackA ? `; then ${showRoutes(fallbackA)}` : ''}${verifyA ? `; done only when \`${verifyA}\` passes` : ''}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
+      io.out(`${editing ? 'Updated' : 'Added'} ${id}: agent ${agent}, ${job.mode ?? 'report'}, ${at}. It works from ${describeSources(job)}${job.fromCheck && !job.item && !job.issues?.length && !job.files?.length && !job.prompt ? '; it starts only when the check finds something' : ''}${STAGES.some((st) => routes[st] || accountA || modelA) ? '. ' : ''}${STAGES.filter((st) => routes[st] || accountA || modelA).map((st) => `${st}: ${showRoutes([routes[st] ?? {}].flat().map((x) => ({ ...(accountA ? { account: accountA } : {}), ...(modelA ? { model: modelA } : {}), ...x })))}`).join(', ')}${fallbackA ? `; then ${showRoutes(fallbackA)}` : ''}${verifyA ? `; done only when \`${verifyA}\` passes` : ''}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
       return 0;
     }
-    const cases = flag(rest, '--cases'), fixes = rest.includes('--fixes');
-    if (cases || fixes) {
-      const schedule = readSchedule(root), runnerQa = flag(rest, '--runner'), timeoutQa = flag(rest, '--timeout'), job: Job = { id, check: 'qa', ...(cases ? { cases } : {}), ...(cases && flag(rest, '--on') ? { on: flag(rest, '--on')! } : {}), ...(fixes ? { fixes: true } : {}), at, ...(runnerQa ? { runner: runnerQa } : {}), ...(timeoutQa ? { timeoutMinutes: Number(timeoutQa) } : {}) };
+    const cases = flag(rest, '--cases'), fixes = rest.includes('--fixes'), pulls = rest.includes('--pulls');
+    if (cases || fixes || pulls) {
+      const schedule = readSchedule(root), runnerQa = flag(rest, '--runner'), timeoutQa = flag(rest, '--timeout'), job: Job = { id, check: 'qa', ...(pulls ? { pulls: true } : {}), ...(cases ? { cases } : {}), ...(cases && flag(rest, '--on') ? { on: flag(rest, '--on')! } : {}), ...(fixes ? { fixes: true } : {}), at, ...(runnerQa ? { runner: runnerQa } : {}), ...(timeoutQa ? { timeoutMinutes: Number(timeoutQa) } : {}) };
       if (schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);
       const jobs = [...schedule.jobs, job], ok = validate({ version: 1, jobs });
       if (!ok.ok) throw new Usage(ok.problems.join('; '));
       assertWithinCap({ ...schedule, jobs }, licenseCheck(io));
       writeSchedule(root, { ...schedule, jobs });
-      io.out(`Added ${id}: ${fixes ? 'the QA cases of issues that new commits refer to, with the result said on each issue' : `the QA cases ${cases}`}, ${at}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
+      io.out(`Added ${id}: ${pulls ? 'every open pull request at its newest commit, with the result on the pull request' : fixes ? 'the QA cases of issues that new commits refer to, with the result said on each issue' : `the QA cases ${cases}`}, ${at}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
       if (!installed(plan(root, io))) io.out('This computer does not run scheduled jobs yet: onecrew schedule install');
       return 0;
     }
-    if (Boolean(check) === Boolean(run)) throw new Usage('give one of --check <name>, --run "<command>", --cases <cases> or --agent <name>');
+    if (Boolean(check) === Boolean(run)) throw new Usage('give one of --check <name>, --run "<command>", --cases <cases>, --pulls or --agent <name>');
     const timeout = flag(rest, '--timeout');
     const schedule = readSchedule(root);
     if (schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);

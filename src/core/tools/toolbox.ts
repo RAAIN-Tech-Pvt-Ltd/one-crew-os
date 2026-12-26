@@ -198,11 +198,11 @@ export async function audit(c: ToolCtx): Promise<Report> {
   }
 
   const facts = repoFacts(c.root);
-  rows.push(facts.ahead ? { level: 'info', label: `${facts.ahead} commit(s) not pushed` } : { level: 'pass', label: 'nothing unpushed' });
+  rows.push(!facts.upstream ? { level: 'info', label: `${facts.branch} has no upstream`, detail: 'its commits are only on this computer' } : facts.ahead ? { level: 'info', label: `${facts.ahead} commit(s) not pushed` } : { level: 'pass', label: 'nothing unpushed' });
   if (facts.behind) rows.push({ level: 'warn', label: `${facts.behind} commit(s) behind upstream`, fix: 'git pull --rebase' });
 
   if (c.o) {
-    const rep = await runChecks(c.root, c.o, { tier: 'full' });
+    const rep = await runChecks(c.root, c.o, { tier: 'full', noCache: true });
     recordCheck(c.root, rep);
     const failed = rep.results.filter((r) => r.status === 'fail');
     rows.push(failed.length ? { level: 'fail', label: 'project checks fail', detail: failed.map((r) => r.id).join(', '), fix: 'onecrew standards check --tier full' } : { level: 'pass', label: 'project checks pass', detail: `${rep.results.filter((r) => r.status === 'pass').length} passed, ${rep.results.filter((r) => r.status === 'skip').length} skipped` });

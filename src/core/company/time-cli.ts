@@ -1,7 +1,7 @@
 /** `onecrew clockin`, `onecrew clockout` and `onecrew timesheet`: the same commands for the terminal, the browser terminal and agents. */
 import { proveActor } from './signin-rule.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
-import { mayApprove } from './approvers.ts';
+import { mayApprove, waitsFor } from './approvers.ts';
 import { verified } from './people.ts';
 import { withRecords, type RecordKind } from './records.ts';
 import { clockIn, clockOut, correctSession, decideWeek, localDate, localTime, minutesOf, mondayOf, openSession, pendingFor, sessionsOf, submitWeek, weekOf, weekRecord, weeksIn, type Clock, type Session } from './time.ts';
@@ -90,7 +90,7 @@ export function timeCommand(verb: 'clockin' | 'clockout' | 'timesheet', args: st
     }
     if (sub === 'submit') {
       const w = withRecords(root, TIME, (st) => submitWeek(st, me, week, clock), records);
-      return { lines: [`submitted the week of ${week}: ${hours(w.history[w.history.length - 1]!.minutes)}. It waits for your manager or a department lead`], code: 0 };
+      return { lines: [`submitted the week of ${week}: ${hours(w.history[w.history.length - 1]!.minutes)}. ${waitsFor(root, me, 'timesheet')}`], code: 0 };
     }
     if (sub === 'approve' || sub === 'reject') {
       if (!target) return fail(`timesheet ${sub} needs whose week: onecrew timesheet ${sub} <id> --as ${me}`);

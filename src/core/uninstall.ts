@@ -204,9 +204,9 @@ export async function uninstall(args: string[], where: Where, io: IO): Promise<n
 
   if (!interactive) {
     io.out('Plan:');
-    for (const c of early) io.out(`  ${c.kept ? 'keep  ' : 'remove'}  ${c.part.title} [${c.part.id}]: ${c.part.does}`);
+    for (const c of early) io.out(`  ${c.kept ? 'keep  ' : 'remove'}  ${c.part.title} [${c.part.id}]: ${c.kept ? c.part.does.replace(/, deleted for good$/, '') : c.part.does}`);
     for (const s of steps) io.out(`  ${s.status === 'kept' ? 'keep  ' : 'remove'}  ${s.title} [${s.id}]: ${count(s)}`);
-    for (const c of late) io.out(`  ${c.kept ? 'keep  ' : 'remove'}  ${c.part.title} [${c.part.id}]: ${c.part.does}`);
+    for (const c of late) io.out(`  ${c.kept ? 'keep  ' : 'remove'}  ${c.part.title} [${c.part.id}]: ${c.kept ? c.part.does.replace(/, deleted for good$/, '') : c.part.does}`);
     if (!yes) {
       if (!io.ask) { io.out('confirm with --yes'); return 2; }
       if (!/^y(es)?$/i.test((await io.ask('Uninstall as planned? [y/N] ')).trim())) { io.out('nothing was removed'); return 0; }

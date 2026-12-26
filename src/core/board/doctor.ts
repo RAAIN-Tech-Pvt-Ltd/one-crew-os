@@ -5,6 +5,8 @@
  */
 import { readBoardConfig } from './config.ts';
 import { readStatuses, type ProjectRef } from './github.ts';
+import { hiddenCards, hiddenLines, readCards } from './hidden.ts';
+import { readLive } from './template.ts';
 import { STATE_WORDS, suggest } from './map.ts';
 import { validateStatuses, type BoardConfig } from './model.ts';
 import { repoLabels, statusWorkflows } from './write.ts';
@@ -82,6 +84,16 @@ export function doctor(gh: Gh, root: string, project: ProjectRef | undefined, fi
     else out.push({ level: 'note', text: `the repository has no '${config.labels.rework}' label, so a move to rework is made without it; a person adds the label, onecrew never does` });
   } catch (err) {
     out.push({ level: 'note', text: `the repository's labels could not be read: ${(err as Error).message}` });
+  }
+
+  try {
+    const seen = readLive(gh, config.project);
+    const hidden = hiddenLines(hiddenCards(readCards(gh, config.project), seen.views, seen.fields.map((f) => f.name)));
+    for (const h of hidden) out.push({ level: 'note', text: h });
+    if (!hidden.length) out.push({ level: 'ok', text: 'no view leaves a card out for a missing value' });
+    if (seen.owner.kind === 'user') out.push({ level: 'note', text: 'the project belongs to a person: GitHub has issue types only for organizations, so the kind of work is the project\'s own field' });
+  } catch (err) {
+    out.push({ level: 'note', text: `the project's views could not be read: ${(err as Error).message}` });
   }
   return out;
 }

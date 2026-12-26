@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { hasRegistry } from '../core/company/people.ts';
 import { proveActor } from '../core/company/signin-rule.ts';
 import { ghApi, type GitHubApi } from '../core/roles/github.ts';
-import { appFor, beginConnect, disconnect, finishConnect } from '../core/social/accounts.ts';
+import { appFor, appHelp, beginConnect, disconnect, finishConnect, setApp } from '../core/social/accounts.ts';
 import { ACTION, approvePost, askForChange, editPost, rejectPost, type AnswerInput } from '../core/social/approval.ts';
 import { authorityFor } from '../core/company/decisions.ts';
 import { accountState } from '../core/social/cli.ts';
@@ -43,11 +43,12 @@ function shown(root: string, p: Post): object {
   };
 }
 
-export function socialPageApi(o: { root: string; api?: GitHubApi } & Partial<Omit<Deps, 'root' | 'store'>>): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: { media: (name: string) => { file: string; type: string } | undefined } } {
-  const { root, api, ...rest } = o;
+export function socialPageApi(o: { root: string; api?: GitHubApi; /** A company server: who is signed in, and its address. */ me?: string; origin?: string } & Partial<Omit<Deps, 'root' | 'store'>>): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: { media: (name: string) => { file: string; type: string } | undefined } } {
+  const { root, api, me, ...rest } = o;
   /** The store is opened for each request: another process, the schedule's, uses it too. */
   const withStore = async <T>(run: (d: Deps) => Promise<T> | T): Promise<T> => { const store = new SocialStore(root, rest.home); try { return await run({ now: Date.now, ...rest, root, store }); } finally { store.close(); } };
   const who = (b: Record<string, unknown>): { id: string } | undefined => {
+    if (me) return { id: me };
     const id = typeof b.by === 'string' && b.by.trim() ? proveActor(root, b.by.trim(), api ?? ghApi) : undefined;
     return id ? { id } : undefined;
   };
@@ -55,7 +56,7 @@ export function socialPageApi(o: { root: string; api?: GitHubApi } & Partial<Omi
   let going: { account: string; url: string; returns: boolean; error?: string } | undefined;
   /** An answer to the version the person has on the screen: one that changed meanwhile is refused. */
   const answer = (b: Record<string, unknown>): AnswerInput => { const w = who(b); return { via: 'web', hash: text(b.hash, 'the version you saw'), ...(w ? { who: w } : {}) }; };
-  const company = (): object => (hasRegistry(root) ? { asksWho: true, approvers: authorityFor(root, ACTION) ?? [] } : { asksWho: false });
+  const company = (): object => (hasRegistry(root) ? { asksWho: me === undefined, approvers: authorityFor(root, ACTION) ?? [] } : { asksWho: false });
   return {
     // Only what a post holds is shown: the name is a file of the media folder and nothing else.
     files: { media: (name) => {
@@ -72,8 +73,8 @@ export function socialPageApi(o: { root: string; api?: GitHubApi } & Partial<Omi
       'social-post': (q) => withStore((d) => ({ ...company(), post: shown(root, d.store.post(q.get('id') ?? '')) })),
       'social-accounts': () => withStore((d) => ({
         accounts: d.store.accounts().map((a) => ({ id: a.id, label: a.label, state: accountState(a), ended: a.ended !== undefined, plans: d.store.plans().filter((p) => p.accounts.includes(a.id)).length })),
-        platforms: PLATFORMS.map((p) => { try { appFor(d, p); return { platform: p, ready: true }; } catch (e) { return { platform: p, ready: false, missing: (e as Error).message }; } }),
-        asksWho: hasRegistry(root), ...(going ? { going } : {}),
+        platforms: PLATFORMS.map((p) => { const h = appHelp(d, p); try { appFor(d, p); return { platform: p, ready: true, ...h }; } catch (e) { return { platform: p, ready: false, missing: (e as Error).message, ...h }; } }),
+        asksWho: hasRegistry(root) && me === undefined, ...(going ? { going } : {}),
       })),
     },
     actions: {
@@ -98,16 +99,22 @@ export function socialPageApi(o: { root: string; api?: GitHubApi } & Partial<Omi
       }) },
       'social-plan-pause': { run: (b) => withStore((d) => { if (typeof b.on !== 'boolean') throw new Error('on is true or false'); const p = d.store.changePlan(text(b.id, 'the plan'), ({ paused: _, ...x }) => ({ ...x, ...(b.on ? { paused: true } : {}) })); return { said: `${p.id} is ${b.on ? 'paused' : 'on again'}` }; }) },
       'social-plan-remove': { confirm: true, run: (b) => withStore((d) => { const id = text(b.id, 'the plan'); d.store.removePlan(id); syncJob(root, d.store, d.now()); return { said: `${id} is removed; its posts stay` }; }) },
+      'social-app': { run: (b) => withStore((d) => {
+        const p = PLATFORMS.find((x) => x === b.platform);
+        if (!p) throw new Error(`platform is one of ${PLATFORMS.join(', ')}`);
+        setApp(d, p, { clientId: text(b.clientId, 'the client ID'), ...(typeof b.clientSecret === 'string' ? { secret: b.clientSecret } : {}) }, who(b));
+        return { said: `The ${p} app is kept` };
+      }) },
       'social-connect': { run: (b) => withStore((d) => {
         const account = text(b.account, 'the account');
         const s = beginConnect(d, account, { ...(typeof b.page === 'string' && b.page.trim() ? { page: b.page.trim() } : {}), ...(who(b) ? { who: who(b)! } : {}) });
-        const mine = { account, url: s.url, returns: s.returns };
+        const mine = { account, url: s.url, returns: s.returns || s.redirect.startsWith(`${o.origin}/`) };
         going = mine;
         if (s.returns) waitForReturn(s.redirect, (address) => withStore((x) => finishConnect(x, address)), { said: (a) => `${a.id} is connected to ${a.label}.` })
           .then(() => { if (going === mine) going = undefined; }, (e: Error) => { if (going === mine) going = { ...mine, error: e.message }; });
-        return { url: s.url, returns: s.returns, said: 'Sign in on the page that opens' };
+        return { url: s.url, returns: mine.returns, said: 'Sign in on the page that opens' };
       }) },
-      'social-finish': { run: (b) => withStore(async (d) => { const a = await finishConnect(d, text(b.address, 'the address')); going = undefined; return { said: `${a.id} is connected to ${a.label}` }; }) },
+      'social-finish': { run: (b) => withStore(async (d) => { const a = await finishConnect(d, text(b.address, 'the address'), me); going = undefined; return { said: `${a.id} is connected to ${a.label}` }; }) },
       'social-disconnect': { confirm: true, run: (b) => withStore(async (d) => {
         const id = text(b.account, 'the account'), r = await disconnect(d, id, who(b));
         return { said: r.revoked ? `${id} is disconnected` : `${id} is forgotten here; also remove the app in your settings there` };

@@ -50,6 +50,8 @@ export interface Deps {
   hub?: AskDesk['hub'];
   env?: NodeJS.ProcessEnv;
   secrets?: SecretStore;
+  /** A company server's address, where the platforms come back to. */
+  origin?: string;
   /** Waits while a platform prepares a file. */
   sleep?: (ms: number) => Promise<void>;
 }

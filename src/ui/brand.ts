@@ -56,3 +56,6 @@ export function banner(width: number, version: string, o: { tty: boolean; env?: 
   // The logo's mark in text cells stands beside the three lines.
   return [`${PRODUCT} v${version}   ${o.plan ?? planLabel()}`, TAGLINE, linkSite(companyLine())].map((text, i) => { const m = markCell(i); return `${m.ansi ?? m.t} ${text}`.trimEnd(); });
 }
+
+/** What `help about` answers: the version, the plan, and who makes it. */
+export const aboutLines = (version: string): string[] => [`${PRODUCT} v${version}   ${planLabel()}`, SENTENCE, companyLine(), 'A newer version, and what it changes: upgrade --check'].filter(Boolean);

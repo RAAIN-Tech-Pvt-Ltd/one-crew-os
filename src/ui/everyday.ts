@@ -36,12 +36,13 @@ export const EVERYDAY: readonly (readonly [group: string, rows: readonly Row[]])
 export const COMPANY_ROWS: readonly Row[] = [
   ['company setup', 'people, GitHub organization, knowledge repositories and Drive'],
   ['role', 'roles that watch your company: role on <name>, role run <name>'],
-  ['inbox', 'what they found: inbox approve <id>, inbox reject <id>, inbox done <id>'],
+  ['inbox', 'what they found: inbox approve, reject, done or ignore <id>'],
 ];
 
 const MORE: readonly Row[] = [
+  ['help <command>', 'what one command takes; it runs nothing'],
   ['help advanced', 'every other command, by area'],
-  ['help keys', 'every tab and key'],
+  ['help keys', 'every place and key'],
 ];
 
 /** Whether this workspace keeps a company: people in its registry, or a role of its own or switched on. */

@@ -11,12 +11,14 @@ import { dataHome } from '../paths.ts';
 import { isAlive, killTree } from '../runs/tree.ts';
 import { sharedDir } from '../shared-host.ts';
 import { stepSlots, takeSlot } from '../step-slots.ts';
+import { sparesTemplate } from './env-files.ts';
 import { git } from './git.ts';
 import { withLayers } from './layers.ts';
 import { checksAllowed, NOT_ALLOWED } from '../trust.ts';
 import { findSecrets, SECRET_PATTERNS } from './secrets.ts';
 import { OPTIONS_FILE } from './options.ts';
-import { websitePages } from '../workspace.ts';
+import { defaultJobs, Passes, together } from '../testing/passes.ts';
+import { discoverProjects, websitePages } from '../workspace.ts';
 import { recordsOwed } from '../docs.ts';
 import type { Step, StandardsOptions } from './options.ts';
 
@@ -30,6 +32,8 @@ export interface CheckResult {
   status: 'pass' | 'fail' | 'skip';
   details: string[];
   ms: number;
+  /** When this step passed on the same files; it did not run now. */
+  reused?: number;
 }
 
 export interface RunOptions {
@@ -42,6 +46,10 @@ export interface RunOptions {
   only?: string[];
   /** Overrides git: the files to check. */
   files?: string[];
+  /** The fast steps in place of the tier's own: the tests a change reaches run beside them (`tests --changed`). */
+  affected?: boolean;
+  /** Run every step, also one that already passed on the same files. */
+  noCache?: boolean;
   /** True once a newer run has replaced this one; a running step is then ended and the next is not started. */
   superseded?: () => boolean;
 }
@@ -92,6 +100,17 @@ export function changedFiles(root: string, mode: 'working' | 'staged' | 'pr', ba
   return [...new Set([...tracked, ...untracked])].map(posix);
 }
 
+/** Every path a change touches, with the old name of a moved file and the ones it deleted: what was removed can break a test too. */
+export function touchedPaths(root: string, base: string): string[] {
+  const list = (...args: string[]): string[] => lines(git(root, args)).map(posix);
+  const from = [`origin/${base}`, base].find((b) => git(root, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]).trim());
+  return [...new Set([
+    ...list('diff', '--name-only', '--no-renames', 'HEAD'),
+    ...list('ls-files', '--others', '--exclude-standard'),
+    ...(from ? list('diff', '--name-only', '--no-renames', `${from}...HEAD`) : []),
+  ])];
+}
+
 export function globToRegExp(glob: string): RegExp {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
@@ -106,6 +125,9 @@ export function globToRegExp(glob: string): RegExp {
   }
   return new RegExp(`^${re}$`);
 }
+
+/** Whether a protected-path rule covers this file. */
+export const isProtectedBy = (glob: string, file: string): boolean => globToRegExp(glob).test(file) && !sparesTemplate(glob, file);
 
 export const matchesAny = (file: string, globs: string[]): boolean => globs.some((g) => globToRegExp(g).test(file));
 
@@ -356,7 +378,7 @@ const CHECKS: Check[] = [
       // A lockfile the package manager rewrote arrives together with its package.json; on its own it was edited by hand.
       const rewritten = (f: string) => /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(f) && files.includes(f.replace(/[^/]+$/, 'package.json'));
       // One message a file: the repository and its project may both protect it.
-      const hits = files.flatMap((f) => o.protectedPaths.filter((p) => globToRegExp(p.glob).test(f) && !(rewritten(f) && /lockfile/.test(p.why))).slice(0, 1).map((p) => `${f} is ${p.why}. ${p.instead}`));
+      const hits = files.flatMap((f) => o.protectedPaths.filter((p) => isProtectedBy(p.glob, f) && !(rewritten(f) && /lockfile/.test(p.why))).slice(0, 1).map((p) => `${f} is ${p.why}. ${p.instead}`));
       return hits.length ? bad(hits) : ok();
     },
   },
@@ -480,9 +502,10 @@ async function withStepLock<T>(stop: () => boolean, work: () => Promise<T>): Pro
   }
 }
 
-function runStep(root: string, step: Step, stop: () => boolean = () => false): Promise<{ status: 'pass' | 'fail'; details: string[]; ms: number }> {
-  return new Promise((resolveStep) => {
-    void withStepLock(stop, () => new Promise<{ status: 'pass' | 'fail'; details: string[]; ms: number }>((done) => {
+type StepResult = { status: 'pass' | 'fail'; details: string[]; ms: number };
+
+function startStep(root: string, step: Step, stop: () => boolean): Promise<StepResult> {
+  return new Promise((done) => {
       const start = Date.now();
       const child = spawn(step.command, { cwd: step.dir ? join(root, step.dir) : root, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, [LOCK_ENV]: '1' } });
       let out = '';
@@ -500,8 +523,17 @@ function runStep(root: string, step: Step, stop: () => boolean = () => false): P
         const tail = out.trim().split(/\r?\n/).slice(-12);
         done({ status: code === 0 ? 'pass' : 'fail', details: code === 0 ? [`exit 0: ${step.command}`] : [`exit ${code}: ${step.command}`, ...tail], ms: Date.now() - start });
       });
-    })).then((r) => resolveStep(r ?? { status: 'fail', details: ['replaced by a newer run before it started'], ms: 0 }));
   });
+}
+
+const REPLACED: StepResult = { status: 'fail', details: ['replaced by a newer run before it started'], ms: 0 };
+
+/** Each step in its order, those of different projects together. The person's turn is taken once for all of them where they overlap, and for one step at a time where they do not. */
+async function runSteps(root: string, steps: Step[], jobs: number, stop: () => boolean): Promise<StepResult[]> {
+  const alone = jobs < 2 || new Set(steps.map((s) => s.dir ?? '')).size < 2;
+  const each = (s: Step): Promise<StepResult> => (stop() ? Promise.resolve(REPLACED) : startStep(root, s, stop));
+  if (alone) return together(steps, () => '', 1, async (s) => (await withStepLock(stop, () => each(s))) ?? REPLACED);
+  return (await withStepLock(stop, () => together(steps, (s) => s.dir ?? '', jobs, each))) ?? steps.map(() => REPLACED);
 }
 
 // ---- runner -------------------------------------------------------------------------------------------------------
@@ -522,16 +554,33 @@ export async function runChecks(root: string, own: StandardsOptions, opts: RunOp
     results.push({ id: c.id, status: r.status, details: r.details, ms: Date.now() - t });
   }
   if (opts.tier !== 'message') {
-    const steps = o.steps[opts.tier === 'fast' ? 'fast' : opts.tier === 'full' ? 'full' : 'pr'];
+    const steps = o.steps[opts.tier === 'fast' || opts.affected ? 'fast' : opts.tier === 'full' ? 'full' : 'pr'];
     const run = !steps.length || checksAllowed(root, o);
+    const owed: Step[] = [];
+    const skipped = new Map<Step, CheckResult>();
     for (const s of steps) {
       if (opts.only && !opts.only.includes(`step:${s.id}`)) continue;
       if (s.when?.length && !files.some((f) => matchesAny(f, s.when as string[])) && !whole) {
-        results.push({ id: `step:${s.id}`, status: 'skip', details: ['no changed file matches its "when" globs'], ms: 0 });
+        skipped.set(s, { id: `step:${s.id}`, status: 'skip', details: ['no changed file matches its "when" globs'], ms: 0 });
         continue;
       }
-      if (!run) { results.push({ id: `step:${s.id}`, status: 'skip', details: [NOT_ALLOWED], ms: 0 }); continue; }
-      const r = await runStep(root, s, opts.superseded);
+      if (!run) { skipped.set(s, { id: `step:${s.id}`, status: 'skip', details: [NOT_ALLOWED], ms: 0 }); continue; }
+      owed.push(s);
+    }
+    const dirs = [...new Set([...steps.map((s) => s.dir ?? ''), ...(owed.length ? discoverProjects(root).map((p) => posix(relative(root, p.dir))) : [])])];
+    const passes = (): Passes | null => (opts.noCache || !owed.length ? null : new Passes(root, { dirs, skip: [o.workDir] }));
+    const before = passes();
+    const keys = new Map(owed.map((s) => [s, before?.key(s.command, s.dir) ?? null]));
+    const known = new Map(owed.map((s) => [s, before?.passedAt(keys.get(s)!) ?? null]));
+    const todo = owed.filter((s) => !known.get(s));
+    const ran = await runSteps(root, todo, o.tests?.jobs ?? defaultJobs(), opts.superseded ?? (() => false));
+    const after = todo.length ? passes() : null;
+    for (const s of steps) {
+      if (!keys.has(s)) { const r = skipped.get(s); if (r) results.push(r); continue; }
+      const at = known.get(s);
+      if (at) { results.push({ id: `step:${s.id}`, status: 'pass', details: [`reused: passed at ${new Date(at).toISOString().slice(0, 16)}Z on the same files (--no-cache runs it): ${s.command}`], ms: 0, reused: at }); continue; }
+      const r = ran[todo.indexOf(s)]!;
+      if (r !== REPLACED && !opts.superseded?.()) before?.record(r.status === 'fail' ? keys.get(s)! : after!.keyAfter(before, s.command, s.dir), r.status === 'pass');
       results.push({ id: `step:${s.id}`, status: r.status, details: r.details, ms: r.ms });
     }
   }
@@ -541,12 +590,13 @@ export async function runChecks(root: string, own: StandardsOptions, opts: RunOp
 export function formatReport(r: RunReport): string {
   const mark = { pass: 'pass', fail: 'FAIL', skip: 'skip' } as const;
   const out = r.results.map((x) => {
-    const head = `${mark[x.status].padEnd(5)} ${x.id.padEnd(18)} ${x.status === 'pass' ? (x.details[0] ?? '') : ''}`.trimEnd();
+    const head = `${(x.reused ? 'reused' : mark[x.status]).padEnd(6)} ${x.id.padEnd(18)} ${x.status === 'pass' ? (x.details[0] ?? '') : ''}`.trimEnd();
     const body = x.status === 'pass' ? [] : x.details.map((d) => `        ${d}`);
     return [head, ...body].join('\n');
   });
   const count = (s: string) => r.results.filter((x) => x.status === s).length;
-  out.push(`\n${count('pass')} passed, ${count('fail')} failed, ${count('skip')} skipped (skipped checks did not run, and are not passes); ${r.files} changed file(s); tier ${r.tier}`);
+  const reused = r.results.filter((x) => x.reused).length;
+  out.push(`\n${count('pass') - reused} passed,${reused ? ` ${reused} reused from an earlier pass (they did not run now),` : ''} ${count('fail')} failed, ${count('skip')} skipped (skipped checks did not run, and are not passes); ${r.files} changed file(s); tier ${r.tier}`);
   return out.join('\n');
 }
 

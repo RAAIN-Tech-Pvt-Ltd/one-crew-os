@@ -98,3 +98,12 @@ test('the generated workflow runs a project step in its own folder', () => {
   const o = { ...defaultOptions('x', 'strict'), steps: { fast: [], full: [], pr: [{ id: 'test-web', command: 'npm run test', dir: 'web' }] } };
   assert.match(renderTemplates(o, []).find((t) => /workflows\//.test(t.path))!.content, /- name: test-web\n {8}working-directory: web\n {8}run: npm run test/);
 });
+
+test('a staged file with an accent or a space in its name is scanned for secrets like any other', async () => {
+  for (const name of ['café.txt', 'my notes.txt', 'नोट.txt']) await inClone(async ({ root, options }) => {
+    writeFileSync(join(root, name), `AKIA${'ABCDEFGHIJKLMNOP'}\n`);
+    git(root, 'add', '-A');
+    const report = await runChecks(root, options(), { tier: 'fast', staged: true });
+    assert.equal(report.results.find((r) => r.id === 'secrets.scan')!.status, 'fail', name);
+  });
+});

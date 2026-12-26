@@ -42,7 +42,7 @@ ${block(e.deploy!, '          ')}
         if: inputs.action == 'rollback'
         run: |
 ${block(e.rollback ?? 'echo "No rollback command is set for this environment." && exit 1', '          ')}`);
-  return `${MARK} Change it there or on the Test and release page,
+  return `${MARK} Change it there or on the Releases page,
 # then write it again with: onecrew release ci --yes
 name: onecrew deploy
 run-name: "\${{ inputs.action }} \${{ inputs.version }} on \${{ inputs.environment }} (\${{ inputs.request }})"

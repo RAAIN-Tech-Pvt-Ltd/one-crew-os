@@ -6,8 +6,8 @@
  * This chooses and validates. The adapters that read and write (`sqlite.ts`, `remote.ts`) and the connectors for GitHub
  * and Drive are separate work; a provider marked `adapter: false` here is a choice the plan can record but nothing yet reads.
  */
-import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
+import { companyFile } from '../company/home.ts';
 
 export type Provider = 'github' | 'drive' | 'files' | 'sqlite' | 'postgres';
 
@@ -100,8 +100,8 @@ export const withoutAdapter = (choices: Choices): string[] => CATEGORIES.filter(
 
 export interface SavedPlan { version: 1; mode: Mode; choices: Choices }
 
-export const planFile = (root: string): string => join(root, '.onecrew', 'storage-plan.json');
-export const readPlan = (root: string): SavedPlan | undefined => { const p = readJson<SavedPlan | null>(planFile(root), null); return p && p.version === 1 ? p : undefined; };
+export const planFile = (root: string): string => companyFile(root, '.onecrew', 'storage-plan.json');
+export const readPlan = (root: string): SavedPlan | undefined => { const p = readRecord<SavedPlan | null>(planFile(root), null); return p && p.version === 1 ? p : undefined; };
 
 /** Saves only a plan that validates; the one canonical provider of each category is the value stored. */
 export function savePlan(root: string, plan: SavedPlan): void {

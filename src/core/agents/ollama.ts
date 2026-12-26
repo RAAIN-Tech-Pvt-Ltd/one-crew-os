@@ -87,4 +87,4 @@ export function ollamaLine(local: OllamaState | null, host: string): string {
 }
 
 /** Where the per-project settings live, for the help that says so. */
-export const OLLAMA_SETTINGS = `the endpoint and model per project: onecrew config set ollama.host <host> and ollama config set ollama.model <name> (OLLAMA_HOST is honored too; the default is ${OLLAMA_DEFAULT_HOST})`;
+export const OLLAMA_SETTINGS = `the endpoint and model per project: onecrew config set ollama.host <host> and onecrew config set ollama.model <name> (OLLAMA_HOST is honored too; the default is ${OLLAMA_DEFAULT_HOST})`;

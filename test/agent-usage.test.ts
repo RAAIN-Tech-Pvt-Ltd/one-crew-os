@@ -53,6 +53,21 @@ test('a command with a value lists what can be chosen, and chosen values are set
   assert.match(answer!, /only in its own screen\. Tracked here/);
 });
 
+test('the model list of an OpenCode account shows where a free model is hosted, and which ones the filter holds back', () => {
+  const previous = process.env.ONECREW_HOME;
+  process.env.ONECREW_HOME = mkdtempSync(join(tmpdir(), 'crew-home-'));
+  try {
+    const ops = new AgentOpsStore();
+    ops.saveAccounts([{ id: 'open', provider: 'opencode', enabled: true, models: ['zen/big', 'zen/small-free', 'far/other-free'] } as never]);
+    ops.saveSettings({ ...ops.settings(), freeModels: { filter: 'eu-us', trusted: [{ provider: 'zen', model: 'small-free', hosting: 'eu', source: 'https://example.com/hosting', reviewed: '2026-12-01' }] } });
+    const shown = Object.fromEntries(slashMenu('opencode', '/model ').map((c) => [c.name.slice(7), c.about]));
+    assert.match(shown['zen/small-free']!, /^free, .*eu/i);
+    assert.doesNotMatch(shown['zen/small-free']!, /not on your trusted list/);
+    assert.match(shown['far/other-free']!, /free, origin unknown; not on your trusted list/);
+    assert.equal(shown['zen/big'], "your account's model");
+  } finally { if (previous === undefined) delete process.env.ONECREW_HOME; else process.env.ONECREW_HOME = previous; }
+});
+
 test('/usage runs the program\'s own command, never a request to a model', async () => {
   const root = mkdtempSync(join(tmpdir(), 'crew-ws-'));
   const pane = new AgentPane(root, new PaneStore(root, mkdtempSync(join(tmpdir(), 'crew-home-'))));

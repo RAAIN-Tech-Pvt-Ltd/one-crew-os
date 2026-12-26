@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { companyCommand } from '../src/core/company/cli.ts';
-import { addObjective, objectiveProblems, updateObjective } from '../src/core/company/objectives.ts';
+import { addObjective, objectiveProblems, objectives, updateObjective } from '../src/core/company/objectives.ts';
 import { addEmployee } from '../src/core/company/people.ts';
 import { report } from '../src/core/company/roles.ts';
 import { callRepo } from '../src/core/repo/api.ts';
 import { runRepo, type RepoIO } from '../src/core/repo/commands.ts';
+import { readSettings, writeSettings } from '../src/core/roles/pack.ts';
 import { READERS } from '../src/core/roles/builtin.ts';
 import { stripAnsi } from '../src/ui/ansi.ts';
 import { isOverdue } from '../src/core/work/model.ts';
@@ -100,4 +101,20 @@ test('company objective commands write the record and list it in rank order', ()
   const saved = JSON.parse(readFileSync(join(r, '.onecrew', 'company', 'objectives.json'), 'utf8')) as { objectives: { id: string; status: string; due?: string }[] };
   assert.equal(saved.objectives.find((o) => o.id === 'O-1')!.status, 'dropped');
   assert.equal(saved.objectives.find((o) => o.id === 'O-2')!.due, undefined);
+});
+
+test('the assistants and the objectives record are one list: a change on either side is seen on the other', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crew-one-list-'));
+  mkdirSync(join(root, '.onecrew'), { recursive: true });
+  // A list that an earlier version kept in the settings counts, and the next save moves it.
+  writeFileSync(join(root, '.onecrew', 'roles.json'), JSON.stringify({ connections: [], enabled: [], objectives: ['Win ten customers', 'Ship the export'] }));
+  assert.deepEqual(readSettings(root).objectives, ['Win ten customers', 'Ship the export']);
+  writeSettings(root, readSettings(root));
+  assert.ok(!readFileSync(join(root, '.onecrew', 'roles.json'), 'utf8').includes('objectives'));
+  assert.deepEqual(objectives(root).map((o) => [o.id, o.rank]), [['O-1', 1], ['O-2', 2]]);
+  updateObjective(root, 'O-2', { owner: 'maya' });
+  writeSettings(root, { ...readSettings(root), objectives: ['Ship the export', 'Halve the bill'] });
+  assert.deepEqual(objectives(root).map((o) => [o.id, o.status, o.owner]), [['O-2', 'active', 'maya'], ['O-3', 'active', undefined], ['O-1', 'dropped', undefined]]);
+  updateObjective(root, 'O-3', { status: 'done' });
+  assert.deepEqual(readSettings(root).objectives, ['Ship the export']);
 });

@@ -1,4 +1,4 @@
 // Types of package-manifests.mjs, for the tests that import it.
-export function homebrewFormula(o: { version: string; sha256: string }): string;
-export function scoopManifest(o: { version: string; sha256: string }): string;
-export const sha256Of: (bytes: Uint8Array | string) => string;
+export function download(sums: string, version: string, platform: string): { url: string; sha256: string };
+export function homebrewFormula(version: string, sums: string): string;
+export function scoopManifest(version: string, sums: string): string;

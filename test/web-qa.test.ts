@@ -1,9 +1,11 @@
 /** The QA page: choosing, starting and watching runs, and answering drafts and findings, over the web app's own API (#403). */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { propose } from '../src/core/qa/plan.ts';
+import { keepRecord } from '../src/core/qa/pull.ts';
 import { runCases } from '../src/core/qa/run.ts';
 import type { QaRun } from '../src/core/qa/runs.ts';
 import { readSchedule } from '../src/core/schedule/file.ts';
@@ -55,6 +57,35 @@ test('a run started on the page is watched live and lists its evidence when it i
   assert.equal((await fetch(`${p.base}/api/qa-file/${id}/${video.file}`, { headers: { cookie: p.cookie } })).status, 200);
 });
 
+test('pull requests are listed with their tests, and the flow, the automatic tests and the workflow are set on the page', async () => {
+  const s = qaWorkspace({ url: app.url }, { coupon: SIGN_IN() }), sha = 'a'.repeat(40);
+  execFileSync('git', ['init', '-q'], { cwd: s.root });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/shop.git'], { cwd: s.root });
+  mkdirSync(join(s.root, '.onecrew'), { recursive: true });
+  keepRecord(s.root, { number: 12, title: 'Coupon', url: 'https://github.com/acme/shop/pull/12', sha, outcome: 'failed', at: 1, said: '1 failed', run: 'Q-1' }, s.home);
+  const pull = (number: number, from: string) => ({ number, title: `Change ${number}`, body: '', user: { login: 'asha' }, base: { ref: 'main' }, head: { ref: 'x', sha: number === 12 ? sha : 'b'.repeat(40), repo: { full_name: from } } });
+  let down = false;
+  const api = qaPageApi({ root: s.root, home: s.home, gh: async (_m, path) => { if (down) throw new Error('no network'); return path.includes('/labels') ? [{ name: 'rework' }] : [pull(12, 'acme/shop'), pull(13, 'stranger/shop')]; } });
+  const read = async () => await api.endpoints['qa-pulls']!(new URLSearchParams()) as { auto: { at: string } | null; workflow: boolean; labels: string[]; problem?: string; flow: { failed?: object; rework: object }; pulls: { number: number; outcome?: string; stale?: boolean; fork: boolean }[] };
+  const run = async (name: string, body: object) => (await api.actions[name]!.run(body as Record<string, unknown>)) as { said: string };
+  let d = await read();
+  assert.deepEqual([d.auto, d.workflow, d.labels, d.pulls.map((p) => [p.number, p.outcome, p.stale, p.fork])], [null, false, ['rework'], [[12, 'failed', false, false], [13, undefined, undefined, true]]]);
+  await run('qa-auto', { on: true });
+  await run('qa-flow', { part: 'failed', status: '', addLabels: ['rework'], review: true });
+  await run('qa-flow', { part: 'rework', by: 'agent', ask: true, rounds: '3' });
+  assert.match((await run('qa-ci', {})).said, /Wrote \.github\/workflows\/onecrew-qa\.yml.*ANTHROPIC_API_KEY/);
+  d = await read();
+  assert.deepEqual([d.auto?.at, d.workflow, d.flow], ['every 15m', true, { failed: { addLabels: ['rework'], review: 'request-changes' }, rework: { by: 'agent', ask: true, rounds: 3 } }]);
+  await assert.rejects(run('qa-pull', { number: 13, fork: true }), /read the change first/);
+  await assert.rejects(run('qa-pull', { number: '1; rm' }), /by its number/);
+  await assert.rejects(run('qa-flow', { part: 'later' }), /not a part of the flow/);
+  assert.equal(api.actions['schedule-install']!.confirm, true);
+  down = true;
+  d = await read();
+  assert.match(d.problem!, /only what was tested here is listed/);
+  assert.equal(d.pulls.length, 1);
+});
+
 test('only cases that exist are started or scheduled', async (t) => {
   const s = qaWorkspace({ url: app.url, accounts: ACCOUNTS }, { coupon: SIGN_IN() }), p = await page(s);
   t.after(p.stop);
@@ -75,7 +106,7 @@ test('drafts and findings are answered on the page as in the terminal', async (t
   t.after(p.stop);
   const all = await p.get<{ drafts: { id: string }[]; findings: { item: string; needsApproval: boolean; wouldWrite: string[] }[] }>('/api/qa');
   assert.equal(all.drafts[0]!.id, d.id);
-  assert.ok(all.findings[0]!.needsApproval && /would file in acme\/shop/.test(all.findings[0]!.wouldWrite[0]!));
+  assert.ok(all.findings[0]!.needsApproval && /would file a bug in acme\/shop/.test(all.findings[0]!.wouldWrite[0]!));
   assert.equal((await p.act('qa-accept', { id: d.id, cases: ['second'] })).status, 200);
   assert.deepEqual(['first', 'second'].map((x) => existsSync(join(s.root, 'qa', 'cases', `${x}.yaml`))), [false, true]);
   assert.match((await p.act('qa-reject', { id: 'D-99' })).error!, /D-99/);

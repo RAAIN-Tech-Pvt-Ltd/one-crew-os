@@ -2,7 +2,9 @@
 import { CHANNELS, employees, type Channel } from '../company/people.ts';
 import { proveActor } from '../company/signin-rule.ts';
 import { chatServices, setChatService, type ChatService } from '../delivery/services.ts';
+import { CHAT_APPS, connectChatApp, disconnectChatApp, isChatApp } from '../host/chat-apps.ts';
 import { parseFlags } from '../flags.ts';
+import { dataHome } from '../paths.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
 import { openAddress } from '../social/loopback.ts';
 import { compose, messages, sendMessage, takeReplies, type MessageDesk } from './messages.ts';
@@ -18,7 +20,10 @@ onecrew message list           what was sent, and what waits for a yes in the In
 onecrew message replies        fetch what people answered into the Inbox (the schedule does this too)
 onecrew message services       the chat services the company connected
 onecrew message service <name> --secret-env <NAME> [--app-id <id> --tenant-id <id>] [--phone-id <id> [--template <name> --lang <code>]]
-onecrew message service <name> --remove`;
+onecrew message service <name> --remove
+onecrew message connect <discord|telegram|whatsapp|teams>   try what its own page gave you and connect it: --token-env <NAME>, and for
+      whatsapp --app-id <id> --app-secret-env <NAME> [--number <+number>], for teams --app-id <id> --tenant-id <id>
+onecrew message disconnect <name>`;
 
 export interface MessageIO extends Omit<MessageDesk, 'root'> { out: (t: string) => void; open?: (url: string) => void; copy?: (text: string) => Promise<unknown>; api?: GitHubApi }
 
@@ -44,6 +49,17 @@ export async function messageCommand(args: string[], root: string, io: MessageIO
       const all = Object.entries(chatServices(root));
       for (const [ch, s] of all) out(`${ch.padEnd(10)} secret ${s.secretEnv}`);
       if (!all.length) out('No chat service is connected. onecrew message service slack --secret-env SLACK_BOT_TOKEN connects one; the steps are in the messages guide.');
+      return 0;
+    }
+    if (first === 'connect' || first === 'disconnect') {
+      if (!isChatApp(name)) throw new Error(`name one of ${CHAT_APPS.join(', ')}; Slack is connected on the company server's Connections page`);
+      if (env.CLAUDECODE || env.ONECREW_AGENT) throw new Error('refused: a person connects a chat service; run this yourself, in a terminal');
+      const desk = { root, home: io.home ?? dataHome(), env, ...(io.fetch ? { fetch: io.fetch } : {}), ...(io.secrets ? { secrets: io.secrets } : {}) };
+      if (first === 'disconnect') { out(await disconnectChatApp(desk, name)); return 0; }
+      // Read from the environment, so that no secret is in the shell's history.
+      const from = (flag: string): string => { const v = f.one(flag); if (!v) throw new Error(`--${flag} names the environment variable that holds it, never the value`); const s = env[v]?.trim(); if (!s) throw new Error(`the environment variable ${v} is empty`); return s; };
+      const token = from('token-env');
+      out(await connectChatApp(desk, name, { token, secret: token, ...(name === 'whatsapp' ? { appSecret: from('app-secret-env') } : {}), appId: f.one('app-id'), tenantId: f.one('tenant-id'), number: f.one('number'), account: f.one('account') }));
       return 0;
     }
     if (first === 'service') {

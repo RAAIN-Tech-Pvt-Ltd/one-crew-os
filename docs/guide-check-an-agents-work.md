@@ -2,7 +2,7 @@
 
 An agent says that all tests pass. Find out in a few commands whether that is so, with git alone or with onecrew.
 
-Tested with onecrew 0.1.0 on 2026-12-24, on Windows. The commands were run with a stand-in for the agent that does what
+Tested with onecrew 0.1.1 on 2026-12-25, on Linux. The commands were run with a stand-in for the agent that does what
 this guide warns about: it skips the failing test and says it is done.
 
 An agent's last message is what it says about its work, not a measurement. It can be wrong in three ways: it did not run

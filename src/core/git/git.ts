@@ -9,7 +9,7 @@
  *   - a commit message is refused when it carries an agent signature the repository forbids.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findSecrets, formatReport, runChecks, signatureIn } from '../standards/checks.ts';
 import type { RunReport } from '../standards/checks.ts';
@@ -20,7 +20,8 @@ export class GitError extends Error {}
 /** Runs git and returns stdout; a failure throws with git's own message. */
 export function runGit(root: string, args: string[], input?: string): string {
   try {
-    return execFileSync('git', ['-C', root, ...args], {
+    // A path is printed as it is: quoted, a name with an accent would be missed by whatever looks for that file.
+    return execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...args], {
       encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...(input === undefined ? {} : { input }),
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -30,6 +31,16 @@ export function runGit(root: string, args: string[], input?: string): string {
     const msg = `${String(e.stderr ?? '')}${String(e.stdout ?? '')}`.trim() || e.message;
     throw new GitError(`git ${args.filter((a) => !a.includes('\n')).slice(0, 4).join(' ')}: ${msg.split(/\r?\n/).slice(0, 8).join('\n')}`);
   }
+}
+
+/**
+ * Copies git's index with its time. Git reads a file again when the index is not newer than the file, so a copy with a
+ * time of its own hides an edit that kept the file's size and was made in the second the index was written.
+ */
+export function copyIndex(from: string, to: string): void {
+  const { atimeMs, mtimeMs } = statSync(from);
+  copyFileSync(from, to);
+  utimesSync(to, atimeMs / 1000, Math.floor(mtimeMs) / 1000);
 }
 
 const tryGit = (root: string, args: string[]): string => { try { return runGit(root, args); } catch { return ''; } };

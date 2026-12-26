@@ -1,6 +1,6 @@
 /** High-confidence secret shapes, shared by everything that must refuse or flag text that carries one. */
 export const SECRET_PATTERNS: [RegExp, string][] = [
-  [/sk-[A-Za-z0-9_-]{16,}/, 'an API key'],
+  [/\bsk-[A-Za-z0-9_-]{16,}/, 'an API key'],
   [/gh[pousr]_[A-Za-z0-9]{20,}/, 'a GitHub token'],
   [/AIza[0-9A-Za-z_-]{20,}/, 'a Google API key'],
   [/AKIA[0-9A-Z]{16}/, 'an AWS access key'],

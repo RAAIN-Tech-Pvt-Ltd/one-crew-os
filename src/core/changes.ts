@@ -6,10 +6,10 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { runGit } from './git/git.ts';
+import { copyIndex, runGit } from './git/git.ts';
 
 export interface Baseline {
   head: string;
@@ -84,7 +84,7 @@ function withSnapshot<T>(root: string, fn: (git: (args: string[]) => string) => 
   const index = join(dir, 'index');
   try {
     const real = runGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim();
-    if (existsSync(real)) copyFileSync(real, index);
+    if (existsSync(real)) copyIndex(real, index);
     const env = { ...process.env, GIT_INDEX_FILE: index, GIT_TERMINAL_PROMPT: '0' };
     const git = (args: string[]): string => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env, maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     git(['add', '-A']);

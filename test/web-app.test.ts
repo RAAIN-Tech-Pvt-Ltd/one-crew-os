@@ -1,11 +1,12 @@
 // The web application (src/web/app): served at /app when it is built, the older pages and the main page sending the
 // person to it, and the terminal page moving to /terminal. Without it, or without the option, nothing changes.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { appFile, WebHost, type WebHostOptions } from '../src/web/server.ts';
+import { PLACES } from '../src/core/places.ts';
 import { pageProblems, PAGES as SHOT_PAGES } from '../scripts/test/web-shots.mjs';
 
 // The runner forces the exit; on Windows libuv aborts if a fetched socket is still closing then.
@@ -72,9 +73,9 @@ test('without the option, or with the app not built, the pages are served as bef
 });
 
 test('the picture tool covers every page and reports what a person would see as broken', () => {
-  const app = readFileSync(new URL('../src/web/app/src/pages.ts', import.meta.url), 'utf8');
-  assert.deepEqual([...SHOT_PAGES].sort(), [...app.matchAll(/path: '\/([\w-]+)'/g)].map((m) => m[1]!).sort());
+  assert.deepEqual([...SHOT_PAGES].sort(), PLACES.flatMap((p) => p.parts.flatMap((x) => (x.path ? [x.path.slice(1)] : []))).sort());
   assert.deepEqual(pageProblems({ text: 'Inbox. What your assistants found that needs you, most urgent first. Nothing needs you right now.', errors: [] }), []);
   assert.deepEqual(pageProblems({ text: 'This page could not be read.', errors: ['TypeError: x is undefined'] }), ['browser error: TypeError: x is undefined', 'the page says it could not be read', 'the page is empty']);
+  assert.deepEqual(pageProblems({ text: 'Inbox. What your assistants found that needs you, most urgent first.', errors: [], covered: ['"A" and "B" lie over each other'] }), ['"A" and "B" lie over each other']);
   assert.match(pageProblems({ text: 'Spent $NaN this month on the CEO assistant and the CTO assistant.', errors: [] })[0]!, /leaked/);
 });

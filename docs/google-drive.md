@@ -1,0 +1,141 @@
+# Connect Google Drive
+
+Give onecrew a folder in your company's Google Drive, click by click, and keep HR and finance folders closed.
+
+onecrew can make and use a set of company folders in your Google Drive: knowledge, policies, legal, finance, HR and one for
+each department. This is optional. It is tested against a stand-in for Google, not yet
+against a real Google Drive.
+
+## Read this first: who can open the folders
+
+onecrew does **not** change sharing in Google Drive. Google passes a folder's sharing down to everything in it, so everyone the
+top folder is shared with can open every folder inside, **HR, finance and legal too**.
+
+onecrew applies its own rules only when a file is opened through onecrew. So share the top folder with the company owners only
+until you have done [step 7](#step-7-close-the-private-folders-before-you-share).
+
+## Before you start
+
+You must be a company owner or system administrator in onecrew. Your company registers onecrew with Google once, which takes about
+five minutes. After that, connecting is one press.
+
+| Way | Use it when |
+| --- | --- |
+| **Sign in with Google**, steps 1 to 6 | you run a company server. This is the usual way |
+| [A key file](#the-second-way-a-key-file) | you work without a server, or do not want the connection to belong to a person's account |
+
+## Step 1: Make a Google Cloud project
+
+1. On the server, open **Server**. Beside **Google Drive** press **Connect**. The window shows these steps with their links.
+2. Open [the new project page](https://console.cloud.google.com/projectcreate), name it `onecrew` and press **Create**.
+3. Check that the project menu at the top of Google's page shows `onecrew`.
+
+## Step 2: Turn on the Google Drive API
+
+Open [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com), check that the title says **Google
+Drive API**, and press **Enable**. Google may label it "Google Enterprise API". It is the right one.
+
+## Step 3: Say who may use it
+
+1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and press **Get started**.
+2. Type a name, such as `Acme OneCrew OS`, and your email.
+3. Under **Audience** choose **Internal**. Only your company can then use it, and Google has nothing to review.
+
+> Note: No **Internal**? Your account is not in a Google Workspace. Choose **External** and add your own email under **Test
+> users**. Google then [ends the access after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration) (read
+> 2026-12-25), and you connect again, until you publish the app.
+
+## Step 4: Make the client
+
+1. Open [Clients](https://console.cloud.google.com/auth/clients), press **Create client** and choose **Web application**.
+2. Under **Authorized redirect URIs** press **Add URI** and paste the address the onecrew window shows. It looks like
+   `https://crew.example.com/connect/google`.
+3. Press **Create**.
+
+## Step 5: Paste the two values
+
+Copy the **Client ID** and the **Client secret** into the window. Leave **Folder to use** empty and onecrew makes a folder named
+`OneCrew OS`, or paste the address of a folder you can edit, for example in a Shared drive.
+
+The secret works like a password. The server keeps it in its own closed data folder.
+
+## Step 6: Allow it
+
+Press **Sign in with Google**, choose the account that should own the folders, and leave Google Drive ticked. You come back to
+the server, and the row says **Connected**, with the account and how many folders are set up.
+
+Everything the server does in Drive is done as that account. A separate account made for this keeps working when a person leaves.
+
+## Step 7: Close the private folders before you share
+
+Do this before you share the top folder with anyone but the owners. For **People (HR)**, **Finance** and **Legal and
+certificates**:
+
+1. In Google Drive, right-click the folder, then **Share**, then the settings.
+2. Turn on **Limit access** ([Google's guide](https://support.google.com/drive/answer/7166529), read 2026-12-25).
+3. Add the people who should open it, and the account onecrew is connected as, so that it still can.
+
+Only a **Manager** of the Shared drive can do this. In My Drive only a folder's owner can, and the owner there is the account
+onecrew is connected as.
+
+`onecrew company drive layout` lists each folder with who is meant to open it.
+
+## The second way: a key file
+
+A service account is a Google account for a program instead of a person. Do steps 1 and 2 above, then:
+
+1. Open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and press **Create service account**. Name it
+   `onecrew-drive`, choose no role, and press **Done**. Copy its email, which ends in `.iam.gserviceaccount.com`.
+2. Press the email, then **Keys**, **Add key**, **Create new key**, **JSON**. A file is downloaded. It works like a password.
+3. In [Google Drive](https://drive.google.com), make a folder in a **Shared drive** and share it with that email as **Content
+   manager**. The account [has no storage of its own](https://developers.google.com/workspace/drive/api/guides/about-shareddrives)
+   (read 2026-12-25), so a folder in a personal My Drive can fail.
+4. On the server, press **Use a key file** beside **Google Drive**. Paste everything in the file and the folder's address.
+5. Delete the downloaded file.
+
+> Note: "Service account key creation is disabled"? Google turns it off for organizations
+> [made since May 3, 2024](https://docs.cloud.google.com/organization-policy/restrict-service-accounts) (read 2026-12-25). Use
+> **Sign in with Google** instead.
+
+On your own computer, keep the file outside every repository and point `ONECREW_DRIVE_KEY` at it. The folder id is the last part
+of its address.
+
+```
+export ONECREW_DRIVE_KEY=/path/to/key.json
+onecrew company drive setup --root <folder-id>
+onecrew company drive status
+```
+
+In PowerShell the first line is `$env:ONECREW_DRIVE_KEY = "C:\path\to\key.json"`.
+
+## What you can do with it now
+
+| | Where |
+| --- | --- |
+| keep and open files | Google Drive, as always |
+| see which files a person may open | `onecrew company drive files --as me`, in the terminal |
+| write a week's hours as a Sheet in the HR folder | `onecrew company drive export timeclock --as me`, in the terminal |
+| keep files of your own choice for a folder onecrew uses | `onecrew company drive map <key> <folder-id>` |
+
+On the server, an owner opens the terminal with the button at the top right of the web app.
+
+**Not built yet:** a page that lists Drive files, assistants or the chat reading Drive, and assistants writing documents to it.
+
+## If something goes wrong
+
+| You see | Do this |
+| --- | --- |
+| Google says `redirect_uri_mismatch` | the address under **Authorized redirect URIs** must be exactly the one the window shows |
+| "administrator does not allow this app" | your Google Workspace administrator allows the client ID under **Security**, **Access and data control**, **API controls** |
+| "Google Drive was not ticked" | connect again and leave the Google Drive box ticked |
+| "Google ended the Drive sign-in" | press **Connect again**. It ends when the account's password changes, the access is removed, or after 7 days with **External** in testing |
+| "that is not a service account key" | paste the whole file, from the first `{` to the last `}` |
+| "that folder is not shared with ..." | share the folder with exactly that email, wait a minute, and connect again |
+| Google says the API has not been used or is disabled | step 2, in the same project as the service account |
+| Google says the storage quota has been exceeded | the folder is in a personal My Drive: use a Shared drive |
+| you cannot share outside your organization | your Google Workspace administrator must allow the service account's email |
+
+## Disconnect it
+
+On **Server**, press **Disconnect** beside **Google Drive**. The server ends its access at Google and forgets it; the folders and
+files stay. A key file is only forgotten: delete the key itself under **Keys** in Google Cloud.

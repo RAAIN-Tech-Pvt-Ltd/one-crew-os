@@ -1,14 +1,19 @@
 // The local web server's API: reads at /api/<name>, writes at /api/action/<name> with the session's CSRF token and a
 // fresh idempotency key. The same core services as the terminal commands answer both.
 import { useCallback, useEffect, useState } from 'react';
+import type { WhereBadge } from '../../../core/places.ts';
 
 let csrf = '';
 let allowed = new Set<string>();
 
 /** This page is on a company server, where each person's own computer keeps the projects, agents and git pages. */
 export const onHost = document.documentElement.dataset.host === '1';
-export interface HostInfo { ready: boolean; unlocked?: boolean; company?: string; owner?: string; github?: boolean; you?: string; authority?: string; pages?: string[] }
-export interface SessionInfo { csrf: string; actions: { name: string; confirm: boolean }[]; host?: HostInfo }
+/** This computer shows the company server's pages, reached through its own sign-in there. The server's address. */
+export const via = document.documentElement.dataset.via;
+/** The company server this computer is signed in to, and whether its pages are the ones shown. */
+export interface CompanySwitch { address: string; on: boolean; problem?: string }
+export interface HostInfo { ready: boolean; unlocked?: boolean; company?: string; owner?: string; github?: boolean; you?: string; authority?: string; pages?: string[]; /** Pages in the menu that open on the person's own computer. */ elsewhere?: string[] }
+export interface SessionInfo { csrf: string; actions: { name: string; confirm: boolean }[]; host?: HostInfo; where?: WhereBadge; view?: CompanySwitch; /** A newer version of the product. */ update?: string }
 /** Whether the signed-in person may do this here. On their own computer they may do everything. */
 export const can = (action: string): boolean => !onHost || allowed.has(action);
 
@@ -36,14 +41,24 @@ export async function token(): Promise<string> {
 
 /** A write. The answer's `said` or `result` is what the person is told. */
 export async function act<T = { said?: string; result?: string }>(name: string, body: Record<string, unknown>): Promise<T> {
-  const r = await fetch('/api/action/' + name, {
+  const key = `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const send = async (): Promise<Response> => fetch('/api/action/' + name, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-onecrew-csrf': await token(), 'idempotency-key': `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}` },
+    headers: { 'content-type': 'application/json', 'x-onecrew-csrf': await token(), 'idempotency-key': key },
     body: JSON.stringify(body),
   });
+  let r = await send();
+  // A server that restarted gives this page a new token; the refused write did nothing, so it is sent once more.
+  if (r.status === 403 && /CSRF/.test(await r.clone().text())) { csrf = ''; r = await send(); }
   const reply = (await r.json().catch(() => ({}))) as { error?: string; result?: T };
   if (!r.ok) throw new ApiError(reply.error || r.statusText, r.status);
   return reply.result as T;
+}
+
+/** Shows the company server's pages here, or this computer's again. Everything on the page changes, so it is loaded anew. */
+export async function showCompany(on: boolean, path?: string): Promise<void> {
+  await act('company-view', { on });
+  location.assign('/app' + (path ?? location.pathname.replace(/^\/app/, '')));
 }
 
 export interface Loaded<T> { data: T | undefined; error: string | undefined; loading: boolean; reload: () => void }

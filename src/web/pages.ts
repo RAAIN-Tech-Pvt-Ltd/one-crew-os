@@ -7,10 +7,13 @@
  */
 import { signInRequired } from '../core/company/signin-rule.ts';
 import type { GitHubApi } from '../core/roles/github.ts';
-import { answerItem, roleSpend, briefings, connectionRows, inboxEntries, roleRows, roleRuns, setConnection, switchRole, type InboxAnswer, type Where } from '../core/roles/service.ts';
-import { ROLE_NAME } from '../core/roles/pack.ts';
+import { makeReady, type Answers } from '../core/roles/ready.ts';
+import { answerItem, roleSpend, briefings, connectionRows, inboxEntries, roleRows, roleRuns, setConnection, setRepositories, switchRole, packsAt, type InboxAnswer, type Where } from '../core/roles/service.ts';
+import { readSettings, ROLE_NAME } from '../core/roles/pack.ts';
+import { runNow } from '../core/host/assistants.ts';
+import { inventory } from '../core/company/repos.ts';
 import type { WebAction } from './server.ts';
-import { hasScopes, scopeChoices, scopeView, setCurrentScope } from '../core/company/scopes.ts';
+import { hasScopes, tree, scopeChoices, scopeView, setCurrentScope } from '../core/company/scopes.ts';
 import { type Wide, wideFor, wideItems, wideSpend } from '../core/hub/wide.ts';
 import type { Http } from '../core/hub/signin.ts';
 
@@ -33,13 +36,23 @@ export const PAGES = [
 
 export const isPage = (path: string): boolean => PAGES.some((p) => p.path === path);
 
+/** A command's lines as an action's answer: the first is the headline, the rest is shown under it. */
+export const told = (t: string): { said: string; lines?: string[] } => { const [said, ...lines] = t.split('\n'); return { said: said!, ...(lines.length ? { lines } : {}) }; };
+
+const list = (v: unknown, by: RegExp): string[] => (Array.isArray(v) ? v.map(String) : String(v ?? '').split(by));
+/** What the Set up form of an assistant sends. */
+export const answersOf = (b: Record<string, unknown>): Answers => ({
+  repositories: list(b.repositories, /[\s,]+/), objectives: list(b.objectives, /\r?\n/),
+  ...(typeof b.spending === 'string' ? { spending: b.spending } : {}), ...(b.monthBudget !== undefined ? { monthBudget: Number(b.monthBudget) } : {}),
+});
+
 /** The data endpoints and actions the pages use, each one call into the role service. */
 export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction> } {
   const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v) throw new Error(`${what} is required`); return v; };
   // Who answers, for a role that has owners: an employee id, and a stated profile that a registry overrides. Where the
   // company requires the sign-in, the answer is always this computer's GitHub sign-in, whatever was typed (#215).
   const as = (body: Record<string, unknown>): { as?: { id: string; authority?: string } } => signInRequired(w.root) ? { as: { id: 'me' } } : typeof body.by === 'string' && body.by ? { as: { id: body.by, ...(typeof body.authority === 'string' && body.authority ? { authority: body.authority } : {}) } } : {};
-  const answer = (body: Record<string, unknown>, a: InboxAnswer): Promise<unknown> => answerItem(w, text(body.id, 'id'), a, { ...as(body), ...(typeof body.reason === 'string' ? { reason: body.reason } : {}), ...(api ? { api } : {}) });
+  const answer = (body: Record<string, unknown>, a: InboxAnswer): Promise<unknown> => answerItem(w, text(body.id, 'id'), a, { ...as(body), ...(typeof body.reason === 'string' ? { reason: body.reason } : {}), ...(a === 'approve' && (typeof body.issueType === 'string' || typeof body.issueTitle === 'string') ? { issue: { ...(typeof body.issueType === 'string' && body.issueType ? { type: body.issueType } : {}), ...(typeof body.issueTitle === 'string' ? { title: body.issueTitle } : {}) } } : {}), ...(api ? { api } : {}) });
   // A wider scope adds the other workspaces' records from the hub (#254), read only; the hub's address and sign-in are
   // this person's, kept by onecrew scope hub and onecrew hub signin.
   const inScope = async <T extends object>(none: T, read: () => T, more: (wide: Wide) => object): Promise<T & { note?: string; hub?: object }> => {
@@ -58,8 +71,11 @@ export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http): { endpoint
       },
       briefings: () => inScope({ briefings: [] }, () => ({ briefings: briefings(w) }), (wide) => ({ briefings: wide.workspaces.flatMap((x) => x.briefings.map((b) => ({ ...b, workspace: x.workspace }))).sort((a, b) => b.at - a.at) })),
       roles: () => roleRows(w),
-      connections: () => ({ connections: connectionRows(w) }),
-      roleruns: () => inScope({ runs: [], spend: [] }, () => ({ runs: roleRuns(w), spend: roleSpend(w) }), (wide) => ({ runs: wide.workspaces.flatMap((x) => x.runs.map((r) => ({ ...r, workspace: x.workspace }))).sort((a, b) => b.at - a.at).slice(0, 100), spend: wideSpend(wide) })),
+      connections: () => ({
+        connections: connectionRows(w), repositories: readSettings(w.root).repositories ?? [],
+        known: [...new Set([...tree(w.root).projects.flatMap((p) => p.repos ?? []), ...inventory(w.root).filter((r) => !r.archived).map((r) => r.fullName)])].sort(),
+      }),
+      roleruns: () => inScope({ runs: [], spend: [] }, () => ({ runs: roleRuns(w, 1000), spend: roleSpend(w) }), (wide) => ({ runs: wide.workspaces.flatMap((x) => x.runs.map((r) => ({ ...r, workspace: x.workspace }))).sort((a, b) => b.at - a.at).slice(0, 100), spend: wideSpend(wide) })),
       scope: () => ({ ...scopeView(w.root, w.home), choices: hasScopes(w.root) ? scopeChoices(w.root) : [] }),
     },
     actions: {
@@ -68,8 +84,16 @@ export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http): { endpoint
       'inbox-reject': { run: (b) => answer(b, 'reject') },
       'inbox-return': { run: (b) => answer(b, 'return') },
       'inbox-done': { run: (b) => answer(b, 'done') },
+      'inbox-ignore': { run: (b) => answer(b, 'ignore') },
       role: { run: (b) => ({ said: switchRole(w, text(b.name, 'name'), b.on === true) }) },
       connection: { run: (b) => ({ said: setConnection(w.root, text(b.name, 'name'), b.on === true) }) },
+      'role-run': { run: async (b) => told(await runNow(w, text(b.name, 'name'))) },
+      'role-setup': { run: (b) => {
+        const name = text(b.name, 'name'), pack = packsAt(w).packs.find((p) => p.name === name);
+        if (!pack) throw new Error(`no role '${name}'`);
+        return { said: [...makeReady(w.root, pack, answersOf(b)), switchRole(w, name, true)].join(' ') };
+      } },
+      'role-repositories': { run: (b) => ({ said: setRepositories(w.root, Array.isArray(b.repositories) ? b.repositories.map(String) : String(b.repositories ?? '').split(/[\s,]+/)) }) },
       scope: { run: (b) => ({ said: `Scope: ${setCurrentScope(w.root, text(b.scope, 'scope'), w.home)}` }) },
     },
   };
@@ -393,7 +417,8 @@ const renders = {
         actions.append(el('label', { for: 'back-' + it.id, text: 'What to fix (sent to ' + it.role + ', 200 characters at most)' }, back));
         actions.append(el('button', { type: 'button', text: 'Send back', onclick: run(() => act('inbox-return', { id: it.id, reason: back.value, ...who() })) }));
       }
-      if (it.status === 'open' && it.kind !== 'review') actions.append(el('button', { type: 'button', text: 'Mark read', onclick: run(() => act('inbox-done', { id: it.id, ...who() })) }));
+      actions.append(el('button', { type: 'button', text: 'Ignore', onclick: run(() => act('inbox-ignore', { id: it.id, ...who() })) }));
+      if (it.status === 'open') actions.append(el('button', { type: 'button', text: 'Acknowledge', onclick: run(() => act('inbox-done', { id: it.id, ...who() })) }));
       card.append(actions);
       return card;
     })];

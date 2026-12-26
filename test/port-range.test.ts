@@ -100,7 +100,7 @@ test('two people starting the same project get different ports from their own ra
   } finally {
     await annSup.stop(['site']);
     await benSup.stop(['site']);
-    rmSync(base, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
   }
 });
 
@@ -113,6 +113,6 @@ test('on a laptop with no range set, a project starts without a PORT from onecre
     assert.equal(await portOf(ann.root), 'none');
   } finally {
     await sup.stop(['site']);
-    rmSync(base, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true, maxRetries: 30, retryDelay: 200 });
   }
 });

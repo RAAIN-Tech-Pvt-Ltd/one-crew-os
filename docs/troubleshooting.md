@@ -6,6 +6,12 @@ The problems people hit, what each means, and the fix.
 
 Run `npm link` inside the onecrew repository, then open a new terminal. Check `node --version` is 24 or newer.
 
+## Company server, GitHub sign-in or inviting people
+
+Each guide ends with its own table of problems: [GitHub](github-app.md), [the server](company-server.md),
+[your team](onboard-your-team.md), [the server's pages](company-server-pages.md), [Google Drive](google-drive.md) and
+[your computer](connect-your-computer.md).
+
 ## "No workspace here"
 
 onecrew looks for a folder with projects (a `dev-run` launcher or its own scripts) at or above where you are, and for registered workspaces. Run `onecrew setup` in your repository, or pass `-C <folder>`.

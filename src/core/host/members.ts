@@ -13,6 +13,7 @@ import { chmodSync, chownSync, existsSync, mkdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { resolve } from '../company/people.ts';
 import { onecrewEntry } from '../entry.ts';
+import { TAKE_TOKEN } from './github-app.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
 
 export interface Member { id: string; uid: number; by: string; at: string }
@@ -31,6 +32,12 @@ export function whyNotSeparate(platform: NodeJS.Platform = process.platform, uid
   if (uid !== 0) return 'the server is not started as root, so it cannot give each person an account of their own; agents do not run on it';
   return null;
 }
+
+/**
+ * GitHub's own sign-in, run for a page. Git is told to use it first, because otherwise it stops to ask that once the
+ * person has approved. Its prompts are off: with them it waits for Enter before it asks GitHub whether they approved.
+ */
+export const githubLogin = (scopes?: string): string => `gh auth setup-git --hostname github.com --force && GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web${scopes ? ` --scopes ${scopes}` : ''}`;
 
 export interface Launch { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string }
 export interface MemberJob { id: string; at: string; repo: string; agent: string; mode: string; paused: boolean; prompt: string; lastRun?: number }
@@ -118,10 +125,17 @@ export class Members {
   /** The command that signs this member in to their agent or to GitHub, run for them in a terminal on the page. */
   signIn(id: string, what: string): Launch {
     const m = this.member(id);
-    if (what === 'github') return this.launch(m, 'sh', ['-c', 'gh auth login --hostname github.com --git-protocol https --web && gh auth setup-git']);
+    if (what === 'github') return this.launch(m, 'sh', ['-c', githubLogin()]);
     if (what === 'claude') return this.launch(m, 'claude', ['auth', 'login']);
     if (what === 'codex') return this.launch(m, 'codex', ['login', '--device-auth']);
     throw new Error(`there is no sign-in for '${what}' here`);
+  }
+
+  /** Gives this member's own `gh` and git a token of theirs, read from the input. */
+  takeGitHub(id: string, token: string): void {
+    const l = this.launch(this.member(id), 'sh', ['-c', TAKE_TOKEN]);
+    const r = spawnSync(l.command, l.args, { cwd: l.cwd, env: l.env, input: `${token}\n`, encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) throw new Error(`GitHub's sign-in could not be kept for ${id}: ${(r.stderr || r.error?.message || '').trim().split('\n')[0]}`);
   }
 
   private connected(m: Member, agent: MemberAgent): boolean {
@@ -136,7 +150,7 @@ export class Members {
     try { m = this.member(id); } catch (e) { return { allowed: false, why: (e as Error).message, ...none }; }
     const s = JSON.parse(this.crew(m, ['schedule', 'list', '--json'])) as { jobs: { id: string; at: string; repo?: string; agent?: string; mode?: string; paused?: boolean; prompt?: string }[]; lastRun: Record<string, number> };
     return {
-      allowed: true, running: this.serving.has(id), github: this.run(m, 'gh', ['auth', 'status']).ok,
+      allowed: true, running: this.serving.has(id), github: this.run(m, 'gh', ['auth', 'status', '--hostname', 'github.com', '--active']).ok,
       agents: MEMBER_AGENTS.map((a) => ({ id: a, connected: this.connected(m, a) })),
       jobs: s.jobs.map((j) => ({ id: j.id, at: j.at, repo: j.repo ?? '', agent: j.agent ?? '', mode: j.mode ?? 'report', paused: j.paused === true, prompt: j.prompt ?? '', ...(s.lastRun[j.id] ? { lastRun: s.lastRun[j.id] } : {}) })),
     };

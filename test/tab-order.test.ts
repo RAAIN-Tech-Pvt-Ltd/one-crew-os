@@ -1,4 +1,4 @@
-// Tabs are moved by drag or `tab move`; Home and Overview stay, and the order is there the next time.
+// Projects are moved by drag or `tab move`; the places and their parts stay, and the order is there the next time.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,10 +19,11 @@ test('locked tabs keep their places, and a move keeps the places of tabs not on 
   assert.equal(moved(['a', 'c'], 'gone', 'first'), null);
 });
 
-test('a drag and a command move the Work screens, the areas and Overview do not move, and reset undoes it', async () => {
+test('a drag and a command move a project, the places and their parts do not move, and reset undoes it', async () => {
   const status = {
     root: '/w', git: { branch: 'main', ahead: 0, behind: 0, total: 0 }, repos: [], defaultProjects: [], autoStart: [], autoStartOnOpen: false, startOptions: {}, daemon: { pid: 1, startedAt: 0, version: 'x' },
-    projects: [], entries: [],
+    projects: ['api', 'web', 'site'].map((name) => ({ name, dirName: name, dir: `/w/${name}`, kind: 'scripts', reload: false, gitChanged: 0 })),
+    entries: ['api', 'web', 'site'].map((name, i) => ({ name, kind: 'service', project: name, state: 'running', pid: 1, startedAt: i + 1, exitCode: null, answers: [], tail: [] })),
   };
   const columns = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
   const rows = Object.getOwnPropertyDescriptor(process.stdout, 'rows');
@@ -60,31 +61,20 @@ test('a drag and a command move the Work screens, the areas and Overview do not 
   try {
     const done = runDash({ root: '/w', call: async (m: string) => (m === 'status' ? status : []), onEvent: () => () => undefined } as never, { run: async () => undefined });
     await wait();
-    // Work's screens move; Inbox, Roles and Settings keep their places.
-    await type('tab work');
-    const bar = () => find('Inbox', 'Settings');
-    await drag(await bar(), 'Git', 'Agents');
-    order((await bar()).row, 'Inbox', 'Roles', 'Projects', 'Git', 'Agents', 'Work map', 'Settings');
-    // A press opens what it is on, so Inbox opens; Work keeps its order when it comes back.
-    await drag(await bar(), 'Inbox', 'Agents');
-    await type('tab work');
-    order((await bar()).row, 'Inbox', 'Roles', 'Projects', 'Git', 'Agents', 'Work map', 'Settings');
-
-    await type('tab git');
-    await drag(await find('Overview', 'History'), 'Branches', 'Changes');
-    order((await find('Overview', 'History')).row, 'Overview', 'Branches', 'Changes', 'History');
-    await type('tab move pull requests first');
-    order((await find('Overview', 'History')).row, 'Overview', 'Pull requests', 'Branches');
-    await type('tab move git last');
-    order((await bar()).row, 'Inbox', 'Roles', 'Projects', 'Agents', 'Work map', 'Git', 'Settings');
-    assert.deepEqual(readOrder().top?.at(-1), '+git', 'the order is saved');
-
-    await type('tab move overview last');
-    assert.match((await screen()).join('\n'), /overview is locked in place/);
-    await type('tab move roles first');
-    assert.match((await screen()).join('\n'), /roles is locked in place/);
+    await type('tab projects');
+    const row = () => find('● api', '● web');
+    order((await row()).row, 'All', '● api', '● web', '● site');
+    await drag(await row(), '● site', '● api');
+    order((await row()).row, 'All', '● site', '● api', '● web');
+    await type('tab projects');
+    await type('tab move site last');
+    order((await row()).row, 'All', '● api', '● web', '● site');
+    assert.deepEqual(readOrder().projects, ['api', 'web', 'site'], 'the order is saved');
+    await type('tab move web first');
+    await type('tab move releases first');
+    assert.match((await screen()).join('\n'), /releases is locked in place/);
     await type('tab reset');
-    order((await bar()).row, 'Inbox', 'Roles', 'Projects', 'Agents', 'Work map', 'Git', 'Settings');
+    order((await row()).row, 'All', '● api', '● web', '● site');
     key('', { name: 'escape' });
     key('', { name: 'escape' });
     await done;

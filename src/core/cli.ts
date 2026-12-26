@@ -15,6 +15,7 @@ import { kickstartCommand } from './kickstart/kickstart.ts';
 import type { InitOptions } from './init.ts';
 import type { CompanionRole } from './workspace.ts';
 import { COMPANION_ROLES, findWorkspaceRoot, guessCompanion, isSetUp, loadConfig } from './workspace.ts';
+import { helpRequest } from '../ui/command-help.ts';
 import { everydayHelp, keepsCompany } from '../ui/everyday.ts';
 import { PROJECTS_HELP, projectsCommand } from './projects.ts';
 import { DEVICES_HELP, devicesCommand } from './devices.ts';
@@ -36,7 +37,7 @@ import { watchCommand } from './watch-cli.ts';
 import { DEV_HELP, devCommand, devCommands } from './devenv.ts';
 import { trustCommand } from './trust.ts';
 import { runCompany } from './company/cli.ts';
-import { runCompanySetup } from './company/setup.ts';
+import { PARTS, runCompanySetup } from './company/setup.ts';
 import { rulesCommand } from './agentpane/rules-cli.ts';
 import { deliverCommand } from './delivery/cli.ts';
 import { qaCommand } from './qa/cli.ts';
@@ -73,7 +74,7 @@ import { paint, setColor } from '../ui/ansi.ts';
 import { COMMANDS, execute, HELP } from '../ui/commands.ts';
 import { completionScript } from '../ui/completion.ts';
 import { writeShortcuts } from '../ui/shortcut.ts';
-import { upgrade } from './upgrade.ts';
+import { updateLine, upgradeCommand } from './upgrade.ts';
 import { ASSET_ACTIONS, assetsCommand } from './assets/cli.ts';
 import { checksCommand } from './standards/background.ts';
 import { findStandardsRoot, runChecks } from './standards/checks.ts';
@@ -124,7 +125,7 @@ ${HELP}
   onecrew models [prefer|preset|reset|kinds|mode|explain]  which model plans, builds and reviews (usage kpi, usage audit)
   onecrew insights [name]                                 leftovers, silenced warnings, skipped tests, env, hotspots, size
   onecrew workflow [suggest|start|next|run|approve]       ready-made ways of working, with the points where you decide
-  onecrew runs [list|show|plan|link|timeline|tool|events|cancel]                 agent runs: state, history, cancel
+  onecrew runs [list|show|plan|link|timeline|tool|events|cancel|platform]        agent runs: state, history, cancel; platform: what ran on ours
   onecrew capacity [show|record|install-statusline]       usage windows per account and which account to use next
   onecrew route [--kind k --files n --risk --model m]     which model a piece of work gets, and why
   onecrew dispatch "<task>" [--account auto|id]           run work; it continues on another account when a limit stops it
@@ -134,7 +135,7 @@ ${HELP}
   onecrew <module> [command]       run a module's command; with no command, list them (verify, budget, fleet, reports, ...)
   onecrew assets init|export|video   make a logo, icons, social images and a video from a name and a colour
   onecrew monitor [otel|stop]      the usage dashboard (or telemetry receiver) as a background job
-  onecrew upgrade [--no-pull]   update the product, restart services and refresh every project
+  onecrew upgrade [--check] [--to <version>] [--back] [--checks on|off]   update OneCrew OS, or only look; go to a version, or back
   onecrew checks start|status|wait   slow checks in the background while work goes on
   onecrew schedule [add|run|install|export github]   checks that run on their own, on a schedule, and file what they find
   onecrew board [reconcile]       what the project board is missing, from pull requests and checks; reads only
@@ -179,6 +180,14 @@ async function main(argv: string[]): Promise<number> {
   }
   // `list projects` is the same list as `projects list`.
   if (args[0] === 'list' && args[1] === 'projects') args.splice(0, 2, 'projects', 'list');
+  // Asking what a command does never runs it.
+  const help = helpRequest(args, USAGE, true);
+  if (help && 'lines' in help) { console.log(help.lines.join('\n')); return 0; }
+  if (help) { await dispatch(help.args, dir, false); return 0; }
+  return dispatch(args, dir, json);
+}
+
+async function dispatch(args: string[], dir: string | undefined, json: boolean): Promise<number> {
   const verb = args[0];
   if (verb === '--version' || verb === '-v' || verb === 'version') { console.log(VERSION); return 0; }
   if (verb === 'exec') return execInProject(args.slice(1), dir ?? process.cwd());
@@ -214,7 +223,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (verb === 'schedule') return scheduleCommand(args.slice(1), dir ?? cwd, { out: (t) => console.log(t), onecrew: [process.execPath, onecrewEntry()], json });
   if (verb === 'assets' && ASSET_ACTIONS.includes(args[1] ?? '')) return assetsCommand(dir ?? cwd, args.slice(1), (t) => console.log(t));
-  if (verb === 'upgrade') return upgrade({ pull: !args.includes('--no-pull'), link: !args.includes('--no-link'), out: (t) => console.log(t) });
+  if (verb === 'upgrade') return upgradeCommand(args.slice(1), (t) => console.log(t));
   if (verb === 'init') return init(args.slice(1), dir ?? cwd, cwd, json);
   if (verb === 'feedback') {
     const read = (p: string): string => readFileSync(resolve(dir ?? cwd, p), 'utf8');
@@ -703,9 +712,11 @@ async function setup(args: string[], root: string, cwd: string): Promise<number>
 async function companySetup(args: string[], root: string): Promise<number> {
   const yes = args.includes('--yes') || args.includes('-y');
   if (!yes && !process.stdin.isTTY) { console.error('onecrew company setup asks questions; run it in a terminal, or use --yes to see where each part stands.'); return 2; }
+  const at = args.indexOf('--part'), only = at < 0 ? undefined : Number(args[at + 1]);
+  if (only !== undefined && !(Number.isInteger(only) && only >= 1 && only <= PARTS.length)) { console.error(`--part takes a number from 1 to ${PARTS.length}: ${PARTS.map((p, i) => `${i + 1} ${p}`).join('; ')}`); return 2; }
   const io = yes ? null : screenIO();
   try {
-    await runCompanySetup(io ?? { say: (t) => console.log(t), ask: async () => '' }, { root, yes });
+    await runCompanySetup(io ?? { say: (t) => console.log(t), ask: async () => '' }, { root, yes, ...(only && !yes ? { only } : {}) });
     return 0;
   } catch (err) {
     if (!(err instanceof Cancelled)) throw err;
@@ -767,4 +778,9 @@ function leave(code: number): void {
   process.exitCode = code;
   setTimeout(() => process.exit(code), 100).unref();
 }
-main(process.argv.slice(2)).then(leave, (err: Error) => { console.error(paint(err.message, 'red')); leave(1); });
+main(process.argv.slice(2)).then((code) => {
+  const verb = process.argv[2] ?? 'deck';
+  const line = ['deck', 'hook', 'upgrade', 'host'].includes(verb) ? undefined : updateLine(process);
+  if (line) console.error(line);
+  leave(code);
+}, (err: Error) => { console.error(paint(err.message, 'red')); leave(1); });

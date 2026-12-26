@@ -2,6 +2,7 @@
  * The command language, shared by the interactive console, one-shot `onecrew <command>` and the dash.
  * Every command is a thin call into the engine (the daemon); this file only parses and prints.
  */
+import { VERSION } from '../core/daemon/supervisor.ts';
 import { errorLines } from '../core/daemon/reason.ts';
 import { fixLine, hintsFor } from './hints.ts';
 import { RANGE_ENV, rangeFrom } from '../core/port-range.ts';
@@ -43,6 +44,7 @@ import { lookCommand } from '../core/look.ts';
 import { kickstartCommand } from '../core/kickstart/kickstart.ts';
 import { moduleInstalled } from '../core/modules/cli.ts';
 import { ENGINE_VERBS, monitor, runEngine } from './engine.ts';
+import { helpRequest } from './command-help.ts';
 import { suggest } from './editor.ts';
 import { card, colorOf, gitLine, jobLines, render, reposLines, table } from './format.ts';
 import { age } from './format.ts';
@@ -119,6 +121,10 @@ export function insideText(text: string): string {
 
 export async function execute(typed: string, ctx: Ctx): Promise<void> {
   let line = bare(typed);
+  // Asking what a command does never runs it.
+  const help = helpRequest(tokenize(line.trim()), HELP, false);
+  if (help && 'lines' in help) return ctx.out(help.lines.join('\n'));
+  if (help) line = help.args.join(' ');
   if (ctx.scope?.active && /^\S+/.test(line)) line = applyScope(line, ctx.scope, await status(ctx.client));
   const words = line.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return;
@@ -381,10 +387,12 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
       const { project: name, service } = splitTarget(target);
       const count = /^\d+$/.test(more[0] ?? '') ? Number(more.shift()) || 40 : 40;
       const term = more.join(' ').toLowerCase();
+      const view = await status(c);
+      if (!view.projects.some((p) => p.name === name) && !view.entries.some((e) => e.name === name)) throw new Error(`nothing here is called '${name}'. Projects: ${view.projects.map((p) => p.name).join(', ') || 'none'}. Try: status`);
       // With a search term or a service, look further back and keep the newest matches.
       let all = await c.call<string[]>('logs', { name, n: term || service ? 5000 : count });
       if (service) {
-        const dir = (await c.call<StatusView>('status')).projects.find((p) => p.name === name)?.dir;
+        const dir = view.projects.find((p) => p.name === name)?.dir;
         const names = dir ? discoverServices(dir).map((x) => x.name) : [];
         if (!names.includes(service)) return say(names.length ? `${name} has no service '${service}'; it runs: ${names.join(', ')}` : `${name} declares no services (no Compose file or Procfile); use: logs ${name}`);
         all = linesOf(all, service, names).slice(-count);
@@ -474,7 +482,14 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
     case 'structure': { structureCommand(tokenize(line.trim()).slice(1), c.root, say); return; }
     case 'docs': { docsCommand(tokenize(line.trim()).slice(1), c.root, say, helpCommands(HELP)); return; }
     case 'assets': return ASSET_ACTIONS.includes(rest[0] ?? '') ? void (await assetsCommand(c.root, tokenize(line.trim()).slice(1), say)) : assetsCmd(ctx);
-    case 'help': case '?': return say(rest[0] === 'keys' || rest[0] === 'tabs' ? KEYS : rest[0] === 'advanced' ? HELP : everydayHelp({ shell: false, company: keepsCompany(c.root) }));
+    case 'help': case '?': {
+      const topic = rest[0]?.toLowerCase();
+      if (topic === 'about') { const { aboutLines } = await import('./brand.ts'); return say(aboutLines(VERSION).join('\n')); }
+      if (topic === 'keys' || topic === 'tabs') return say(KEYS);
+      if (topic === 'advanced') return say(HELP);
+      if (topic) { if (!ctx.interactive) process.exitCode = 2; return say(unknownCommand(topic)); }
+      return say(everydayHelp({ shell: false, company: keepsCompany(c.root) }));
+    }
     case 'quit': case 'exit': case 'q':
       ctx.quit?.();
       return;
@@ -483,7 +498,8 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
       if (!ctx.runAttached) return say(`run it in a shell: onecrew ${line.trim()}`);
       return ctx.runAttached(process.execPath, [onecrewEntry(), ...tokenize(line.trim())], c.root);
     }
-    case 'ask': case 'history': return say(`${verb} works on the screen: type deck, then ${verb === 'ask' ? 'ask <text>. In a shell, onecrew dispatch "<task>" runs one task' : 'history [text]'}`);
+    case 'ask': return say('ask works on the screen: type deck, then ask <text>. In a shell, onecrew dispatch "<task>" runs one task');
+    case 'history': { const { historyCommand } = await import('../core/agentpane/history-cli.ts'); await historyCommand(tokenize(line.trim()).slice(1), c.root, say, Boolean(ctx.json)); return; }
     case 'usage': case 'capacity': case 'capabilities': case 'account':
     case 'architect': case 'changes': case 'dev': case 'feedback': case 'perf': case 'reliability': case 'risk': case 'runplan': case 'starter': case 'storage': case 'sync': case 'verification': case 'watch': case 'runs': {
       // Answered by this product's own command, in a process of its own, so a long report never holds the screen.
@@ -495,9 +511,8 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
     default:
     {
       if (moduleInstalled(verb)) return runEngine(ctx, tokenize(line.trim()));
-      const near = suggest(verb, COMMANDS);
       if (!ctx.interactive) process.exitCode = 2;
-      return say(`unknown command '${verb}'${near ? `; did you mean '${near}'?` : ''}   (help lists them)`);
+      return say(unknownCommand(verb));
     }
   }
 }
@@ -783,6 +798,13 @@ export function commandList(): { command: string; description: string; group: st
     out.push({ command: named.join(' '), description: [args, m[2]?.trim()].filter(Boolean).join('   '), group });
   }
   return out;
+}
+
+/** What to say to a word that is no command here: one that only the screen has, a likely meant one, or neither. */
+function unknownCommand(verb: string): string {
+  if (!COMMANDS.includes(verb) && commandList().some((x) => x.command.split(' ')[0] === verb)) return `${verb} works on the screen: open it with onecrew, then type ${verb}`;
+  const near = suggest(verb, COMMANDS);
+  return `unknown command '${verb}'${near ? `; did you mean '${near}'?` : ''}   (help lists them)`;
 }
 
 /** `/ <text>`: search the command catalogue; `/` alone lists everything. Nothing runs until the user types it. */
@@ -1096,38 +1118,43 @@ async function assetsCmd(ctx: Ctx): Promise<void> {
   if (inv.scripts.length) ctx.out(paint(`  run them as a project: start visuals | task visuals <script>   (${inv.scripts.slice(0, 10).join(' ')}${inv.scripts.length > 10 ? ' ...' : ''})`, 'gray'));
 }
 
-/** The tabs and keys of the deck, in one list: what a click does is always also a key and a typed command. */
-export const KEYS = `Tabs (click, key or command); every tab is always on the bar
-  Inbox                         tab inbox, tab home, or Alt+1: what the roles found, what needs you now, the next work, what to try
-  Roles                         tab roles, or Alt+2: Overview, Roles, History
-  Quality                       tab quality: Overview (the verdict), Tests, Test runs, Checks, Audit, Governance, Findings
-  Projects                      tab projects, or Alt+3: Overview, then a sub-tab for each project that ran
-  Agents                        tab agents: Overview (usage, reliability, approvals), Context, History (tab history), then each account
-  Work map                      tab work: Overview (the work in order), Handoff, All items, Jobs, Runs, Agent runs, Templates, Usage (automations)
-  Git                           tab git: Overview, Changes, History, Branches, Pull requests, Board, Review; tab git <project> scopes it to one project
-  Settings                      tab settings, or Alt+4: the workspace settings and the accounts
-  Help                          tab help, or help: every command, searchable
-  a project                     tab <project>, under Projects: status, output, services and its actions
+/** The places and keys of the deck, in one list: what a click does is always also a key and a typed command. */
+export const KEYS = `Places (click, key or command): the same seven, in the same order, in the terminal and in the browser
+  Inbox                         Alt+1, tab inbox: what waits for you, the next work, what to try
+  Agents                        Alt+2, tab agents: Sessions with your coding agents, Context, History, and each account
+  Work                          Alt+3, tab work: Tasks (Handoff, All items), Scheduled jobs (Jobs, Templates), Runs (Agent runs, Usage)
+  Projects                      Alt+4, tab projects: every project; tab <project> opens one with its output, services and actions
+  Code                          Alt+5, tab code: Changes (History, Branches, Review), Pull requests (Board), Tests (Test runs, Test health),
+                                Checks (Audit, Governance, Findings), Releases
+  Company                       Alt+6, tab company: People, Decisions, Assistants (Roles), Briefings (History), Spending, Posts
+  Settings                      Alt+7, tab settings: General, Connections, Models, Server, Setup
+  a part of a place             tab <place> <part>, such as tab code releases; a place opens on the part it was left on
+  one project's changes         tab git <project>
 The input
-  the box at the foot of every tab says what Enter does there: command, ask <account>, or answer
-  ask <text>                    from any tab, asks your default account
+  the box at the foot of every screen says what Enter does there: command, ask <account>, or answer
+  ask <text>                    from any screen, asks your default account
 Keys
-  Alt+1 to Alt+4               the first tab of each group: Inbox, Roles, Projects, Settings
-  Ctrl+Left, Ctrl+Right        previous and next tab on the bar
-  Alt+Left, Alt+Right          previous and next sub-tab of the open screen (Projects, Agents, Work map, Git, Roles, Quality)
+  Ctrl+K                       search places, sessions, projects, tasks and commands, and go there with Enter
+  Alt+1 to Alt+7               open a place
+  Ctrl+Left, Ctrl+Right        previous and next place
+  Alt+Left, Alt+Right          previous and next part of the open place
   PageUp, PageDown             scroll; End or follow returns to the newest line
   Shift+Left, Shift+Right      with wrap off, move a project's output sideways
   Tab                          on a project with nothing typed, choose from the commands its toolchain offers
+  ?                             on an empty line, this list
+  Up, Down                     on a screen that lists things, choose one; its details show beside it, or under it on a narrow screen
+  Enter, Alt+letter            what the last row of that screen says it does to the chosen one
+  /text                        on such a screen, shows only what matches; Esc shows all again
   Esc                          back to the Inbox; on the Inbox, leave (projects keep running)
-  drag a tab                   move it along its row; Home, Overview and Context stay
+  drag a project or an account  move it along its row; All and Context stay
   drag                         select and copy text (Windows: set ONECREW_MOUSE=1 to turn clicks on)
-Commands only, with no tab (they work on every screen)
+Commands only, with no screen of their own (they work on every screen)
   scripts, tasks, run           what a project can run, and run it; on a project tab, Tab picks from them
-  logs <project> [n] [text]     a project's output, filtered; its own tab shows it live
+  logs <project> [n] [text]     a project's output, filtered; its own screen shows it live
   ports [project]               the ports and addresses each project names; free <port> says what holds one
-  find <text>                   search a project's output; the Help tab searches the commands
+  find <text>                   search a project's output; Ctrl+K and help search the commands
   !<command>                    anything else, run in the active project's folder (npm ci, docker compose up, rg)
-Commands in a tab
+Commands on a project
   wrap, expand <n>, copy <project>, free; help lists every command`;
 
 export const HELP = `A command is typed bare here; "onecrew start" and "start" mean the same.
@@ -1172,13 +1199,14 @@ Projects (run, watch and test the projects of this workspace; Projects tab)
   commands [project]  what its toolchain usually needs; lists, never runs
   run [project/script] [args]  run one script; with no argument, pick from a list
   test [project]  the project's test task in the background
-  tests [--changed|--unit|--integration|--e2e|--all] [--only x]  run the repository's tests by kind
+  tests [--changed|--unit|--integration|--e2e|--all] [--only x] [--no-cache]  run the repository's tests by kind; a suite that passed on the same files is reused unless --no-cache
   tests list  the tests found
   tests advise  what to test next
   tests select [--base <ref>]  which suites and test files a change needs, and why
   tests flaky  tests that passed and failed on the same code
   tests coverage [--file <report>] [--update]  fail when coverage falls below the recorded floor
   tests history  earlier runs
+  tests report  suites that grow slower, flaky and failing test files, how much was reused, and tests the choice missed
   checks list|run|start|status|wait  every project's checks, also in the background
   check [flags]  the repository's own check command
   devices [select <id>|forget <id>] [--json]  phones, tablets and emulators
@@ -1204,6 +1232,8 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   sync cloud on [--folder <dir>] [--device <name>]|off|status  keep this computer in step with your others through a shared folder or the platform store; archives leave encrypted
   sync now [--keep|--take]  sync with your other devices now; the daemon does it every 15 minutes when the passphrase is set
   runs [list|show|changes|plan|link|timeline|tool|events|cancel] <run|last>  agent runs: plan, changes, phases, tool calls, history, cancel; list counts them by group and takes --state <active|approval|blocked|completed|failed> and --q <words>
+  runs team [--days 30]  what coding agents did for the company: runs, hours, commits, checks and cost by person, agent and repository
+  runs share  add this repository's finished runs to the company's record; each run is also added as it ends
   runs export <run|last> [--out file | --endpoint url]  one run as an OpenTelemetry trace: printed, written to a file, or sent to your own collector (nothing is sent unless you name one)
   runs changes <run|last> --file <path>  that file's diff from the run's last request
   capabilities [provider]  what each provider supports
@@ -1241,18 +1271,26 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   /login  sign the account in
   /logout  sign it out
   session new|<n>|delete <n>  start, open or delete a session
-  sessions show|hide  the column beside the conversation
+  sessions show|hide  the list beside the conversation (Alt+S)
+  details  what the open session changed, ran and used, beside it (Alt+I)
+  steps  open or fold every run of steps (Alt+T)
   continue <session>  carry on any session of this repository in this account, from any provider
   note <text>  tell every agent and session this
   rules [list|add|show|on|off|remove|edit|target|until|set]  your own rules for agents, kept outside the repository: onecrew rules for the details
   deliver [targets|target|rule|test|log|flush|answers]  where results of jobs and roles arrive: onecrew deliver for the details
+  qa pr <n>|--open|list  test pull requests on their own code, with the result on each: --post, --on <environment>
+  qa auto on|off  test every open pull request by itself
+  qa rework <n>  let an agent fix what failed on a pull request, and test it again
+  qa flow  what follows a test: board column, labels, review and who does the rework
+  qa ci  run the tests of pull requests on GitHub Actions
   qa [cases|plan|run|runs|show|setup]  test cases in plain words, carried out in a real browser with evidence for each step: onecrew qa for the details
   message "<text>" --to <who> [--about W-3|#12]  write to a colleague or a channel; --open <app> hands the words to your own app; message help
   social [plan|list|show|write|edit|approve|change|reject|pause|resume|tick]  company posts, planned, written from your documents and published only once approved: onecrew social for the details
+  social app [set <platform> <client id>]  the company's own app on each social platform: where to register it, its return address, and keeping its secret
   social accounts [connect <account>|check|disconnect]  the company's social accounts, signed in through its own apps; tokens stay in this computer's secret store
   site check|scaffold|sitemap|leads|ai-visits  a website's visibility to search and AI readers, form attribution and AI visits, all local: onecrew site for the details
   hub report|signin|view|serve|audit  workspace summaries for the company hub, with no code or secrets, what each person may see of them, and the hub's TLS listener: onecrew hub for the details
-  host serve|init|status|connect|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it: onecrew host for the details
+  host serve|init|status|connect|show|do|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
   chat <question>  ask about the company, its records, documents and code; answered from what you may read, with the places used: chat history, chat clear, chat agent
   scope [<scope>|..]  the company, department, product or project you are looking at; the Inbox, work map, runs and spend follow it
   edits on|off  whether it may change files
@@ -1285,13 +1323,15 @@ ${QUALITY_HELP}
   feedback report|status|analyze|check  does a capability work for you
 
 Screens and settings (the screen, the web and this computer)
-  tab <name>  open a screen: inbox, roles, settings, projects, agents, context, work, git, quality, help or a project
-  tab move <name> left|right|first|last|<n>  reorder a Work screen or a sub-tab (or drag it); the areas, Overview and Context stay
-  tab reset  put every tab back in its usual order
-  home  the Home tab
+  tab <name> [part]  open a place: inbox, agents, work, projects, code, company, settings; or one of its parts, or a project
+  tab move <name> left|right|first|last|<n>  move a project or an account along its row (or drag it); the places keep their order
+  tab reset  put projects and accounts back in their usual order
+  home  the Inbox
   focus <project>  open that project's tab
-  help [all]  every command
-  help keys  every tab and key
+  help  the commands for every day
+  help <command>  what one command takes; it runs nothing, and so does <command> --help
+  help keys  every place and key; ? on an empty line shows the same
+  help about  the version, the plan and who makes it
   help advanced  every command, by area (this list)
   / [text]  search every command by name or description
   find <text>  search a project's output
@@ -1317,7 +1357,10 @@ Screens and settings (the screen, the web and this computer)
   init [options]  find the code and companion repositories
   starter plan|apply|remove  starter files and launchers
   storage info|migrate|plan  storage adapters, and which provider holds each kind of company information (plan show|default solo|team|set <category>=<provider>)
-  upgrade  update the product
+  upgrade  update OneCrew OS to the newest version; one that does not start is undone
+  upgrade --check  whether there is a newer version, and what it changes
+  upgrade --to <version>|--back  a certain version, or the one before
+  upgrade --checks on|off  look for a new version once a day [on]
   plan [upgrade]  the plan on this machine, or the work plan of an item
   login  link this computer to your onecrew account, for sync, share links and paid modules
   license [status|refresh|sign-out]  the account and paid modules on this computer
@@ -1354,10 +1397,12 @@ Roles and the Inbox (roles that work in the background; nothing is written until
   inbox show <id>  the item, its evidence and what approving would write
   inbox approve <id> [--yes]  without --yes shows what would be written; with --yes writes it once
   inbox reject <id> --reason "<why>"  dismiss it; it comes back only if it gets worse
-  inbox done <id>  mark a briefing or finding as read
+  inbox done <id>  acknowledge it: seen, nothing is written, and it leaves the open items
+  inbox ignore <id>  drop it without a reason; it comes back only if it gets worse
   role [list]  every role, when it runs, whether it is on and what it still needs
   role show <name>  what it reads, may produce and spend
   role on|off <name>  switch a role on or off: on schedules it, off removes its job and keeps its findings
+  role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]  connect what a role uses, give it what it asks for and switch it on, in one step
   role connect|disconnect <source|output>  say what this workspace has connected
   role connect|disconnect <source|output> --runner <name>  say what a runner has connected for itself
   role place <name> <runner|here>  run a role on your own server or the platform runner; refused when the runner lacks its connections
@@ -1366,7 +1411,8 @@ Roles and the Inbox (roles that work in the background; nothing is written until
   role relay [<folder>|off]  read every runner's results from a shared folder by themselves
   role pull  read the relay folder now
   role run <name>  run a role now, by the engine or through your coding agent, read-only
-  role watch  start the roles that listen for CI failures, releases and labels, once per event
+  role repositories [<owner/name>...|none]  show or replace the GitHub repositories the roles read
+  role watch [--runner <name>]  start the roles that listen for CI failures, releases and labels, once per event
   role prompt <name>  the prompt an agent role is given
   role record <name> <output.json> [--spent <dollars>]  store an agent role's answer and its cost after checking it
   role eval --agents  score the agent roles on planted problems against their baseline; it spends tokens
@@ -1376,14 +1422,18 @@ Roles and the Inbox (roles that work in the background; nothing is written until
   role objectives  show or replace what the company works toward
 
 Company OS (people, access, decisions, repositories, Drive; start with company setup)
-  company setup [--yes]  set up Company OS step by step: you as owner, your GitHub organization, departments, knowledge repositories, sign-in, Drive and where records live; run it again to carry on
+  company setup [--yes] [--part <1-7>]  set up Company OS step by step: you as owner, your GitHub organization, departments, knowledge repositories, sign-in, Drive and where records live; run it again to carry on
   company decision propose "<title>" --action <kind> [--artifact <file>] --as <id>  record a proposal; an agent adds --agent
-  company decision approve|reject <id> --reason "<why>" --as <id> [--authority <profile>]  only a person, never the proposer
+  company decision approve|reject <id> --reason "<why>" --as <id> [--authority <profile>]  only a person, and the proposer only where the company lets one owner decide
   company decision list|show <id>|supersede <old> <new>|import "<title>" --source <ref>  an approval is stale when its artifact changed
   company people add <id> --github-id <n> --login <l> --email <e> --department <d> --position <p> --authority <profile>  an employee, matched by GitHub user id
+  company people move <id> [--department <id>] [--position <title>] [--manager <id|none>] --as <id>  where a person sits; their authority and access do not change
+  company department list|show <id>|add "<name>" [--lead <id>] [--person <id>]...|rename <id> "<name>"|lead <id> <person|none>|remove <id> [--move-to <id>] --as <id>  departments, who leads each and who is in it
   company people contact <id> --slack|--telegram|--teams|--whatsapp <their id>|none --as <id>  who they are in a chat service, so an answer given there is theirs
   company people list|show <login|id>|import <org-snapshot.json>  who they are and what the imported teams give them
   company people import --org <org>  read the teams, members and repositories from GitHub with your gh sign-in
+  company people sync --org <org> --department <d> --position <p> --as <id>  read the organization, add the members who are not here yet and onboard those whose teams are known
+  company people invite <email> --org <org> --department <d> --position <p> [--team <slug>]... --as <id>  GitHub emails the invitation with those teams; sync adds them once they accept
   company people whoami  the employee your GitHub sign-in belongs to; --as me acts as them
   company people onboard <id> --team <slug>... --repo owner/name=<permission>... --as <id>  give a hire their GitHub access on their approved decision, and read each grant back
   company people offboard <id> --as <id> [--transfer-to <id>]  propose it; then, once approved, offboard <id> --decision <D-id> passes their open issues on, revokes teams and direct repository access, and checks each
@@ -1391,6 +1441,9 @@ Company OS (people, access, decisions, repositories, Drive; start with company s
   company repos list|inspect <repo>|of <department:x|project:x>  the inventory, one repository's likely role, a unit's repositories
   company repos connect <repo> --to department:<x>|project:<x> [--role source|documentation|restricted] --as <id> [--yes]  show the link, then write it only with --yes; documentation marks company knowledge
   company signin status|require --as me|optional --as me  whether people must prove who they are with their GitHub sign-in
+  company hiring status|one --as <id>|two --as <id>  how many people a hire needs: any one company owner, or two
+  company records [move --yes]  where the company's records are kept, and moving what is still in this product to the company repository
+  company settings [set <key> "<value>"... --as <id>]  the company's name, its rules for people and what its assistants work from, the same as General in the browser
   company scope list|add|repo|policy|show|check|import|answer  departments, products and projects, and the most each may reach
   company authority  who approves each kind of decision here
   company objective add "<title>" --rank <n>|list|rank|owner|due|done|drop  what the company works toward
@@ -1409,6 +1462,9 @@ Project board (what the status says against what really happened)
   board status <issue>  one issue: its status, its linked pull requests and what would move it
   board apply [--yes]  write the missing moves  ·  board move <issue> <status> [--force] [--yes]  one by hand
   board map [<state> <status|none>|--auto] [--yes]  which status each state moves to; only statuses the project has
+  board templates  ·  board create <template> --owner <owner> [--yes]  a new project from a ready-made board
+  board template <template|own> [--yes]  what an existing project lacks of a template, made with --yes
+  board hidden  cards a view leaves out for a missing value  ·  board release <tag> [--yes]  what a release delivers moves to released
   board --project <owner>/<number>  report without a mapping file, with the default status names
 
 Capability kickstart

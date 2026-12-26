@@ -17,6 +17,15 @@ is therefore not merged here directly; it goes through these steps:
 
 Between releases `main` does not move, so a pull request opened against it stays current until the next release.
 
+## When a change goes out
+
+- **Releases have no fixed date.** One goes out when the finished work is ready and every test passes. The
+  [releases page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases) and `CHANGELOG.md` show what each one held.
+- **An urgent fix does not wait for other work.** A security hole, lost data or an install that fails gets a patch release of
+  its own, `0.1.1` after `0.1.0`. Say in the issue that it is urgent and why.
+- **You are told.** Your pull request gets the label `imported` when the change is taken, and a comment with the release that
+  carries it.
+
 ## Feedback without code
 
 Use the issue forms: bug report, capability feedback ("does this work for you?"), suggestion and improvement. Every form
@@ -35,7 +44,17 @@ at each release, so tell us about a mistake in one with an issue rather than a p
 ## Before you open a pull request
 
 1. Open an issue first for anything bigger than a small fix. Issues labelled `good first issue` are a place to start.
-2. Use Node.js 24 or newer, then `npm ci` and `npm run check`.
+2. Run it from the source, with Node.js 24 or newer and git:
+
+   ```
+   git clone https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os.git
+   cd one-crew-os
+   npm ci
+   npm run check
+   node bin/onecrew.js --version
+   ```
+
+   In a project of your own, `node <path to the clone>/bin/onecrew.js setup` starts it.
 3. Add a test that fails without your change.
 4. Keep it working on Windows, macOS and Linux.
 5. Add no runtime dependency without discussing it first.

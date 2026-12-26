@@ -21,14 +21,15 @@ test('a session is deleted only on the second ask, and never while it answers', 
   assert.match((await pane.handle('session delete s1', 'claude', 'claude', busy))!, /still answering/);
   assert.match((await pane.handle('/delete', 'claude', 'claude', idle))!, /Ask again to confirm/);
   assert.equal(store.list().length, 1);
-  assert.ok(pane.rows('claude', 'claude', 120, 24, []).some((r) => r.action === 'delete' && r.right.includes('yes, delete s1')));
+  pane.toggle('info');
+  assert.ok(pane.rows('claude', 'claude', 120, 40, []).some((r) => r.info?.action === 'delete' && r.info.t.includes('yes, delete s1')));
   assert.match((await pane.handle('session delete 1', 'claude', 'claude', idle))!, /^deleted s1/);
   assert.deepEqual(store.list(), []);
   assert.deepEqual(store.transcript('s1'), []);
   assert.equal(pane.current('claude', 'claude').id, 's2', 'the number of a deleted session is not given again');
 });
 
-test('outside conversations are grouped: this project with its folders, then other projects, which are not carried on here', async () => {
+test('outside conversations are one folded group: this project with its folders first, then other projects, which are not carried on here', async () => {
   const home = temp();
   const root = temp();
   const other = temp();
@@ -51,13 +52,11 @@ test('outside conversations are grouped: this project with its folders, then oth
   const pane = new AgentPane(root, store);
   pane.finder = async (p) => listOutside(p, root, {}, home);
   await pane.lookOutside('claude', 'claude');
-  const side = () => pane.rows('claude', 'claude', 120, 30, []).map((r) => r.right).join('\n');
-  assert.match(side(), /Started in OneCrew/);
-  assert.match(side(), /Outside, this project \(2\)/);
-  assert.match(side(), /Outside, other projects \(1\)/);
-  assert.doesNotMatch(side(), /unrelated work/, 'other projects start folded');
-  pane.fold('elsewhere');
-  assert.match(side(), /unrelated work/);
+  const side = () => pane.rows('claude', 'claude', 120, 30, []).map((r) => r.nav?.t ?? '').join('\n');
+  assert.match(side(), /▸ Outside OneCrew \(3\)/);
+  assert.doesNotMatch(side(), /fix the build|unrelated work/, 'the group starts folded');
+  pane.fold('outside');
+  assert.match(side(), /▾ Outside OneCrew \(3\)[\s\S]*(fix the build|style the page)[\s\S]*unrelated work/);
   assert.match(pane.adopt('claude', 'claude', 'far-1'), /belongs to/);
   pane.adopt('claude', 'claude', 'sub-1');
   assert.equal(pane.current('claude', 'claude').dir, join(root, 'web'), 'it is carried on in its own folder');
@@ -75,7 +74,7 @@ test('usage typed in an account tab asks that account, and another program shows
   assert.doesNotMatch(said, /\[object Promise\]/);
 });
 
-test('an outside conversation stays in its own group when opened, and a deleted conversation is not listed again', async () => {
+test('an outside conversation stays in its group when opened, and a deleted conversation is not listed again', async () => {
   const home = temp();
   const root = temp();
   const dir = join(home, '.claude', 'projects', resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
@@ -92,29 +91,32 @@ test('an outside conversation stays in its own group when opened, and a deleted 
   store.save({ ...mine, title: 'started in the product', resume: 'mine-0' });
   store.save({ ...store.list()[0]!, resume: 'mine-1' });
   await pane.lookOutside('claude', 'claude');
-  const side = () => pane.rows('claude', 'claude', 120, 40, []).map((r) => r.right.trimEnd()).join('\n');
-  assert.match(side(), /Started in OneCrew \(1\)/);
-  assert.match(side(), /Outside, this project \(1\)/, 'a conversation started here is not also an outside one');
+  const side = () => pane.rows('claude', 'claude', 130, 40, []).map((r) => r.nav?.t.trimEnd() ?? '').join('\n');
+  const info = () => pane.rows('claude', 'claude', 130, 50, []).map((r) => r.info?.t.trimEnd() ?? '').join('\n');
+  pane.toggle('info');
+  assert.match(side(), /RECENT 1\n/);
+  assert.match(side(), /Outside OneCrew \(1\)/, 'a conversation started here is not also an outside one');
 
   pane.adopt('claude', 'claude', 'out-1');
-  assert.match(side(), /Started in OneCrew \(1\)/, 'opening an outside conversation moves nothing');
-  assert.match(side(), /Outside, this project \(1\)\n> o1 fix the build\n {4}\[delete s\d+\]/);
+  assert.match(side(), /RECENT 1\n/, 'opening an outside conversation moves nothing');
+  assert.match(side(), /▸ Outside OneCrew \(1\)\n▌✻ fix the build/, 'and it is in sight while its group is folded');
+  assert.match(info(), /\[ delete s\d+ \]/);
   const opened = pane.current('claude', 'claude').id;
   pane.adopt('claude', 'claude', 'out-1');
   assert.equal(pane.current('claude', 'claude').id, opened, 'clicking it again opens the same session');
 
   assert.match((await pane.handle(`session delete ${opened}`, 'claude', 'claude', idle))!, /Ask again/);
-  assert.match(side(), /Delete s\d+ for good\?\n {4}\[ yes, delete s\d+ \]\n {4}\[ no, keep it \]/, 'the confirmation says what it asks');
+  assert.match(info(), /Delete s\d+ for good\?\n {2}\[ yes, delete s\d+ \]\n {2}\[ no, keep it \]/, 'the confirmation says what it asks');
   pane.keepSession();
-  assert.doesNotMatch(side(), /for good\?/);
+  assert.doesNotMatch(info(), /for good\?/);
   await pane.handle(`session delete ${opened}`, 'claude', 'claude', idle);
   await pane.handle(`session delete ${opened}`, 'claude', 'claude', idle);
-  assert.doesNotMatch(side(), /fix the build|Outside, this project/, 'a deleted outside conversation does not come back');
+  assert.doesNotMatch(side(), /fix the build|Outside OneCrew/, 'a deleted outside conversation does not come back');
 
   await pane.handle(`session delete ${mine.id}`, 'claude', 'claude', idle);
   await pane.handle(`session delete ${mine.id}`, 'claude', 'claude', idle);
-  assert.match(side(), /Started in OneCrew \(0\)/, 'no blank session is counted in its place');
-  assert.doesNotMatch(side(), /started in the product|Outside, this project/, 'nor does it reappear as an outside one');
+  assert.match(side(), /No session yet/, 'no blank session is counted in its place');
+  assert.doesNotMatch(side(), /started in the product|Outside OneCrew/, 'nor does it reappear as an outside one');
   const blank = pane.current('claude', 'claude').id;
   await pane.handle('session new', 'claude', 'claude', idle);
   await pane.handle('/new', 'claude', 'claude', idle);

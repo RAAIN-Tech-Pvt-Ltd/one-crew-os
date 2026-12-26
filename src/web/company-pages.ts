@@ -10,16 +10,20 @@
  * proposals made through `propose`, so what those refuse is refused here. Email addresses are taken, never shown.
  */
 import { cappedLine } from '../core/company/access.ts';
-import { approve, AUTHORITY, authorityFor, effective, list, propose, reject } from '../core/company/decisions.ts';
+import { approve, AUTHORITY, authorityFor, effective, hiresAlone, hiringApprovals, list, propose, reject, setHiringApprovals } from '../core/company/decisions.ts';
 import { fetchSnapshot } from '../core/company/github-org.ts';
+import { inviteByEmail, syncLine, syncOrg } from '../core/company/github-sync.ts';
 import { hire } from '../core/company/hiring.ts';
+import { addDepartment, changeDepartment, departments, movePerson, removeDepartment } from '../core/company/departments.ts';
 import { identity } from '../core/company/github-user.ts';
 import { ghOnboardSeam, onboard, onboardingOf, parseRepoGrant, type OnboardSeam } from '../core/company/onboard.ts';
-import { actingEmployee, employees, importSnapshot, PROFILES, resolve, snapshot, type Profile } from '../core/company/people.ts';
-import { tree } from '../core/company/scopes.ts';
+import { actingEmployee, employees, hasRegistry, importSnapshot, PROFILES, resolve, snapshot, type Profile } from '../core/company/people.ts';
+import { companySettings, setCompanySetting } from '../core/company/settings.ts';
 import { proveActor, signInRequired } from '../core/company/signin-rule.ts';
 import { ghApi, type GitHubApi } from '../core/roles/github.ts';
 import type { WebAction } from './server.ts';
+import { movedLine, moveToCompany, recordsState } from '../core/company/home.ts';
+import { teamWork } from '../core/runs/team.ts';
 
 export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: OnboardSeam = ghOnboardSeam): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction> } {
   const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is required`); return v.trim(); };
@@ -29,16 +33,25 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
     const id = proveActor(root, typed, api)!;
     return { id, kind: 'human', ...(typeof b.authority === 'string' && b.authority ? { authority: b.authority } : {}) };
   };
+  /** Who changes the departments; a company with nobody in it yet has nobody to name, and the change itself refuses when it needs one. */
+  const mover = (b: Record<string, unknown>): string | undefined => (signInRequired(root) || (typeof b.by === 'string' && b.by) ? actor(b).id : undefined);
   const optional = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
   const lines = (v: unknown): string[] => (typeof v === 'string' ? v.split(/[\n,]/).map((x) => x.trim()).filter(Boolean) : []);
+  const unlisted = (): { login: string; githubId: number; teams: string[] }[] => {
+    const snap = snapshot(root), known = new Set(employees(root).map((e) => e.githubId));
+    return Object.entries(snap?.logins ?? {}).filter(([, id]) => !known.has(id)).map(([login, githubId]) => ({ login, githubId, teams: snap!.teams.filter((t) => t.members.includes(githubId)).map((t) => t.slug) })).sort((a, b) => a.login.localeCompare(b.login));
+  };
   /** What the forms on the People page offer: only values the actions below accept. */
   const choices = () => {
     const all = employees(root), used = new Set(all.map((e) => e.decision)), snap = snapshot(root);
     return {
-      departments: [...new Set([...tree(root).departments.map((d) => d.id), ...all.map((e) => e.department)])].sort(),
+      departments: departments(root).map((d) => d.id),
       authorities: PROFILES,
       // From the first active owner on, adding a person is hiring: it needs a person who may hire and an approved decision.
       needsDecision: all.some((e) => e.status === 'active' && e.authority === 'company_owner'),
+      // Who adds people on their own word, with no decision to wait for: every owner, or the only person who may approve.
+      alone: all.filter((e) => hiresAlone(root, e.id)).map((e) => e.id),
+      approvals: hiringApprovals(root),
       hiring: list(root).filter((d) => d.action === 'hiring' && effective(root, d) === 'approved' && !used.has(d.id)).map((d) => ({ id: d.id, title: d.title })),
       ...(snap ? { org: snap.org, teams: snap.teams.map((t) => t.slug), importedAt: snap.importedAt } : { teams: [] }),
     };
@@ -48,6 +61,9 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
       people: () => ({
         signInRequired: signInRequired(root),
         choices: choices(),
+        departments: departments(root).map((d) => ({ id: d.id, name: d.name, ...(d.lead ? { lead: d.lead } : {}), people: d.people.map((p) => p.id), products: d.products })),
+        // Members of the imported GitHub teams who are not in the registry yet: each is one step from being added and onboarded.
+        unlisted: unlisted(),
         people: employees(root).map((e) => {
           const r = resolve(root, e.id);
           const ob = onboardingOf(root, e.id);
@@ -62,6 +78,9 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
           };
         }),
       }),
+      'team-work': (q) => { const days = Number(q.get('days') ?? 30); return teamWork(root, Number.isInteger(days) && days >= 1 && days <= 366 ? days : 30); },
+      'company-records': () => recordsState(root),
+      'company-settings': () => ({ settings: companySettings(root), signInRequired: signInRequired(root), asksWho: hasRegistry(root), mayChange: true }),
       decisions: () => ({
         signInRequired: signInRequired(root),
         actions: [...Object.keys(AUTHORITY), 'other'].filter((a, i, all) => all.indexOf(a) === i),
@@ -88,7 +107,38 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
             id: text(b.id, 'an employee id'), githubId: who.id, login: who.login, email: text(b.email, 'an email address'), department: text(b.department, 'a department'),
             position: text(b.position, 'a position'), authority: text(b.authority, 'an authority') as Profile, ...(manager ? { manager } : {}),
           }, { ...(by ? { as: by } : {}), ...(decision ? { decision } : {}) });
-          return { said: `${e.id} is added as ${e.position} in ${e.department}${e.decision ? ` under ${e.decision}` : ''}.` };
+          // Teams and repositories chosen on the form: the person is invited to the organization and given them at once.
+          const teams = Array.isArray(b.teams) ? b.teams.map(String) : [], repos = lines(b.repos).map(parseRepoGrant);
+          const said = `${e.id} is added as ${e.position} in ${e.department}${e.decision ? ` under ${e.decision}` : ''}.`;
+          if (!teams.length && !repos.length) return { said };
+          const r = onboard(root, e.id, { as: actor(b).id, plan: { teams, repos } }, seam);
+          return { said: `${said} ${r.done ? 'GitHub confirmed every grant.' : `Onboarding waits: ${r.waiting.join('; ')}.`}` };
+        },
+      },
+      // Files leave this product, so the page asks first; nothing is committed.
+      'company-records-move': { confirm: true, run: () => ({ said: movedLine(moveToCompany(root)) }) },
+      // Everyone in the company works under these, so the page asks before it saves one.
+      'company-setting': { confirm: true, run: (b) => ({ said: setCompanySetting(root, text(b.key, 'the setting'), typeof b.value === 'string' ? b.value : '', mover(b), api) }) },
+      'department-add': {
+        run: (b) => {
+          const lead = optional(b.lead);
+          const d = addDepartment(root, { name: text(b.name, 'a name'), ...(lead ? { lead } : {}), people: Array.isArray(b.people) ? b.people.map(String) : [] }, mover(b));
+          return { said: `${d.name} is added${d.people.length ? ` with ${d.people.length} ${d.people.length === 1 ? 'person' : 'people'}` : ''}.` };
+        },
+      },
+      'department-change': {
+        run: (b) => ({ said: `${changeDepartment(root, text(b.id, 'the department'), { ...(b.name !== undefined ? { name: text(b.name, 'a name') } : {}), ...(typeof b.lead === 'string' ? { lead: b.lead } : {}) }, mover(b)).name} is saved.` }),
+      },
+      'department-remove': { confirm: true, run: (b) => ({ said: removeDepartment(root, text(b.id, 'the department'), optional(b.to), mover(b)) }) },
+      // One person's department, position or manager, or several people into one department.
+      'people-move': {
+        run: (b) => {
+          const ids = Array.isArray(b.people) ? b.people.map(String) : [text(b.id, 'the person')], by = mover(b), to = optional(b.department), position = optional(b.position);
+          if (!ids.length) throw new Error('choose at least one person');
+          const missing = ids.find((i) => !employees(root).some((e) => e.id === i && e.status === 'active'));
+          if (missing) throw new Error(`no active employee ${missing}`);
+          for (const id of ids) movePerson(root, id, { ...(to ? { department: to } : {}), ...(ids.length === 1 && position ? { position } : {}), ...(ids.length === 1 && typeof b.manager === 'string' ? { manager: b.manager } : {}) }, by);
+          return { said: ids.length === 1 ? `${ids[0]} is saved.` : `${ids.length} people moved.` };
         },
       },
       // Only reads GitHub; what it replaces is this workspace's copy of the teams.
@@ -100,6 +150,25 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
           const s = fetchSnapshot(org, api);
           importSnapshot(root, s);
           return { said: `${s.teams.length} ${s.teams.length === 1 ? 'team' : 'teams'} read from ${org}.` };
+        },
+      },
+      // Reads the organization, adds the members who are not here yet and onboards those whose teams are known.
+      'people-sync': {
+        confirm: true,
+        run: (b) => {
+          const org = text(b.org, 'the GitHub organization');
+          const r = syncOrg(root, org, actor(b).id, { department: text(b.department, 'a department'), position: text(b.position, 'a position'), authority: text(b.authority, 'an authority') as Profile }, api, seam);
+          return { said: syncLine(r) };
+        },
+      },
+      // Someone not in the organization yet: GitHub emails the invitation with the teams chosen.
+      'people-invite': {
+        confirm: true,
+        run: (b) => {
+          const snap = snapshot(root);
+          const org = optional(b.org) ?? snap?.org ?? text(b.org, 'the GitHub organization');
+          const teams = Array.isArray(b.teams) ? b.teams.map(String) : [];
+          return { said: inviteByEmail(root, org, text(b.email, 'an email address'), actor(b).id, { department: text(b.department, 'a department'), position: text(b.position, 'a position'), authority: text(b.authority, 'an authority') as Profile }, { teams, repos: lines(b.repos) }, api) };
         },
       },
       // Invites to the organization and grants access on GitHub, so it is confirmed. Run again, it reads each grant back.
@@ -114,13 +183,23 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
           };
         },
       },
+      // Whether one owner is enough to hire, or it takes two people.
+      'hiring-rule': {
+        confirm: true,
+        run: (b) => {
+          const n = text(b.approvals, 'how many people a hire needs');
+          if (n !== '1' && n !== '2') throw new Error('a hire needs 1 or 2 people');
+          setHiringApprovals(root, n === '1' ? 1 : 2, actor(b).id);
+          return { said: n === '1' ? 'Any one company owner may now add people.' : 'A hire now needs two people: one proposes it and another approves it.' };
+        },
+      },
       'decision-propose': {
         run: (b) => {
           const action = text(b.action, 'what kind of decision it is');
           // Read before recording, so a broken company file refuses the proposal instead of failing after it is stored.
           const needs = authorityFor(root, action), artifact = optional(b.artifact);
           const d = propose(root, { title: text(b.title, 'a title'), action, ...(artifact ? { artifact } : {}), sources: lines(b.sources), by: actor(b) });
-          return { said: `${d.id} is proposed. ${needs ? `It needs approval by ${needs.join(' or ')}.` : 'It needs a person to approve it.'}` };
+          return { said: `${d.id} is proposed. ${needs ? `It needs approval by ${needs.map((n) => n.replace(/[_-]/g, ' ')).join(' or ')}.` : 'It needs a person to approve it.'}` };
         },
       },
       // Approving is a company decision with consequences (a hire, an offboarding), so the browser must say it means it.

@@ -78,13 +78,12 @@ export function dispatchAgent(ops: Deps): AgentSeams['agent'] {
       const mine = records.filter((r) => r.task === task && r.ts >= before && r.costUsd !== undefined);
       return mine.length ? mine.reduce((n, r) => n + (r.costUsd ?? 0), 0) : undefined;
     };
-    if (outcome.status === 'done') {
-      const costUsd = await spent();
-      return { code: 0, account: outcome.account, text: outcome.text, ...(outcome.model ? { model: outcome.model } : {}), ...(costUsd === undefined ? {} : { costUsd }) };
-    }
-    if (outcome.status === 'queued' || outcome.status === 'not-queued') return { code: 75, waitUntil: Math.min(...resets), note: tried.length > 1 ? `every route is at its limit (${tried.join(', ')})` : 'every connected account is at its limit' };
+    // What was spent before a limit, an outage or a failure counts against the job's budget too.
+    const costUsd = await spent(), paid = costUsd === undefined ? {} : { costUsd };
+    if (outcome.status === 'done') return { code: 0, account: outcome.account, text: outcome.text, ...(outcome.model ? { model: outcome.model } : {}), ...paid };
+    if (outcome.status === 'queued' || outcome.status === 'not-queued') return { code: 75, ...paid, waitUntil: Math.min(...resets), note: tried.length > 1 ? `every route is at its limit (${tried.join(', ')})` : 'every connected account is at its limit' };
     // The network or the provider being unreachable is not the job's failure: wait and continue, a bounded number of times.
-    if (outcome.decisions.some((x) => / stopped: network/.test(x)) || (outcome.report ?? describeFailure({ text: outcome.reason, exitCode: 1, where: 'agent run' })).category === 'network') return { code: 75, waitUntil: (ops.now ?? Date.now)() + OUTAGE_RETRY_MS, note: 'the network or the provider could not be reached' };
-    return { code: 1, note: outcome.reason };
+    if (outcome.decisions.some((x) => / stopped: network/.test(x)) || (outcome.report ?? describeFailure({ text: outcome.reason, exitCode: 1, where: 'agent run' })).category === 'network') return { code: 75, ...paid, waitUntil: (ops.now ?? Date.now)() + OUTAGE_RETRY_MS, note: 'the network or the provider could not be reached' };
+    return { code: 1, ...paid, note: outcome.reason };
   });
 }

@@ -99,7 +99,7 @@ export function PostDetail({ post, company, onChanged }: { post: PostView; compa
         {post.problems.length ? <ul className="grid gap-1 text-sm text-destructive">{post.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
       </div>
       <div className="grid gap-6 p-5 sm:p-6">
-        {post.variants.length ? <ul aria-label="What each account gets" className="grid gap-4 xl:grid-cols-2">{post.variants.map((v) => {
+        {post.variants.length ? <ul aria-label="What each account gets" className="grid gap-4 @5xl:grid-cols-2">{post.variants.map((v) => {
           const r = post.results.find((x) => x.account === v.account);
           return (
             <li key={v.account} className="grid content-start gap-3 rounded-xl border p-4">

@@ -8,12 +8,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseCadence } from '../schedule/schedule.ts';
+import { companyHome } from '../company/home.ts';
+import { hasObjectives, objectiveTitles, setObjectives } from '../company/objectives.ts';
+import { writeJsonAtomic } from '../state.ts';
 
 /** What a role can read. Local sources need no connection; the others are connected per workspace. */
 export const SOURCES = ['repository', 'docs', 'work-map', 'company-records', 'ci', 'pull-requests', 'issues', 'releases', 'dependency-alerts', 'calendar', 'drive', 'messages'] as const;
 export const LOCAL_SOURCES: readonly string[] = ['repository', 'docs', 'work-map', 'company-records'];
 /** What a role can produce. The Inbox is always there; the others write to a connected tool. */
-export const OUTPUTS = ['inbox', 'github-issue', 'repo-doc', 'drive-doc', 'message', 'qa-script'] as const;
+export const OUTPUTS = ['inbox', 'github-issue', 'repo-doc', 'drive-doc', 'message', 'qa-script', 'agent-rework'] as const;
 export const EVENTS = ['ci-failed', 'release-published', 'issue-labelled', 'date'] as const;
 export const AUTONOMY = ['report', 'propose', 'act'] as const;
 export const MODELS = ['small', 'medium', 'large'] as const;
@@ -200,7 +203,7 @@ export interface RoleSettings {
   /** What each runner has connected for itself, by runner name. A role moves to a runner only if it has the role's connections. */
   runners?: Record<string, string[]>;
   issues?: Record<string, { headings: string[]; type?: string; labels?: string[]; milestone?: number }>;
-  /** What the company is working toward, in the person's words: the CPO and CEO roles read them. */
+  /** What the company is working toward: the active objectives of the company record, in rank order. The file holds none. */
   objectives?: string[];
   /** The spending sheet the CFO role reads: a CSV of month (YYYY-MM) and amount in the repository, and the monthly budget. */
   finance?: { file: string; monthBudget: number };
@@ -216,10 +219,27 @@ export interface RoleSettings {
 export const settingsFile = (root: string): string => join(root, '.onecrew', 'roles.json');
 
 export function readSettings(root: string): RoleSettings {
-  const f = settingsFile(root);
-  if (!existsSync(f)) return { connections: [], enabled: [] };
-  const v = JSON.parse(readFileSync(f, 'utf8')) as Partial<RoleSettings>;
+  const at = (f: string): Partial<RoleSettings> => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) as Partial<RoleSettings> : {});
+  const v = at(settingsFile(root)), os = companyHome(root);
+  const company = os === root ? {} : at(settingsFile(os));
+  for (const k of ['objectives', 'finance'] as const) if (company[k] !== undefined) Object.assign(v, { [k]: company[k] });
+  // The company record is the one place; a list an earlier version kept in this file counts until the next save moves it.
+  if (hasObjectives(root)) v.objectives = objectiveTitles(root);
   return { ...v, connections: v.connections ?? [], enabled: v.enabled ?? [] };
+}
+
+/** Saves the settings. What the company works toward and spends is the company's, so it goes to the company repository when there is one. */
+export function writeSettings(root: string, s: RoleSettings): void {
+  const os = companyHome(root), { objectives, finance, ...own } = s;
+  if (objectives !== undefined) setObjectives(root, objectives);
+  if (os === root) { writeJsonAtomic(settingsFile(root), { ...own, ...(finance !== undefined ? { finance } : {}) }); return; }
+  if (objectives !== undefined || finance !== undefined) {
+    const f = settingsFile(os), before = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) as object : {};
+    const { objectives: _, ...rest } = before as Partial<RoleSettings>;
+    const after = { ...(objectives !== undefined ? rest : before), ...(finance !== undefined ? { finance } : {}) };
+    if (JSON.stringify(after) !== JSON.stringify(before)) writeJsonAtomic(f, after);
+  }
+  writeJsonAtomic(settingsFile(root), own);
 }
 
 /** Why a pack cannot run here: a source or output it declares that this workspace has not connected. */

@@ -1,7 +1,7 @@
 /** `onecrew company scope ...`: the company, department, product and project tree (ADR 0012). */
 import { addRepo, addUnit, answer, CAP_KEYS, CAPS, chain, unitOf, type Cap, currentScope, effectivePolicy, KINDS, scopeChoices, scopeView, setCurrentScope, setPolicy, tree, validate, workspaceScopes, type Kind, type Tree } from './scopes.ts';
 import { applyImport, planImport } from './scopes-import.ts';
-import { actingEmployee, hasRegistry, verified } from './people.ts';
+import { actingEmployee, hasRegistry, deciding } from './people.ts';
 
 /**
  * Who may change what people may reach in a scope: a company owner or system administrator anywhere, or the lead of the
@@ -10,7 +10,7 @@ import { actingEmployee, hasRegistry, verified } from './people.ts';
 function mayChangeAccess(root: string, scope: string, as: string | undefined, key: string, to: Cap | null): void {
   if (!hasRegistry(root)) throw new Error('refused: access limits are about people, and no employee registry exists (onecrew company people add)');
   if (!as) throw new Error('refused: changing what people may reach needs --as <your id>');
-  const who = verified(root, as)!;
+  const who = deciding(root, as);
   if (who.authority === 'company_owner' || who.authority === 'system_administrator') return;
   const t = tree(root);
   const leads = chain(t, scope).some((s) => s !== 'company' && unitOf(t, s)?.lead === who.employee.id);

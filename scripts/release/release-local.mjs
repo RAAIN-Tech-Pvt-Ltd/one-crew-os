@@ -73,6 +73,8 @@ if (!opt.skipTests) {
 
 // 3. Build every package (checks the tag against the version).
 run(process.execPath, [join(ROOT, 'scripts', 'release', 'build-packages.mjs'), '--tag', tag]);
+// The downloads that bring their own Node.js: every system's for a release, this one's for a dry run.
+run(process.execPath, [join(ROOT, 'scripts', 'release', 'build-bundle.mjs'), ...(opt.push ? ['--all'] : [])]);
 
 // 4. Public repository: clone or update with your own credentials, then sync.
 const url = `https://github.com/${manifest.publicRepo}.git`;

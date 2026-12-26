@@ -57,6 +57,8 @@ export function recordsFromOtlpLogs(payload: unknown, context: { account?: strin
 /** A loopback-only receiver. `sink` stores the records; the server answers every request quickly and bounds bodies. */
 export function startOtelReceiver(port: number, sink: (records: UsageRecord[]) => Promise<unknown>, context: { account?: string; project?: string; user?: string } = {}): Promise<Server> {
   const server = createServer((req, res) => {
+    // A page in a browser always names its origin; an agent never does.
+    if (req.headers.origin !== undefined) { res.writeHead(403).end(); return; }
     if (req.method !== 'POST') { res.writeHead(405).end(); return; }
     const chunks: Buffer[] = [];
     let size = 0;

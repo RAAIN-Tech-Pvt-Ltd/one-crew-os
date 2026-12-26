@@ -5,6 +5,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 :root {
+  color-scheme: light;
   --background: oklch(0.985 0.002 247);
   --foreground: oklch(0.21 0.02 255);
   --card: oklch(1 0 0);
@@ -30,6 +31,7 @@
   --radius: 0.6rem;
 }
 [data-theme=dark] {
+  color-scheme: dark;
   --background: oklch(0.16 0.01 255);
   --foreground: oklch(0.95 0.005 247);
   --card: oklch(0.2 0.012 255);
@@ -94,3 +96,30 @@
 
 /* The terminal drawer keeps the terminal's own dark colours in both themes. */
 .xterm { padding: 6px 0 0 10px; height: 100%; }
+
+/* The panel beside a page slides in, unless the person asked for less motion. */
+@keyframes slide-in { from { opacity: 0; transform: translateX(1.5rem); } }
+.slide-in { animation: slide-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .slide-in { animation: none; } }
+
+/* What an agent wrote (components/Markdown.tsx). */
+.prose-agent { display: grid; gap: 0.75rem; min-width: 0; font-size: 0.875rem; line-height: 1.6; overflow-wrap: anywhere; }
+.prose-agent > * { min-width: 0; }
+.prose-agent :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; margin-top: 0.35rem; }
+.prose-agent h1 { font-size: 1.125rem; }
+.prose-agent h2 { font-size: 1rem; }
+.prose-agent :is(ul, ol) { display: grid; gap: 0.3rem; padding-left: 1.35rem; }
+.prose-agent ul { list-style: disc; }
+.prose-agent ol { list-style: decimal; }
+.prose-agent ul:has(> li > input) { list-style: none; padding-left: 0.25rem; }
+.prose-agent li > :is(ul, ol) { margin-top: 0.3rem; }
+.prose-agent li::marker { color: var(--muted-foreground); }
+.prose-agent a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.prose-agent blockquote { border-left: 3px solid var(--border); padding-left: 0.85rem; color: var(--muted-foreground); }
+.prose-agent hr { border-color: var(--border); }
+.prose-agent :not(pre) > code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.85em; background: var(--muted); border-radius: 0.3rem; padding: 0.1rem 0.3rem; }
+.prose-agent pre { overflow-x: auto; padding: 0.75rem; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78rem; line-height: 1.55; overflow-wrap: normal; }
+.prose-agent table { width: 100%; font-size: 0.8125rem; overflow-wrap: normal; }
+.prose-agent th { text-align: left; font-weight: 600; background: var(--muted); }
+.prose-agent :is(th, td) { padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: top; min-width: 6rem; }
+.prose-agent tr:last-child td { border-bottom: 0; }

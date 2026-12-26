@@ -4,12 +4,12 @@
  * names the environment variable, or the name in the secret store, that holds each secret, never the secret.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { CHANNELS, type Channel } from '../company/people.ts';
 import { writeJsonAtomic } from '../state.ts';
 import { slackText } from './channels.ts';
 import { GRAPH_VERSION } from './chat.ts';
 import { redact } from './sync-io.ts';
+import { companyFile } from '../company/home.ts';
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export const SECRET_ENV = /^[A-Z][A-Z0-9_]{2,60}$/;
@@ -35,7 +35,7 @@ const FIELDS: Record<Channel, { needs: Field[]; may: Field[] }> = {
 };
 export type ChatServices = Partial<Record<Channel, ChatService>>;
 
-export const servicesFile = (root: string): string => join(root, '.onecrew', 'chat.json');
+export const servicesFile = (root: string): string => companyFile(root, '.onecrew', 'chat.json');
 
 function problems(services: unknown): string[] {
   if (typeof services !== 'object' || services === null || Array.isArray(services)) return ['services names chat services'];

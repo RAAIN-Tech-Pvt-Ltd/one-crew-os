@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NO_FLOW, parseFlow, type Flow } from './flow.ts';
 
 export interface QaProject {
   /** Where the running app answers, such as http://localhost:3000. */
@@ -21,6 +22,8 @@ export interface QaProject {
   mask: string[];
   android?: { app: string; apk?: string; build?: string };
   ios?: { app: string; path?: string; build?: string };
+  /** How a pull request's version is reached: its own copy started here, or the preview it was deployed to. */
+  pulls?: { install?: string; start?: string; preview?: string };
   environments: Record<string, QaEnvironment>;
   /** The environment the run goes to, when it is not this computer. */
   on?: string;
@@ -33,7 +36,7 @@ export interface QaEnvironment extends Partial<Pick<QaProject, 'health' | 'accou
   /** The tag of the cases that may run there. Needed where real users are, so no case that changes their data runs by mistake. */
   only?: string;
 }
-export interface QaSettings { version: 1; /** How many cases run at once on this computer. */ concurrency: number; projects: Record<string, QaProject> }
+export interface QaSettings { version: 1; /** How many cases run at once on this computer. */ concurrency: number; projects: Record<string, QaProject>; /** What follows a test of a pull request. */ flow?: Flow }
 
 export const DEFAULT_CONCURRENCY = 2;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{1,80}$/;
@@ -45,7 +48,7 @@ export function originOf(url: string): string {
   return new URL(url).origin;
 }
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const FIELDS = ['url', 'allowedOrigins', 'health', 'timeoutSec', 'accounts', 'data', 'mask', 'android', 'ios', 'environments'];
+const FIELDS = ['url', 'allowedOrigins', 'health', 'timeoutSec', 'accounts', 'data', 'mask', 'android', 'ios', 'pulls', 'environments'];
 const ENV_FIELDS = ['url', 'allowedOrigins', 'health', 'accounts', 'data', 'android', 'ios', 'only'];
 export const ENVIRONMENT_NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
 /** A place where real people are. */
@@ -61,7 +64,7 @@ export function qaSettings(root: string): QaSettings {
 
 export function parseQaSettings(raw: Record<string, unknown>): QaSettings {
   const wrong: string[] = [], projects: Record<string, QaProject> = {};
-  for (const k of Object.keys(raw)) if (!['version', 'concurrency', 'projects'].includes(k)) wrong.push(`unknown field '${k}'`);
+  for (const k of Object.keys(raw)) if (!['version', 'concurrency', 'projects', 'flow'].includes(k)) wrong.push(`unknown field '${k}'`);
   if (raw.version !== 1) wrong.push('version must be 1');
   if (raw.concurrency !== undefined && !(Number.isInteger(raw.concurrency) && (raw.concurrency as number) >= 1 && (raw.concurrency as number) <= 16)) wrong.push('concurrency is a whole number from 1 to 16');
   if (raw.projects !== undefined && !isMap(raw.projects)) wrong.push('projects names each project');
@@ -91,6 +94,12 @@ export function parseQaSettings(raw: Record<string, unknown>): QaSettings {
   for (const [name, v] of Object.entries(isMap(raw.projects) ? raw.projects : {})) {
     const at = `projects.${name}`;
     if (!isMap(v)) { wrong.push(`${at} must hold its fields`); continue; }
+    if (v.pulls !== undefined) {
+      const how = isMap(v.pulls) ? v.pulls : {};
+      if (!isMap(v.pulls) || Object.entries(how).some(([k, x]) => !['install', 'start', 'preview'].includes(k) || typeof x !== 'string' || !x.trim())) wrong.push(`${at}.pulls names how a pull request is reached: "start" and "install" are commands, "preview" is an address`);
+      // `*` stands for a part of a host name, never for all of it.
+      else if (typeof how.preview === 'string' && !/^https:\/\/[\w{}*-]+(\.[\w{}*-]+)*\.[a-z][a-z0-9-]*\.[a-z]{2,}(:\d+)?(\/[\w{}./-]*)?$/i.test(how.preview)) wrong.push(`${at}.pulls.preview is an https address such as https://shop-*.vercel.app or https://pr-{pr}.example.com`);
+    }
     const { url, origins } = reach(at, v, FIELDS, false), environments: Record<string, QaEnvironment> = {};
     if (v.environments !== undefined && !isMap(v.environments)) wrong.push(`${at}.environments names each one`);
     for (const [env, e] of Object.entries(isMap(v.environments) ? v.environments : {})) {
@@ -107,12 +116,15 @@ export function parseQaSettings(raw: Record<string, unknown>): QaSettings {
     projects[name] = {
       ...(url ? { url } : {}), allowedOrigins: origins, environments, ...(v.health !== undefined ? { health: String(v.health) } : {}), timeoutSec: typeof v.timeoutSec === 'number' ? v.timeoutSec : 120,
       accounts: (v.accounts ?? {}) as QaProject['accounts'], data: (v.data ?? {}) as QaProject['data'], mask: (v.mask ?? []) as string[],
-      ...(v.android ? { android: v.android as QaProject['android'] & object } : {}), ...(v.ios ? { ios: v.ios as QaProject['ios'] & object } : {}),
+      ...(isMap(v.pulls) ? { pulls: v.pulls as QaProject['pulls'] & object } : {}), ...(v.android ? { android: v.android as QaProject['android'] & object } : {}), ...(v.ios ? { ios: v.ios as QaProject['ios'] & object } : {}),
     };
   }
+  const { flow, wrong: bad } = parseFlow(raw.flow);
+  wrong.push(...bad);
   if (wrong.length) throw new Error(`refused: .onecrew/qa.json: ${wrong.join('; ')}`);
-  return { version: 1, concurrency: (raw.concurrency as number | undefined) ?? DEFAULT_CONCURRENCY, projects };
+  return { version: 1, concurrency: (raw.concurrency as number | undefined) ?? DEFAULT_CONCURRENCY, projects, ...(raw.flow !== undefined ? { flow } : {}) };
 }
+export const flowOf = (s: QaSettings): Flow => s.flow ?? NO_FLOW;
 
 /** Every environment a project names, once each. */
 export const environmentsOf = (s: QaSettings): string[] => [...new Set(Object.values(s.projects).flatMap((p) => Object.keys(p.environments)))];

@@ -5,14 +5,26 @@
 #   pinned: curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/vX.Y.Z/install.sh | ONECREW_VERSION=X.Y.Z sh
 # ONECREW_DIR=...         where the product is kept (default: ~/.local/share/onecrew/one-crew-os)
 # ONECREW_REPO=...        another place to clone from (a mirror, or a local folder)
-# ONECREW_DOWNLOAD_BASE=...  install the self-contained artifact (its own Node runtime) from this URL or folder instead.
-#   The folder holds SHA256SUMS and onecrew-<version>-<os>-<cpu>.tar.gz. ONECREW_BIN=... is where the command is linked
-#   (default ~/.local/bin). Run with --uninstall to remove it. Needs no Node.js and no git.
+# Without Node.js 24, npm or git here, it installs the download that brings its own Node.js instead, from the same release.
+# ONECREW_BUNDLE=1        that download also where Node.js is installed. ONECREW_BIN=... is where its command is linked
+#   (default ~/.local/bin). Run with --uninstall to remove it.
+# ONECREW_DOWNLOAD_BASE=...  another URL or folder for it, with SHA256SUMS and onecrew-<version>-<os>-<cpu>.tar.gz
 # It never calls sudo and changes no system setting. Run it again to update, or with another version to move to it.
 set -eu
 
+public=RAAIN-Tech-Pvt-Ltd/one-crew-os
+
+# What a copy of the source needs and this computer does not have; nothing when it has everything.
+lacking() {
+  command -v git >/dev/null 2>&1 || { echo git; return; }
+  command -v node >/dev/null 2>&1 || { echo 'Node.js 24'; return; }
+  major=$(node --version | sed 's/^v//; s/\..*//')
+  [ "$major" -ge 24 ] || { echo "Node.js 24 (this is $(node --version))"; return; }
+  command -v npm >/dev/null 2>&1 || echo npm
+}
+
 main() {
-  source="${ONECREW_REPO:-https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os.git}"
+  source="${ONECREW_REPO:-https://github.com/$public.git}"
   dir="${ONECREW_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/onecrew/one-crew-os}"
 
   echo 'Installing OneCrew OS (for your user; no sudo)'
@@ -67,6 +79,15 @@ sha256_of() {
   else shasum -a 256 "$1" | cut -d ' ' -f 1; fi
 }
 
+# The download of a release: the version asked for, else the newest, which is what the main branch holds.
+release_base() {
+  if [ -z "${ONECREW_VERSION:-}" ]; then
+    ONECREW_VERSION=$(curl -fsSL "https://raw.githubusercontent.com/$public/main/package.json" | sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' | head -1) || true
+    [ -n "$ONECREW_VERSION" ] || fail 'the newest version could not be read from GitHub. Check the connection and run this again.'
+  fi
+  ONECREW_DOWNLOAD_BASE="https://github.com/$public/releases/download/v${ONECREW_VERSION#v}"
+}
+
 # The self-contained artifact: verified before anything is unpacked, kept in one folder plus one link.
 bundle_install() {
   root="${ONECREW_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/onecrew/bundle}"
@@ -91,7 +112,7 @@ bundle_install() {
   fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
   pattern="  onecrew-${version:-[0-9][^ ]*}-$plat\.tar\.gz\$"
   line=$(grep -E "$pattern" "$tmp/SHA256SUMS" | tail -1 || true)
-  [ -n "$line" ] || fail "no artifact for $plat${version:+ version $version} is listed in $base/SHA256SUMS."
+  [ -n "$line" ] || fail "no artifact for $plat${version:+ version $version} is listed in $base/SHA256SUMS. With Node.js 24 and git installed, run this again."
   want="${line%% *}"
   name="${line##* }"
   fetch "$base/$name" "$tmp/$name"
@@ -110,6 +131,7 @@ bundle_install() {
   echo "Installed $ver. The Node.js it runs on is bundled with it, as a separate file."
   "$bin/onecrew" --version
   case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to run: onecrew" ;; esac
+  echo "Next, in your project's folder: onecrew setup"
 }
 
 fail() {
@@ -118,4 +140,13 @@ fail() {
 }
 
 # Wrapped in a function so a half-downloaded script runs nothing.
-if [ -n "${ONECREW_DOWNLOAD_BASE:-}" ] || [ "${1:-}" = "--uninstall" ]; then bundle_install "$@"; else main "$@"; fi
+if [ -n "${ONECREW_DOWNLOAD_BASE:-}" ] || [ "${1:-}" = "--uninstall" ]; then
+  bundle_install "$@"
+else
+  need=$(lacking)
+  if [ "${ONECREW_BUNDLE:-}" = 1 ] || { [ -n "$need" ] && [ -z "${ONECREW_REPO:-}" ]; }; then
+    [ -z "$need" ] || echo "This computer has no $need, so OneCrew OS is installed with its own Node.js."
+    release_base
+    bundle_install "$@"
+  else main "$@"; fi
+fi

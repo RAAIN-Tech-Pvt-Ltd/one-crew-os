@@ -11,12 +11,15 @@ export interface FooterPlace {
   /** The open screen has parts (sub-tabs) of its own. */
   parts: boolean;
   git: boolean;
+  /** The open screen lists things: the arrows choose one, and its row of keys is drawn above. */
+  list?: boolean;
 }
 
 const join = (...bits: string[]): string => bits.filter(Boolean).join('  ·  ');
 
 export function footerLine(s: Pick<StatusView, 'projects' | 'entries'>, place: FooterPlace): string {
   const { open } = place;
+  if (place.list) return join('↑ ↓ choose', '/ finds', '? every key', 'Esc goes back');
   if (place.parts) return join('Click a part, or Alt+← and Alt+→', 'type its command to run it again', 'Esc goes back');
   if (place.git) return join('Type git status, commit, pull, push or pr', 'Esc goes back');
   const project = open ? s.projects.find((p) => p.name === open) : undefined;

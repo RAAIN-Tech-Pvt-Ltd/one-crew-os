@@ -5,8 +5,8 @@
  * confirmation, and the default is to show what would change.
  */
 import { spawnSync } from 'node:child_process';
-import { readJson, writeJsonAtomic } from '../state.ts';
-import { join } from 'node:path';
+import { readRecord, writeJsonAtomic } from '../state.ts';
+import { companyRecord } from './home.ts';
 
 export type RepoRole = 'source' | 'documentation' | 'restricted' | 'unknown';
 export interface RepoInfo { id: number; fullName: string; private: boolean; archived?: boolean; description?: string; topics?: string[]; readme?: string; teams?: string[] }
@@ -64,8 +64,8 @@ export const ghSource: RepoSource = {
 
 export interface Link { unit: string; repoId: number; role: RepoRole; confirmedBy: string; at: string }
 interface State { version: 1; org?: string; discoveredAt?: string; repos: RepoInfo[]; links: Link[] }
-const file = (root: string): string => join(root, '.onecrew', 'company', 'repositories.json');
-const read = (root: string): State => readJson<State>(file(root), { version: 1, repos: [], links: [] });
+const file = (root: string): string => companyRecord(root, 'repositories.json');
+const read = (root: string): State => readRecord<State>(file(root), { version: 1, repos: [], links: [] });
 
 export const inventory = (root: string): RepoInfo[] => read(root).repos;
 export const links = (root: string): Link[] => read(root).links;

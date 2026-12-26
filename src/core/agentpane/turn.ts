@@ -126,7 +126,7 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
   keep({ back: undefined, title: session.title, at: Date.now(), kind: undefined, kinds: [...(session.kinds ?? []), decided.kind].slice(-2), ...(session.model ? {} : { routed: { ...(routed.model ? { model: routed.model } : {}), ...(routed.effort && !session.effort ? { effort: routed.effort } : {}) } }), ...(shared ? { told: { ...shared.told, ...mine?.told } } : {}) });
 
   const runs = new RunStore(root, dataHome(env));
-  const run = runs.create({ session: id, provider: session.provider, account, ...(routed.model ? { model: routed.model } : {}), request, decided, pid: process.pid, ...(mine?.sent.length ? { rules: mine.sent } : {}) });
+  const run = runs.create({ session: id, provider: session.provider, account, ...(routed.model ? { model: routed.model } : {}), dir: session.dir ?? root, request, decided, pid: process.pid, ...(mine?.sent.length ? { rules: mine.sent } : {}) });
   const { runToolCalls, warnPercent } = accounts.settings().budgets;
   const rec = new RunRecorder(runs, run.id, (t) => say([t]), { ...(runToolCalls === undefined ? {} : { toolCalls: runToolCalls }), ...(warnPercent === undefined ? {} : { warnPercent }), subagent: (name, model) => subagentRan(session.provider, name, subagents, session.activeModel ?? routed.model, model) });
   rec.start();

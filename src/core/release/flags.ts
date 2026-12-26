@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { git, ReleaseError } from './flow.ts';
 
 export interface Flag {
@@ -19,7 +19,7 @@ export interface Flag {
 export type Flags = Record<string, Flag>;
 
 const file = (root: string): string => join(root, '.onecrew', 'flags.json');
-export const readFlags = (root: string): Flags => readJson<Flags>(file(root), {});
+export const readFlags = (root: string): Flags => readRecord<Flags>(file(root), {});
 
 function write(root: string, flags: Flags): void {
   mkdirSync(join(root, '.onecrew'), { recursive: true });

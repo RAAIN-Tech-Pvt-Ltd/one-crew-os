@@ -6,7 +6,7 @@ import { Button } from './ui/button.tsx';
 import { Card } from './ui/card.tsx';
 import { Skeleton } from './ui/misc.tsx';
 import { cn } from '../lib/utils.ts';
-import type { Loaded } from '../api.ts';
+import { showCompany, type Loaded } from '../api.ts';
 
 export function PageHeader({ title, description, actions, icon: Icon }: { title: string; description?: string; actions?: ReactNode; icon?: LucideIcon }) {
   return (
@@ -61,7 +61,7 @@ export function StatCard({ label, value, hint, tone, icon: Icon }: { label: stri
   );
 }
 
-export const Stats = ({ children }: { children: ReactNode }) => <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">{children}</div>;
+export const Stats = ({ children }: { children: ReactNode }) => <div className="mb-6 grid grid-cols-2 gap-3 @3xl:grid-cols-4">{children}</div>;
 
 /** Runs an action, says what happened, and reloads the page's data. */
 export async function perform(run: () => Promise<{ said?: string; result?: string } | undefined | void>, after?: () => void): Promise<boolean> {
@@ -72,6 +72,9 @@ export async function perform(run: () => Promise<{ said?: string; result?: strin
     return true;
   } catch (e) { toast.error('Not done', { description: (e as Error).message }); return false; }
 }
+
+/** Shows the company server's pages, or this computer's. */
+export const openCompany = (on: boolean, path?: string): void => { showCompany(on, path).catch((e: Error) => toast.error('Not opened', { description: e.message })); };
 
 export const Notice = ({ tone = 'warning', children }: { tone?: 'warning' | 'info'; children: ReactNode }) => (
   <div className={cn('flex items-start gap-2 rounded-lg px-3 py-2 text-sm', tone === 'warning' ? 'bg-warning/10 text-warning' : 'bg-info/10 text-info')}><CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /><div>{children}</div></div>

@@ -5,15 +5,31 @@
 # $env:ONECREW_DIR = 'D:\tools\onecrew'   where the product is kept (default: your local app data)
 # $env:ONECREW_REPO = '...'   another place to clone from (a mirror, or a local folder)
 # It installs for your user, changes no system setting and needs no administrator. Run it again to update, or with another version to move to it.
-# $env:ONECREW_DOWNLOAD_BASE = '...'   install the self-contained artifact (its own Node runtime) from this URL or folder
-#   instead. The folder holds SHA256SUMS and onecrew-<version>-win-<cpu>.tar.gz. $env:ONECREW_BIN is where the command goes
-#   (default: bin inside the install folder). $env:ONECREW_UNINSTALL = '1' removes it. Needs no Node.js and no git.
+# Without Node.js 24, npm or git here, it installs the download that brings its own Node.js instead, from the same release.
+# $env:ONECREW_BUNDLE = '1'   that download also where Node.js is installed. $env:ONECREW_BIN is where its command goes
+#   (default: bin inside the install folder). $env:ONECREW_UNINSTALL = '1' removes it.
+# $env:ONECREW_DOWNLOAD_BASE = '...'   another URL or folder for it, with SHA256SUMS and onecrew-<version>-win-<cpu>.tar.gz
 # No `exit` anywhere: under `iex` that would close your terminal.
 $ErrorActionPreference = 'Stop'
 
 & {
+    $public = 'RAAIN-Tech-Pvt-Ltd/one-crew-os'
+    # What a copy of the source needs and this computer does not have; nothing when it has everything.
+    $need = if (-not (Get-Command git -ErrorAction SilentlyContinue)) { 'git' }
+    elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) { 'Node.js 24' }
+    elseif ([int](((& node --version) -replace '^v', '') -split '\.')[0] -lt 24) { "Node.js 24 (this is $(& node --version))" }
+    elseif (-not (Get-Command npm -ErrorAction SilentlyContinue)) { 'npm' }
+    $download = $env:ONECREW_DOWNLOAD_BASE
+    $wanted = $env:ONECREW_VERSION
+    if (-not $download -and -not $env:ONECREW_UNINSTALL -and ($env:ONECREW_BUNDLE -eq '1' -or ($need -and -not $env:ONECREW_REPO))) {
+        if ($need) { Write-Host "This computer has no $need, so OneCrew OS is installed with its own Node.js." }
+        # The main branch holds the newest release.
+        if (-not $wanted) { $wanted = ((Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$public/main/package.json").Content | ConvertFrom-Json).version }
+        $download = "https://github.com/$public/releases/download/v$($wanted.TrimStart('v'))"
+    }
+
     # The self-contained artifact: verified before anything is unpacked, kept in one folder. PATH is not edited.
-    if ($env:ONECREW_DOWNLOAD_BASE -or $env:ONECREW_UNINSTALL) {
+    if ($download -or $env:ONECREW_UNINSTALL) {
         $root = if ($env:ONECREW_DIR) { $env:ONECREW_DIR } else { Join-Path $env:LOCALAPPDATA 'OneCrew\bundle' }
         $bin = if ($env:ONECREW_BIN) { $env:ONECREW_BIN } else { Join-Path $root 'bin' }
         $shim = Join-Path $bin 'onecrew.cmd'
@@ -23,10 +39,10 @@ $ErrorActionPreference = 'Stop'
             Write-Host "Removed OneCrew OS from $root and its command in $bin."
             return
         }
-        $base = $env:ONECREW_DOWNLOAD_BASE.TrimEnd('/', '\')
+        $base = $download.TrimEnd('/', '\')
         $cpu = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
         $plat = "win-$cpu"
-        $version = if ($env:ONECREW_VERSION) { [regex]::Escape($env:ONECREW_VERSION.TrimStart('v')) } else { '\d[^ ]*' }
+        $version = if ($wanted) { [regex]::Escape($wanted.TrimStart('v')) } else { '\d[^ ]*' }
         $tmp = Join-Path ([IO.Path]::GetTempPath()) "onecrew-install-$([guid]::NewGuid())"
         New-Item -ItemType Directory -Path $tmp | Out-Null
         try {
@@ -40,7 +56,7 @@ $ErrorActionPreference = 'Stop'
             Write-Host "Installing OneCrew OS from $base (for your user; no administrator, no Node.js needed)"
             $sums = & $fetch 'SHA256SUMS'
             $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match "  onecrew-$version-$plat\.tar\.gz$" })[-1]
-            if (-not $line) { throw "No artifact for $plat $($env:ONECREW_VERSION) is listed in $base/SHA256SUMS." }
+            if (-not $line) { throw "No artifact for $plat $wanted is listed in $base/SHA256SUMS. With Node.js 24 and git installed, run this again." }
             $want, $name = $line -split '\s+', 2
             $file = & $fetch $name
             if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $want) { throw "$name does not match its checksum. Nothing was installed." }
@@ -56,11 +72,12 @@ $ErrorActionPreference = 'Stop'
             Write-Host "Installed $ver. The Node.js it runs on is bundled with it, as a separate file."
             & $shim --version
             if (($env:PATH -split ';') -notcontains $bin) { Write-Host "Add $bin to your PATH to run: onecrew" }
+            Write-Host "Next, in your project's folder: onecrew setup"
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         return
     }
 
-    $source = if ($env:ONECREW_REPO) { $env:ONECREW_REPO } else { 'https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os.git' }
+    $source = if ($env:ONECREW_REPO) { $env:ONECREW_REPO } else { "https://github.com/$public.git" }
     $dir = if ($env:ONECREW_DIR) { $env:ONECREW_DIR } else { Join-Path $env:LOCALAPPDATA 'OneCrew\one-crew-os' }
 
     Write-Host 'Installing OneCrew OS (for your user; no administrator needed)'

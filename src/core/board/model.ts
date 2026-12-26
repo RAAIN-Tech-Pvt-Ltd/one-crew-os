@@ -44,10 +44,12 @@ export interface BoardConfig {
   labels: {
     /** Added when a move sends an issue back for rework, and removed when it leaves. */
     rework: string;
+    /** Put on an issue by whoever tested it: it then moves to ready to release. */
+    qaPassed: string;
   };
 }
 
-export const DEFAULT_LABELS = { rework: 'rework' };
+export const DEFAULT_LABELS = { rework: 'rework', qaPassed: 'qa-passed' };
 
 /** The name this project uses for a state, if it uses it at all. */
 export function statusNamed(config: BoardConfig, role: Role): string | undefined {
@@ -96,14 +98,15 @@ export function nextMoves(config: BoardConfig, name: string): { to: string; how:
   const ahead = config.statuses.filter((_, i) => i > rank);
   const out: { to: string; how: string }[] = [];
   const how: Partial<Record<Role, string>> = {
+    inProgress: 'someone starts its work item',
     prReview: 'a pull request is opened ready for review',
     rework: 'a required check fails on the pull request',
     readyForQA: 'checks pass and the review approves, or the pull request merges',
     qa: 'QA starts',
-    readyForStaging: 'QA passes',
+    readyForStaging: 'QA passes, said with the qa-passed label',
     staging: 'the staging deploy succeeds',
     readyForRelease: 'staging is verified',
-    released: 'the release is published',
+    released: 'the release is published: onecrew board release <tag>',
     dropped: 'the issue is closed as not planned',
   };
   for (const s of ahead) {

@@ -160,6 +160,13 @@ function tail(text) {
   return normalize(String(text).slice(-300)) || '(no output)';
 }
 
+/** An issue that lists no criteria is checked against its own sentences: the check file quotes them, word for word. */
+function quoted(issue, spec) {
+  const body = normalize(issue.body ?? '');
+  const gone = spec.criteria.map((c) => normalize(c.criterion)).filter((c) => !body.includes(c));
+  return gone.length ? `the issue lists no criteria, and does not say: ${gone.map((g) => `"${g}"`).join('; ')}` : '';
+}
+
 /**
  * The outcome for one issue. stale: the check file no longer lists the issue's criteria as written. failed: a check
  * failed. person: every machine check passed and at least one criterion is left to a person. passed: everything
@@ -167,7 +174,10 @@ function tail(text) {
  */
 export function outcome(issue, spec, checked) {
   const written = issueCriteria(issue.body);
-  if (!written || !written.length) return { kind: 'stale', reason: 'the issue has no "Acceptance criteria" list to check against' };
+  if (!written || !written.length) {
+    const reason = quoted(issue, spec);
+    return reason ? { kind: 'stale', reason } : judged(checked);
+  }
   const filed = spec.criteria.map((c) => normalize(c.criterion));
   const missing = written.filter((w) => !filed.includes(w));
   const extra = filed.filter((f) => !written.includes(f));
@@ -177,6 +187,10 @@ export function outcome(issue, spec, checked) {
     if (extra.length) parts.push(`no longer on the issue: ${extra.map((e) => `"${e}"`).join('; ')}`);
     return { kind: 'stale', reason: parts.join('. ') };
   }
+  return judged(checked);
+}
+
+function judged(checked) {
   if (checked.some((r) => r.status === 'fail')) return { kind: 'failed' };
   if (checked.some((r) => r.status === 'person')) return { kind: 'person' };
   return { kind: 'passed' };

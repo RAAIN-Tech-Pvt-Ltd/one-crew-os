@@ -10,6 +10,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { shellWords } from './shell-words.ts';
 
 export type Platform = 'win32' | 'posix';
 
@@ -56,8 +57,7 @@ export function buildCommand(file: string, mode: Mode, extra: string[] = [], pla
  * Node refuses to spawn npm.cmd directly on Windows, and the script names come from the user's own package.json.
  */
 export function npmCommand(script: string, extra: string[] = []): Command {
-  const quoted = extra.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : JSON.stringify(a)));
-  const tail = quoted.length ? ` -- ${quoted.join(' ')}` : '';
+  const tail = extra.length ? ` -- ${shellWords(extra)}` : '';
   return { cmd: `npm run ${script}${tail}`, args: [] };
 }
 

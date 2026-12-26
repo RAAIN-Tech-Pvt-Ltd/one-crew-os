@@ -6,9 +6,12 @@
 import { hostname } from 'node:os';
 import { runTask, type Deps } from '../agentops/runner.ts';
 import { READ_ONLY_ARGS } from '../agentops/review.ts';
+import { redact } from '../agentops/failures.ts';
+import { askWithoutTools } from '../chat/agent.ts';
 import { AgentOpsStore } from '../agentops/store.ts';
 import { LedgerStore } from '../ledger/store.ts';
 import { ROLE_TIERS } from '../routing/kinds.ts';
+import { isEnvTemplate } from '../standards/env-files.ts';
 import type { GitHubApi } from './github.ts';
 import type { Pack, RoleSettings, Source } from './pack.ts';
 import type { Fetched } from './prompt.ts';
@@ -25,7 +28,7 @@ interface RunRow { id: number; name?: string; head_branch?: string; head_sha?: s
 const names = (u: User[] | undefined): string => (u ?? []).map((x) => x.login).filter(Boolean).join(', ') || 'nobody';
 
 /** How each source a role may read from GitHub is read: the newest things first, each cut to what a reader needs. */
-const READ: Partial<Record<Source, (api: GitHubApi, repo: string, now: number) => Fetched[]>> = {
+const FROM_API: Partial<Record<Source, (api: GitHubApi, repo: string, now: number) => Fetched[]>> = {
   issues: (api, repo) => (api.call('GET', `repos/${repo}/issues?state=open&sort=updated&per_page=50`) as IssueRow[]).filter((i) => !i.pull_request).map((i) => ({
     source: 'issues', ref: `${repo}#${i.number}`,
     text: `${i.title}\nopened by ${i.user?.login ?? '?'} ${i.created_at ?? ''}, last change ${i.updated_at ?? ''}, assigned to ${names(i.assignees)}, labels ${(i.labels ?? []).map((l) => l.name).join(', ') || 'none'}\n${cut(i.body, 1200)}`,
@@ -50,14 +53,39 @@ const READ: Partial<Record<Source, (api: GitHubApi, repo: string, now: number) =
   })),
 };
 
+/** Files whose text is never fetched for an agent: they are where secrets are kept. */
+const PRIVATE = /(^|\/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx|keystore)|id_[a-z0-9]+|credentials[^/]*|secrets?\.[^/]+)$/i;
+const fileText = (api: GitHubApi, repo: string, path: string): string => {
+  const r = api.call('GET', `repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`) as { content?: string; encoding?: string };
+  return r.encoding === 'base64' && r.content ? Buffer.from(r.content, 'base64').toString('utf8') : '';
+};
+const treeOf = (api: GitHubApi, repo: string): string[] => ((api.call('GET', `repos/${repo}/git/trees/HEAD?recursive=1`) as { tree?: { path: string; type: string }[] }).tree ?? []).filter((t) => t.type === 'blob' && !/(^|\/)(node_modules|vendor|dist|build)\//.test(t.path)).map((t) => t.path);
+
+/** What stands in for the folder when the agent has none: the list of files, the newest changes, and the first documents. */
+const FILES_FROM_API: Partial<Record<Source, (api: GitHubApi, repo: string, now: number) => Fetched[]>> = {
+  repository: (api, repo) => {
+    const files = treeOf(api, repo), commits = (api.call('GET', `repos/${repo}/commits?per_page=5`) as { sha: string }[]).slice(0, 5);
+    return [
+      { source: 'repository', ref: repo, text: `${files.length} files:\n${files.slice(0, 800).join('\n')}${files.length > 800 ? '\n(the rest is not listed)' : ''}` },
+      ...commits.map((x) => {
+        const c = api.call('GET', `repos/${repo}/commits/${x.sha}`) as { commit?: { message?: string; author?: { date?: string } }; author?: User | null; files?: { filename: string; status?: string; patch?: string }[] };
+        return { source: 'repository', ref: `${repo}@${x.sha.slice(0, 9)}`, text: redact(`${cut(c.commit?.message, 600)}\nby ${c.author?.login ?? '?'} ${c.commit?.author?.date ?? ''}\n${(c.files ?? []).filter((f) => !PRIVATE.test(f.filename) || isEnvTemplate(f.filename)).slice(0, 12).map((f) => `${f.status ?? 'changed'} ${f.filename}\n${cut(f.patch, 1500)}`).join('\n')}`) };
+      }),
+    ];
+  },
+  docs: (api, repo) => treeOf(api, repo).filter((f) => /\.mdx?$/i.test(f) && !PRIVATE.test(f)).sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)).slice(0, 8)
+    .map((f) => ({ source: 'docs', ref: `${repo}:${f}`, text: redact(cut(fileText(api, repo, f), 3000)) })),
+};
+
 export interface Gathered { evidence: Fetched[]; /** What the role reads and this run could not fetch, with the reason. */ missing: string[] }
 
 /** Everything the role may read that is not in this folder, fetched with the person's own GitHub sign-in. */
-export function gather(pack: Pick<Pack, 'sources'>, settings: Pick<RoleSettings, 'repositories'>, api: GitHubApi, now: number): Gathered {
+export function gather(pack: Pick<Pack, 'sources'>, settings: Pick<RoleSettings, 'repositories'>, api: GitHubApi, now: number, /** The agent cannot open files, so code and documents are fetched too. */ apart = false): Gathered {
   const out: Gathered = { evidence: [], missing: [] };
+  const READ = apart ? { ...FROM_API, ...FILES_FROM_API } : FROM_API;
   const remote = pack.sources.filter((s) => READ[s]);
   const repos = (settings.repositories ?? []).slice(0, REPOS);
-  if (remote.length && !repos.length) return { evidence: [], missing: [`${remote.join(', ')}: no repository is named; add owner/name under repositories in .onecrew/roles.json`] };
+  if (remote.length && !repos.length) return { evidence: [], missing: [`${remote.join(', ')}: no repository is named; onecrew role repositories <owner/name> names one, as does Set up on the Assistants page`] };
   for (const repo of repos) for (const source of remote) {
     try { out.evidence.push(...READ[source]!(api, repo, now)); } catch (e) { out.missing.push(`${source} of ${repo}: ${(e as Error).message.slice(0, 200)}`); }
   }
@@ -91,3 +119,7 @@ export function askAgent(root: string, home: string, over: Partial<Deps> = {}): 
     throw new Error(r.status === 'failed' ? r.reason : `every account is at its limit until ${new Date(r.until).toISOString().slice(0, 16)}`);
   };
 }
+
+/** On a company server: the same question to an agent with no tools and no folder, so it knows only what was fetched. */
+export const askApartFrom = (root: string, home: string, over: Partial<Deps> = {}): AskAgent => (pack, prompt) =>
+  askWithoutTools(root, home, prompt, { title: pack.title, itemId: `role-${pack.name}`, phase: 'review', signals: { kind: 'review' }, model: ROLE_TIERS[pack.model] }, over);

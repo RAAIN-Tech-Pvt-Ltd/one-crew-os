@@ -1,4 +1,4 @@
-// Test and release: one version from this computer through each environment to people. The same page on a person's own
+// Releases: one version from this computer through each environment to people. The same page on a person's own
 // computer and on the company server, where it shows that person's computer and asks it to do the work.
 import { useEffect, type ReactNode } from 'react';
 import { Bug, CircleCheck, CircleX, ClipboardCheck, ExternalLink, KeyRound, Laptop, LoaderCircle, Pencil, Play, Plus, Rocket, Server, Settings2, ThumbsDown, Trash2, Undo2, Workflow } from 'lucide-react';
@@ -11,7 +11,7 @@ import { NativeSelect } from '../components/ui/input.tsx';
 import { Switch } from '../components/ui/misc.tsx';
 import { EmptyState, Loader, Notice, PageHeader, perform } from '../components/app.tsx';
 import { FormAction, type FormField } from '../components/forms.tsx';
-import { ReleaseStep, type NextStep } from './Engineering.tsx';
+import { NextVersion, ReleaseStep, type NextStep } from './Engineering.tsx';
 
 interface Last { id: string; what: string; state: string; at: number; summary: string; good: boolean }
 interface Place { name: string; approval: boolean; urls: Record<string, string>; deploy?: string; smoke?: string; rollback?: string; tests?: string; only?: string; runs?: string; secrets?: string[]; state?: { what: string; at: string; note?: string }; last?: Last }
@@ -130,7 +130,7 @@ export function PipelinePage() {
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [busy, reload]);
   return (
     <>
-      <PageHeader icon={Workflow} title="Test and release" description="A version on its way from your computer, through each environment, to people."
+      <PageHeader icon={Rocket} title="Releases" description="A version on its way from your computer, through each environment, to people."
         actions={d?.repository && !d.release && d.suggestion ? <FormAction action="release-plan" extra={d.remote ? { computer: d.remote.id } : {}} label="Plan a release" variant="default" icon={Rocket} title="Plan a release" submit="Plan" onDone={reload} description={`${d.suggestion.version} is suggested because ${d.suggestion.why}. Planning publishes nothing.`} fields={[{ name: 'version', label: 'Version', hint: 'patch, minor, major or a number', value: d.suggestion.version, required: true }]} /> : null} />
       <Loader loaded={data}>{(x) => {
         const r = x.remote, extra = r?.id ? { computer: r.id } : {};
@@ -143,18 +143,19 @@ export function PipelinePage() {
             {x.going ? <p role="status" className="flex items-center gap-2 rounded-lg bg-info/10 px-3 py-2 text-sm text-info"><LoaderCircle className="size-4 animate-spin" aria-hidden />Running since {when(x.going.since)}: {x.going.step}</p>
               : x.ended && !x.ended.ok ? <div role="alert" className="grid gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"><p className="font-medium">Did not work: {x.ended.step}</p><pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono text-xs">{x.ended.lines.join('\n')}</pre></div> : null}
             <ol aria-label="Where a version goes" className="flex flex-wrap gap-3">
-              <Stage icon={Laptop} name="Your computer" urls={x.here.urls} last={x.here.last}><RunTests d={x} extra={extra} onDone={reload} /></Stage>
-              {x.places.map((e) => <Stage key={e.name} icon={e.approval ? Rocket : Server} name={e.name} urls={e.urls} last={e.last} badge={e.state ? <Badge variant={STATE[e.state.what]?.tone ?? 'secondary'}>{STATE[e.state.what]?.name ?? e.state.what}</Badge> : x.release ? <Badge variant="secondary">Not there yet</Badge> : null}>{Object.keys(e.urls).length ? <RunTests d={x} on={e.name} only={e.only} extra={extra} onDone={reload} /> : null}</Stage>)}
+              <Stage icon={Laptop} name="Your computer" urls={x.here.urls} last={x.here.last}>{x.cases ? <RunTests d={x} extra={extra} onDone={reload} /> : null}</Stage>
+              {x.places.map((e) => <Stage key={e.name} icon={e.approval ? Rocket : Server} name={e.name} urls={e.urls} last={e.last} badge={e.state ? <Badge variant={STATE[e.state.what]?.tone ?? 'secondary'}>{STATE[e.state.what]?.name ?? e.state.what}</Badge> : x.release ? <Badge variant="secondary">Not there yet</Badge> : null}>{x.cases && Object.keys(e.urls).length ? <RunTests d={x} on={e.name} only={e.only} extra={extra} onDone={reload} /> : null}</Stage>)}
             </ol>
-            <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div className="grid items-start gap-6 @3xl:grid-cols-2">
               {x.release ? <OpenRelease d={x} x={x.release} extra={extra} reload={reload} /> : <Card><EmptyState icon={Rocket} title="No release is open" className="py-10">{x.suggestion?.commits ? `${x.suggestion.commits} commit${x.suggestion.commits === 1 ? '' : 's'} since the last one. Next would be ${x.suggestion.version}.` : 'Nothing new since the last one.'}</EmptyState></Card>}
               <Card><CardHeader><div className="flex items-center gap-2"><Bug className="size-5 text-primary" aria-hidden /><CardTitle>Bugs found by tests</CardTitle></div></CardHeader>
                 <CardContent className="pt-3">{x.bugs.length ? <ul className="divide-y rounded-lg border text-sm">{x.bugs.map((b) => <li key={b.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5"><Badge variant={toneOf(b.severity)} className="capitalize">{b.severity}</Badge><span className="min-w-0 flex-1 break-words">{b.title}</span>{b.filed ? <span className="text-xs text-muted-foreground">Filed as {b.filed}</span> : b.item && can('inbox-approve') ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('inbox-approve', { ...extra, id: b.item, confirm: true }), reload)}>File on GitHub</Button> : null}</li>)}</ul>
-                  : <p className="flex items-center gap-2 text-sm text-muted-foreground"><ClipboardCheck className="size-4" aria-hidden />{x.cases ? 'None is open.' : 'No test cases yet. Write them on the QA page of your computer.'}</p>}</CardContent></Card>
+                  : <p className="flex items-center gap-2 text-sm text-muted-foreground"><ClipboardCheck className="size-4" aria-hidden />{x.cases ? 'None is open.' : `No test cases yet. Write them on the Tests page${onHost ? ' of your computer' : ''}.`}</p>}</CardContent></Card>
               {onHost ? null : <Environments d={x} reload={reload} />}
             </div>
           </div>);
       }}</Loader>
+      {onHost ? null : <NextVersion />}
     </>
   );
 }

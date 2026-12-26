@@ -13,7 +13,7 @@ These come with onecrew. They are free and need no sign-in, except where a row s
 | `verify` | Runs your gates, notices weakened tests, records the evidence and ties your approval to the exact change | `onecrew verify run` |
 | `fleet` | Several agents at once, each in its own worktree and branch, or the same task by several agents side by side | `onecrew fleet run --ready 2` |
 | `budget` | Spending limits that stop an agent when they are reached | `onecrew budget set month 50` |
-| `reports` | A page or PDF of what was done and proven, for a client or a manager. Share links need a onecrew account | `onecrew reports build --out report.html` |
+| `reports` | A page or PDF of what was done and proven, for a client or a manager. It names OneCrew OS only with `--credit`. Share links need a onecrew account | `onecrew reports build --out report.html` |
 | `integrations` | Linear and Jira issues into the work map; evidence to GitHub pull requests and Slack | `onecrew integrations status` |
 | `founder` | Runway and break-even, data room readiness, investor and launch packs, playbooks | `onecrew founder readiness <product>` |
 | `sync` | A repository's work map, handoffs and settings on all your machines, encrypted. Needs a onecrew account | `onecrew sync push` |

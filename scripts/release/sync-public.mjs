@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SECRET_PATTERNS } from '../../src/core/secret-patterns.ts';
 import { isOnlyRelease } from './prepare.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -110,6 +111,21 @@ export function check(files, read, m = manifest) {
   return problems;
 }
 
+/** Shapes that are a key wherever they stand; `password: x` alone is how code reads. Tests make theirs up in words no real key holds. */
+const KEYS = SECRET_PATTERNS.filter(([, what]) => what !== 'a credential assignment').map(([re, what]) => [new RegExp(re.source, 'g'), what]);
+const MADE_UP = /abcdef|secret-value/;
+
+/** The files that hold something shaped like a key, by public path and kind; the text itself is never repeated. */
+export function secretsIn(files, read) {
+  const found = [];
+  for (const [pub, src] of files) {
+    const text = read(pub, src);
+    if (text === null) continue;
+    for (const [re, what] of KEYS) if ([...text.matchAll(re)].some(([hit]) => !MADE_UP.test(hit))) found.push(`${pub}: holds what looks like ${what}`);
+  }
+  return found;
+}
+
 function readText(src) {
   const buf = readFileSync(join(ROOT, src));
   return buf.includes(0) ? null : buf.toString('utf8');
@@ -136,6 +152,7 @@ function main() {
     else console.warn('the web app is not built, so this snapshot is without it (npm run web:build)');
   }
   for (const [pub, src] of built) files.set(pub, src);
+  if (!problems.length) problems.push(...secretsIn(files, (pub, src) => { const bytes = published(pub, src); return bytes.includes(0) ? null : bytes.toString('utf8'); }));
   if (problems.length) {
     console.error(`refusing to sync, ${problems.length} problem(s):\n  ${problems.join('\n  ')}`);
     process.exit(1);

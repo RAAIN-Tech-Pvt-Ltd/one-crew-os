@@ -1,7 +1,7 @@
 /** `onecrew hr leave`: asking for, deciding and listing leave, for the terminal, the browser terminal and agents. */
 import { proveActor } from './signin-rule.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
-import { mayApprove } from './approvers.ts';
+import { mayApprove, waitsFor } from './approvers.ts';
 import { cancelLeave, decideLeave, leavePendingFor, requestLeave, requestsOf, type LeaveRequest } from './leave.ts';
 import { verified } from './people.ts';
 import { withRecords } from './records.ts';
@@ -70,7 +70,7 @@ export function hrCommand(args: string[], root: string, io: Io = {}): Result {
     if (sub === 'request') {
       if (!flags['--from'] || !flags['--to']) return fail(`hr leave request needs --from and --to, e.g. onecrew hr leave request --from 2026-12-24 --to 2026-12-26 --kind annual --as ${me}`);
       const r = run((st) => requestLeave(st, me, { from: flags['--from']!, to: flags['--to']!, kind: flags['--kind'], reason: flags['--reason'] }, now));
-      return { lines: [`asked for ${r.kind} from ${r.from} to ${r.to} (${days(r)}). It waits for your manager or a department lead. Request ${r.id}`], code: 0 };
+      return { lines: [`asked for ${r.kind} from ${r.from} to ${r.to} (${days(r)}). ${waitsFor(root, r.employee, 'leave')}. Request ${r.id}`], code: 0 };
     }
     if (sub === 'approve' || sub === 'reject') {
       if (!target) return fail(`hr leave ${sub} needs a request id; onecrew hr leave pending --as ${me} lists them`);

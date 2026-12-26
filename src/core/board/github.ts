@@ -2,10 +2,35 @@
  * Reads the board and the pull requests through the user's own `gh` login, the way every other GitHub read works here:
  * no token of ours, nothing written. Four calls, each one request, so a reconcile is quick enough to run before a push.
  */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Gh } from '../git/github.ts';
 import { checkState, linkedIssues, type IssueSnapshot, type PullSnapshot, type Snapshot } from './reconcile.ts';
 
 export interface ProjectRef { owner: string; number: number }
+
+/** Who holds each issue's work item, from the work map in this repository. No work map means nobody. */
+export function claimsOf(root: string): Map<number, string> {
+  const read = (path: string): Record<string, unknown> => { try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> : {}; } catch { return {}; } };
+  const dir = read(join(root, '.onecrew', 'standards.json')).workDir;
+  const items = read(join(root, typeof dir === 'string' ? dir : '.todo', 'queue.json')).items as Record<string, { status?: string; key?: string; claim?: { agent?: string } }> | undefined;
+  const out = new Map<number, string>();
+  for (const i of Object.values(items ?? {})) {
+    const n = /#(\d+)$/.exec(i.key ?? '')?.[1];
+    if (n && i.status === 'in-progress' && i.claim) out.set(Number(n), i.claim.agent || 'someone');
+  }
+  return out;
+}
+
+/** GitHub's answers a person can act on, each with the next step on the same line. */
+export const helped = (gh: Gh): Gh => (args, input) => {
+  try { return gh(args, input); } catch (err) {
+    const said = (err as Error).message;
+    const next = /rate limit/i.test(said) ? "GitHub's limit for this hour is used up; see when it resets with: gh api rate_limit"
+      : /required scopes|INSUFFICIENT_SCOPES|read:project|resource not accessible/i.test(said) ? 'your GitHub sign-in may not use projects; allow it with: gh auth refresh -s project' : '';
+    throw next ? new Error(`${next} (${said.split('\n')[0]})`) : err;
+  }
+};
 export interface BoardRead {
   snapshot: Snapshot;
   /** The Status options the project has, in the project's own order. */

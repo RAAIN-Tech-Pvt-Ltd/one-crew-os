@@ -9,6 +9,7 @@ import { runSetup } from '../src/core/setup.ts';
 import { dataHome } from '../src/core/paths.ts';
 import { wrapLine } from '../src/ui/screen-text.ts';
 import { preferred } from '../src/core/routing/policy.ts';
+import { AgentOpsStore } from '../src/core/agentops/store.ts';
 import { readPlan } from '../src/core/storage/plan.ts';
 import { addEmployee } from '../src/core/company/people.ts';
 import { timeCommand } from '../src/core/company/time-cli.ts';
@@ -174,6 +175,26 @@ test('a models preset chosen in setup is saved and is what the router uses', asy
     const answers: Record<string, string> = { 'agent-provider': '1', 'models-claude': '1' };
     await runSetup({ say: () => undefined, ask: async (_q, key) => answers[key] ?? '' }, { cwd: root, yes: true, preset: { standards: 'skip' } });
     assert.deepEqual(preferred('plan', join(dataHome(), 'agentops'), root), { routes: [{ provider: 'claude', model: 'heavy', effort: 'high' }], source: 'yours', key: 'plan' });
+  } finally { if (previous === undefined) delete process.env.ONECREW_HOME; else process.env.ONECREW_HOME = previous; }
+});
+
+test('setup asks which free models may take over only where OpenCode is there, and saves the answer', async () => {
+  const previous = process.env.ONECREW_HOME;
+  process.env.ONECREW_HOME = mkdtempSync(join(tmpdir(), 'onecrew-screens-home-'));
+  try {
+    const go = async (here: boolean, free: string): Promise<string[]> => {
+      const root = ownFolder();
+      execFileSync('git', ['-C', root, 'init', '-q', '-b', 'main']);
+      const asked: string[] = [], answers: Record<string, string> = { 'agent-provider': '1', 'free-models': free };
+      await runSetup({ say: () => undefined, ask: async (_q, key) => { asked.push(key); return answers[key] ?? ''; }, openCode: async () => here }, { cwd: root, yes: true, preset: { standards: 'skip' } });
+      return asked;
+    };
+    assert.ok(!(await go(false, '2')).includes('free-models'));
+    assert.equal(new AgentOpsStore().settings().freeModels, undefined, 'nothing was asked, so nothing is saved');
+    assert.ok((await go(true, '')).includes('free-models'));
+    assert.equal(new AgentOpsStore().settings().freeModels?.filter, 'eu-us', 'the careful answer is the one Enter gives');
+    await go(true, '2');
+    assert.equal(new AgentOpsStore().settings().freeModels?.filter, 'all');
   } finally { if (previous === undefined) delete process.env.ONECREW_HOME; else process.env.ONECREW_HOME = previous; }
 });
 
@@ -353,6 +374,10 @@ test('setup offers to map the GitHub project board onto statuses the project has
   assert.deepEqual(mapping.statuses, [{ role: 'inProgress', name: 'In Progress' }, { role: 'prReview', name: 'PR Review' }]);
   assert.match(saved.text, /Saved \.onecrew[\\/]board\.json[\s\S]*onecrew board doctor +check the board can be moved/);
   assert.ok(saved.calls.every((c) => c.startsWith('project field-list')), 'setup only reads the project');
+
+  const template = await run({ 'board-project': 'solo' });
+  assert.match(template.text, /a new project ".+" for acme, with:[\s\S]*statuses: Next, Doing, Done/);
+  assert.equal(template.calls.length, 0, 'a template is shown, and made only on a yes');
 
   const wrong = await run({ 'board-project': 'acme' });
   assert.match(wrong.text, /--project takes <owner>\/<number>[\s\S]*Nothing was saved/);

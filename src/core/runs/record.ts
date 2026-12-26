@@ -1,6 +1,7 @@
 /** Turns what a provider turn reports into run records; one place decides which tool means which phase. */
 import type { PaneEvent } from '../agentpane/adapters.ts';
 import { isFinal, type RunState, type RunStore } from './store.ts';
+import { shareRuns } from './team.ts';
 
 const READ = /^(read|grep|glob|ls|notebookread|websearch|webfetch|search|find|list|view|open)/i;
 const WRITE = /^(edit|write|multiedit|notebookedit|apply_patch|patch|create|replace)/i;
@@ -94,6 +95,7 @@ export class RunRecorder {
     this.guard(() => {
       if (this.stopped) this.store.note(this.id, 'error', { text: this.stopped });
       this.store.finish(this.id, ok && !this.stopped, this.report, this.blocked);
+      shareRuns(this.store.root, this.store);
     });
   }
 

@@ -84,3 +84,13 @@ test('the security reviewer flags an auditor with admin or maintain access, as i
   assert.match(out, /ava \(auditor\) has maintain on acme\/books through ops/);
   assert.doesNotMatch(out, /dana \(company_owner\) has/);
 });
+
+test('ignoring an item rejects it with a stated reason, so no one has to write one', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'crew-ignore-'));
+  const w: Where = { root };
+  const st = storeAt(w);
+  const pack = { name: 'qa', outputs: ['inbox'] as Pack['outputs'], autonomy: { inbox: 'act' } as Pack['autonomy'], runner: 'builtin:x', reportsTo: [] as string[] };
+  recordRun(st, pack, { findings: [{ subject: 's', kind: 'k', title: 't', severity: 'info', evidence: [{ source: 'repository', ref: 'a:1' }] }] }, { roles: ['qa'], now: 1 });
+  await answerItem(w, st.items()[0]!.id, 'ignore', { now: 2 });
+  assert.match(JSON.stringify(storeAt(w).items()[0]), /ignored: nothing to do about it now/);
+});

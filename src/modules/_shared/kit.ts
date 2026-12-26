@@ -35,7 +35,10 @@ export function command(ctx: Ctx, name: string, summary: string, run: (args: str
       try {
         return await run(args);
       } catch (e) {
-        err(e instanceof UsageError ? `usage: onecrew ${ctx.id} ${name} ${e.message}` : `onecrew ${ctx.id} ${name}: ${(e as Error).message}`);
+        const said = (e as Error).message;
+        // What was wrong with one value is a sentence, not the shape of the command.
+        const shape = !(e instanceof UsageError) ? '' : said === name || said.startsWith(`${name} `) ? said : /^[<[]/.test(said) ? `${name} ${said}` : '';
+        err(shape ? `usage: onecrew ${ctx.id} ${shape}` : `onecrew ${ctx.id} ${name}: ${said}`);
         return e instanceof UsageError ? 2 : 1;
       }
     },
@@ -59,7 +62,7 @@ export function args(argv: string[], bools: string[] = [], values: string[] = []
   try {
     r = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
   } catch (e) {
-    throw new UsageError((e as Error).message);
+    throw new UsageError((e as Error).message.split('. To specify')[0]!);
   }
   const v = r.values as Record<string, unknown>;
   const last = (n: string) => {

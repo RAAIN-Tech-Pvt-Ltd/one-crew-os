@@ -6,7 +6,8 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataHome, workspaceId } from '../paths.ts';
+import { dataHome } from '../paths.ts';
+import { companyDatabase } from './home.ts';
 import { openStorage, sameValue, type Json, type Storage } from '../storage/index.ts';
 import { DEFAULTS, PROVIDERS, readPlan, type Choices } from '../storage/plan.ts';
 
@@ -27,7 +28,7 @@ export function recordsSpec(root: string, kind: RecordKind, o: { home?: string; 
   return specOf(root, kind, providerOf(root, kind), o);
 }
 
-const sqliteFile = (root: string, home?: string): string => join(home ?? dataHome(), 'records', `${workspaceId(root)}.sqlite`);
+const sqliteFile = companyDatabase;
 
 function specOf(root: string, kind: RecordKind, provider: string, o: { home?: string; env?: NodeJS.ProcessEnv }): string {
   if (provider === 'sqlite') return `sqlite:${sqliteFile(root, o.home)}`;

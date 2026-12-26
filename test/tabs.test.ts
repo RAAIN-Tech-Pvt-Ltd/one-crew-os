@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runDash } from '../src/ui/dash.ts';
 import { chipStrip } from '../src/ui/strip.ts';
-import { layoutBar, MORE_TAB, MOUSE_OFF, MOUSE_ON, type Bar, type Tab } from '../src/ui/tabs.ts';
+import { PLACES } from '../src/core/places.ts';
+import { placeBar } from '../src/ui/menu.ts';
+import { MOUSE_OFF, MOUSE_ON } from '../src/ui/tabs.ts';
 import { captureStdout } from './helpers.ts';
 
 // The agents signed in on the machine running the tests would add tabs of their own.
@@ -12,38 +14,19 @@ process.env.ONECREW_AGENTS = 'none';
 const project = (name: string) => ({ name, dirName: name, dir: `/w/${name}`, kind: 'scripts', reload: false, gitChanged: 0 });
 const status = { root: '/w', git: { branch: 'main', ahead: 0, behind: 0, changes: 0 }, repos: [], projects: [project('api'), project('web')], entries: ['api', 'web'].map((name) => ({ name, kind: 'service', project: name, state: 'running', pid: 1, startedAt: 1, exitCode: null, answers: [], tail: [] })), defaultProjects: [], autoStart: [], autoStartOnOpen: false, startOptions: {}, daemon: { pid: 1, startedAt: 0, version: 'x' } };
 
-const SCREENS: Tab[] = [
-  { id: '', title: 'Inbox', group: 'inbox' },
-  { id: '+roles', title: 'Roles', group: 'roles' }, { id: '+quality', title: 'Quality', group: 'roles' },
-  { id: '+projects', title: 'Projects', badge: '● 2 ✗ 1', group: 'work' }, { id: 'agents', title: 'Agents', group: 'work' }, { id: '+work', title: 'Work map', short: 'Map', group: 'work' }, { id: '+git', title: 'Git', badge: '12', group: 'work' },
-  { id: '+settings', title: 'Settings', group: 'settings' }, { id: '+help', title: 'Help', group: 'settings' },
-];
-const drawn = (bar: Bar) => bar.segments.map((x) => x.text).join('');
+const TWO_RUNNING = { projects: { text: '●2', color: 'green' as const } };
 
-test('on a 120 column bar every screen shows whichever is open, and opening one moves no other', () => {
-  const first = layoutBar(SCREENS, '', 120);
-  assert.deepEqual(first.hits.map((h) => h.id), SCREENS.map((t) => t.id));
-  for (const t of SCREENS) {
-    const bar = layoutBar(SCREENS, t.id, 120);
-    assert.deepEqual(bar.hits, first.hits, `opening ${t.title} changes no column`);
-    assert.deepEqual(bar.rest, []);
-    assert.ok(drawn(bar).includes(`[ ${t.title}`), `${t.title} is marked open`);
+test('on a screen too narrow for the menu the places are one row, and opening one moves no other', () => {
+  const first = placeBar('inbox', TWO_RUNNING, 79);
+  assert.deepEqual(first.hits.map((h) => h.id), PLACES.map((p) => p.id));
+  for (const p of PLACES) {
+    const bar = placeBar(p.id, TWO_RUNNING, 79);
+    assert.deepEqual(bar.hits, first.hits, `opening ${p.title} changes no column`);
+    assert.ok(bar.segs.map((x) => x.t).join('').length <= 79);
   }
-  assert.match(drawn(first), /│ {2}Roles {2}· {2}Quality {2}│/, 'an area is a group: dots inside it, a line after it');
-});
-
-test('a narrower bar tightens, then shortens names, and only then leaves tabs out behind a mark', () => {
-  assert.match(drawn(layoutBar(SCREENS, '', 95)), /\[Inbox\]│ Roles · Quality │ .* Work map ·/);
-  const short = layoutBar(SCREENS, '', 88);
-  assert.match(drawn(short), / Map ·/);
-  assert.deepEqual(short.rest, []);
-  for (const t of SCREENS) {
-    const bar = layoutBar(SCREENS, t.id, 40);
-    assert.ok(drawn(bar).length <= 40, drawn(bar));
-    assert.ok(bar.hits.some((h) => h.id === t.id), `${t.title} is shown while it is open`);
-    assert.equal(bar.hits.at(-1)!.id, MORE_TAB);
-    assert.deepEqual([...bar.hits.slice(0, -1).map((h) => h.id), ...bar.rest.map((r) => r.id)].sort(), SCREENS.map((x) => x.id).sort(), 'nothing is lost: what is not shown is listed');
-  }
+  const tight = placeBar('inbox', { ...TWO_RUNNING, code: { text: '12345', color: 'yellow' } }, 64);
+  assert.equal(tight.hits.length, PLACES.length, 'a count gives way before a place does');
+  assert.doesNotMatch(tight.segs.map((x) => x.t).join(''), /●2/);
 });
 
 async function deck(drive: (h: { send: (bytes: string) => Promise<void>; screen: () => string }) => Promise<void>): Promise<string> {
@@ -62,29 +45,26 @@ async function deck(drive: (h: { send: (bytes: string) => Promise<void>; screen:
 }
 
 test('a click and the keyboard both switch tabs, and mouse reporting is reset on the way out', async () => {
-  // The running projects sit on a second row under Projects.
-  const bar = layoutBar([{ id: '', title: 'Inbox', group: 'a' }, { id: '+roles', title: 'Roles', group: 'b' }, { id: '+quality', title: 'Quality', group: 'b' }, { id: '+projects', title: 'Projects', badge: '● 2', group: 'c' }, { id: 'agents', title: 'Agents', group: 'c' }, { id: '+work', title: 'Work map', short: 'Map', group: 'c' }, { id: '+git', title: 'Git', group: 'c' }, { id: '+settings', title: 'Settings', group: 'd' }, { id: '+help', title: 'Help', group: 'd' }], '', 99);
-  const projects = bar.hits.find((h) => h.id === '+projects')!;
-  const nested = chipStrip([{ id: '', label: 'Overview' }, { id: 'api', label: '● api' }, { id: 'web', label: '● web' }], 'api', 99);
+  // The projects sit on a second row under Projects.
+  const projects = placeBar('inbox', TWO_RUNNING, 99).hits.find((h) => h.id === 'projects')!;
+  const nested = chipStrip([{ id: '', label: 'All' }, { id: 'api', label: '● api' }, { id: 'web', label: '● web' }], 'api', 99);
   const web = nested.hits.find((h) => h.id === 'web')!;
   const click = (x: number, y: number) => `[<0;${x};${y}M[<0;${x};${y}m`;
   const out = await deck(async ({ send, screen }) => {
-    await send(click(projects.from + 1, 5));
-    assert.match(screen(), /Overview[^\n]*● api[^\n]*● web/, 'the projects overview with its sub-tabs');
+    await send(click(projects.from + 1, 2));
+    assert.match(screen(), /All[^\n]*● api[^\n]*● web/, 'every project, with a part for each');
     assert.ok(!screen().includes(';1m0'), 'the report never reaches the prompt');
-    await send(click(web.from + 1, 7));
+    await send(click(web.from + 1, 4));
     assert.match(screen(), /\┌─ web /, 'a click on a nested tab');
-    await send(click(3, 5));
+    await send(click(3, 2));
     assert.match(screen(), /\[ ?Inbox ?\]/, 'a click on Inbox goes back');
     await send('[1;5D');
-    assert.match(screen(), /\[ ?Help ?\]/, 'Ctrl+Left from the first tab goes round to the last');
-    await send('[1;5D');
-    assert.match(screen(), /\[ ?Settings ?\][\s\S]*Workspace[\s\S]*Accounts/, 'and then to Settings');
-    await send('1');
-    assert.match(screen(), /\[ ?Inbox ?\]/, 'Alt+1');
-    await send('3');
-    assert.match(screen(), /\[ ?Projects[^\n]*\]/, 'Alt+3 opens the first of the work screens');
-    await send('1');
+    assert.match(screen(), /\[Settings\][\s\S]*General[\s\S]*Connections/, 'Ctrl+Left from the first place goes round to the last');
+    await send('\u001b1');
+    assert.match(screen(), /\[Inbox\]/, 'Alt+1');
+    await send('\u001b4');
+    assert.match(screen(), /\[Projects[^\n]*\]/, 'Alt+4 opens the fourth place');
+    await send('\u001b1');
   });
   assert.ok(out.includes(MOUSE_OFF) && !out.includes(MOUSE_ON));
 });
@@ -114,17 +94,16 @@ test('the Git tab opens by click, key and command, shows the repository, and lea
     const done = runDash(client as never, { run: async () => undefined });
     try {
     await wait();
-    const row5 = () => (/\u001b\[5;1H([^\u001b]*)/.exec(written.join(''))?.[1] ?? '');
-    const click = (x: number) => { written.length = 0; process.stdin.emit('data', Buffer.from(`\u001b[<0;${x};5M\u001b[<0;${x};5m`)); };
-    assert.match(row5(), /Projects[\s\S]*Agents[\s\S]*Work map[\s\S]*Git[\s\S]*Settings/, 'Git is on the bar from the start');
-    click(row5().indexOf('Git') + 2);
+    const places = () => (/\u001b\[2;1H([^\u001b]*)/.exec(written.join(''))?.[1] ?? '');
+    const click = (x: number) => { written.length = 0; process.stdin.emit('data', Buffer.from(`\u001b[<0;${x};2M\u001b[<0;${x};2m`)); };
+    assert.match(places(), /Inbox.*Agents.*Work.*Projects.*Code.*Company.*Settings/, 'every place is there from the start');
+    click(places().indexOf('Code') + 2);
     await wait();
     await wait();
     const screen = written.join('');
-    assert.match(screen, /\[ ?Git ?\]/);
-    assert.match(screen, /feature {2}->  origin\/feature, 2 ahead/);
-    assert.match(screen, /modified +src\/x\.ts/);
-    assert.match(screen, /add the thing/);
+    assert.match(screen, /\[Code\]/);
+    assert.match(screen, /feature {2}· {2}2 to push, 0 to pull/);
+    assert.match(screen, /src\/x\.ts +modified/);
     assert.ok(methods.includes('git.status'));
     written.length = 0;
     process.stdin.emit('data', Buffer.from('\u001b1'));
@@ -163,10 +142,10 @@ test('a row\'s action on the Git tab is clicked: staging runs at once, and a com
     for (const c of 'tab git') process.stdin.emit('keypress', c, { name: c });
     process.stdin.emit('keypress', '\r', { name: 'return' });
     await wait();
-    process.stdin.emit('data', Buffer.from(spot('stage', 'src/x.ts')));
+    process.stdin.emit('data', Buffer.from(spot('Enter', 'stage')));
     await wait();
     assert.deepEqual(ran, ['git stage src/x.ts']);
-    process.stdin.emit('data', Buffer.from(spot('[ Commit ]', '->')));
+    process.stdin.emit('data', Buffer.from(spot('commit', 'Enter')));
     await wait();
     assert.deepEqual(ran, ['git stage src/x.ts'], 'a commit is not run by a click');
     assert.match(screen(), /git commit -m ""[\s\S]*|press Enter to run it/);
@@ -180,21 +159,16 @@ test('a row\'s action on the Git tab is clicked: staging runs at once, and a com
 
 test('with colour the open tab is marked by its colour alone, at both levels; without colour, by brackets of the same width', async () => {
   const { setColor, colorEnabled } = await import('../src/ui/ansi.ts');
-  const tabs = [{ id: '', title: 'Home' }, { id: '+git', title: 'Git' }];
   const chips = [{ id: '', label: 'Overview' }, { id: 'log', label: 'History' }];
   try {
     setColor(true);
-    const bar = layoutBar(tabs, '+git', 80);
     const strip = chipStrip(chips, 'log', 80);
-    assert.doesNotMatch(bar.segments.map((s) => s.text).join(''), /\[|\]/, 'no brackets on the top bar');
-    assert.ok(bar.segments.find((s) => s.active)!.text.includes('Git'), 'the open tab is the one drawn in its colour');
     assert.doesNotMatch(strip.text, /\[|\]/, 'no brackets on the sub-tabs');
     assert.doesNotMatch(strip.under, /━/, 'no heavy line under the open sub-tab');
     assert.equal(strip.text.slice(strip.active.from - 1, strip.active.to).trim(), 'History');
     setColor(false);
-    const plainBar = layoutBar(tabs, '+git', 80);
     const plainStrip = chipStrip(chips, 'log', 80);
-    assert.match(plainBar.segments.map((s) => s.text).join(''), /\[ Git \]/);
+    assert.match(placeBar('code', {}, 80).segs.map((x) => x.t).join(''), /\[Code\]/);
     assert.match(plainStrip.text, /\[ History \]/);
     assert.equal(plainStrip.text.length, strip.text.length, 'the same width either way');
   } finally { setColor(colorEnabled()); }
@@ -217,7 +191,7 @@ test('a command run from a tab leaves that tab open; only choosing a project mov
     await type('tab work');
     written.length = 0;
     await type('work add something');
-    assert.doesNotMatch(written.join(''), /\[ Inbox \]/, 'still on the work map');
+    assert.doesNotMatch(written.join(''), /\[Inbox\]/, 'still on Work');
     written.length = 0;
     await type('use web');
     assert.match(written.join(''), /\┌─ web /, 'use opens the project');
@@ -228,9 +202,9 @@ test('a command run from a tab leaves that tab open; only choosing a project mov
   } finally { release(); process.stdin.pause(); }
 });
 
-test('a drag that starts on the tab bar selects and copies nothing', async () => {
+test('a drag that starts on the places selects and copies nothing', async () => {
   await deck(async ({ send, screen }) => {
-    const at = (kind: number, x: number, end = 'M') => `\u001b[<${kind};${x};5${end}`;
+    const at = (kind: number, x: number, end = 'M') => `\u001b[<${kind};${x};2${end}`;
     await send(at(0, 3) + at(32, 40) + at(0, 40, 'm'));
     assert.ok(!screen().includes('\u001b]52;'), 'nothing was sent to the clipboard');
   });
@@ -277,19 +251,19 @@ test('the Git tab scopes to the workspace or one project, by chip and by command
       await type('tab git');
       assert.match(screen(), /\[ Workspace \]/, 'the scope strip names the open scope');
       assert.match(screen(), /  api  │  web  /, 'one chip per project');
-      assert.match(screen(), /modified +src\/x\.ts/, 'the workspace repository shows its own paths');
+      assert.match(screen(), /src\/x\.ts +modified/, 'the workspace repository shows its own paths');
       assert.ok(calls.some((c) => c.method === 'git.status' && !c.project));
       assert.ok(calls.every((c) => c.method !== 'git.branches' || !c.project), 'branches are read repository-wide');
       await type('tab git api');
       assert.match(screen(), /\[ api \]/, 'the project chip is the open scope');
-      assert.match(screen(), /modified +api\/src\/x\.ts/, 'the project\'s paths');
+      assert.match(screen(), /api\/src\/x\.ts +modified/, 'the project\'s paths');
       assert.ok(calls.some((c) => c.method === 'git.status' && c.project === 'api'), 'the status read is scoped');
       const strip = rowWith('Workspace');
       written.length = 0;
       process.stdin.emit('data', Buffer.from(click(strip, 'web')));
       await wait();
       assert.match(screen(), /\[ web \]/);
-      assert.match(screen(), /modified +web\/src\/x\.ts/);
+      assert.match(screen(), /web\/src\/x\.ts +modified/);
       assert.ok(calls.some((c) => c.method === 'git.status' && c.project === 'web'), 'a click scopes too');
       written.length = 0;
       await type('tab git nope');

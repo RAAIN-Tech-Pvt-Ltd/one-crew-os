@@ -316,20 +316,20 @@ test('apply refuses while one of GitHub\'s own status workflows is on, and names
 
 test('a move by hand goes forward freely, and back only with --force, which is recorded', () => withMapping((root) => {
   const forward = liveBoard();
-  const out = boardCommand(['move', '12', 'In Progress', '--yes'], root, { gh: forward.gh });
+  const out = boardCommand(['move', '12', 'In Progress', '--yes'], root, { gh: forward.gh, env: {} });
   assert.equal(out.code, 0);
   assert.equal(forward.state.status, 'In Progress');
 
   const back = liveBoard({ status: 'Ready for QA' });
-  const refused = boardCommand(['move', '#12', 'In', 'Progress', '--yes'], root, { gh: back.gh });
+  const refused = boardCommand(['move', '#12', 'In', 'Progress', '--yes'], root, { gh: back.gh, env: {} });
   assert.equal(refused.code, 2);
   assert.match(refused.lines.join('\n'), /goes backward; pass --force/);
   assert.deepEqual(back.writes(), []);
 
-  const unknown = boardCommand(['move', '12', 'Doing', '--yes'], root, { gh: back.gh });
+  const unknown = boardCommand(['move', '12', 'Doing', '--yes'], root, { gh: back.gh, env: {} });
   assert.match(unknown.lines.join('\n'), /'Doing' is not a status on this project/);
 
-  const forced = boardCommand(['move', '12', 'In Progress', '--force', '--yes'], root, { gh: back.gh });
+  const forced = boardCommand(['move', '12', 'In Progress', '--force', '--yes'], root, { gh: back.gh, env: {} });
   assert.equal(forced.code, 0);
   assert.equal(back.state.status, 'In Progress');
   assert.equal(existsSync(join(root, '.onecrew', 'local')), false, 'nothing is written into the repository');

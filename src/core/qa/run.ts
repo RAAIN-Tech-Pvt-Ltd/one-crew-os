@@ -34,6 +34,9 @@ export interface RunDeps extends PrepareIO {
   /** Called with the run as soon as it is on record. */
   started?: (run: QaRun) => void;
   trigger?: QaRun['trigger'];
+  /** The pull request that is tested, and the folder that holds its code: its cases and scripts are read there and nothing is saved there. */
+  pull?: number;
+  code?: string;
   /** Nobody waits for it, so its results go to the Inbox and out by the delivery rules. */
   unwatched?: boolean;
   /** Replaced in tests. */
@@ -64,7 +67,7 @@ async function carryOut(d: RunDeps, runs: QaRuns, run: QaRun, c: Case, r: CaseRu
     await ready.load(c);
     driver = await open(d, c, ready, runDir, phone);
     carrier = new Carrier({ case: c, run: r, driver, dir: join(runDir, c.id), save, word: () => runs.word(run.id), secrets: ready.secrets });
-    const script = d.fresh ? undefined : readScript(d.root, c);
+    const script = d.fresh ? undefined : readScript(d.code ?? d.root, c);
     if (script && 'why' in script) r.notes.push(script.why);
     r.how = 'script';
     if (script && 'steps' in script && await carrier.replay(script)) return;
@@ -83,7 +86,7 @@ async function carryOut(d: RunDeps, runs: QaRuns, run: QaRun, c: Case, r: CaseRu
     r.notes.push(...await driver.close().catch((e: Error) => [`the screen did not close cleanly: ${e.message}`]));
   }
   if (carrier) carrier.settle(why); else Object.assign(r, { state: 'blocked', reason: why });
-  if (r.state === 'passed' && r.how === 'agent') { try { keepScript(d, c, r, ready); } catch (e) { r.notes.push(`not saved as a script: ${(e as Error).message}`); } }
+  if (r.state === 'passed' && r.how === 'agent' && !d.pull && !c.source?.startsWith('draft:')) { try { keepScript(d, c, r, ready); } catch (e) { r.notes.push(`not saved as a script: ${(e as Error).message}`); } }
   r.evidence = evidenceIn(runDir, c.id);
   r.endedAt = now();
   save();
@@ -104,7 +107,7 @@ function keepScript(d: RunDeps, c: Case, r: CaseRun, ready: Ready): void {
 
 /** Runs the cases, project by project, as many at once as the settings allow on this computer. */
 export async function runCases(d: RunDeps, what: string, cases: readonly Case[]): Promise<QaRun> {
-  const now = d.now ?? Date.now, runs = new QaRuns(d.root, d.home), run = runs.create(d.on ? `${what} on ${d.on}` : what, cases, d.trigger ?? 'by hand', now(), d.on);
+  const now = d.now ?? Date.now, runs = new QaRuns(d.root, d.home), run = runs.create(d.on ? `${what} on ${d.on}` : what, cases, d.trigger ?? 'by hand', now(), d.on, d.pull);
   d.started?.(run);
   const of = (c: Case): CaseRun => run.cases.find((x) => x.id === c.id)!;
   const stopped = (): boolean => runs.word(run.id) === 'stop';

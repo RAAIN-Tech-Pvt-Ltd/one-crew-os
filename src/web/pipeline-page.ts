@@ -1,5 +1,5 @@
 /**
- * Test and release: one version on its way from this computer through each environment to people, with what was tested
+ * Releases: one version on its way from this computer through each environment to people, with what was tested
  * where, what stands against it and the next step. Every action is `onecrew release` or `onecrew qa` with the same words
  * a person would type; what is arranged once (environments, automation, the workflow on GitHub) is changed here too.
  */

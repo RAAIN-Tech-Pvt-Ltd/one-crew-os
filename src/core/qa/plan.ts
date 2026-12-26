@@ -108,13 +108,17 @@ export async function fromRequirements(root: string, path: string, ask: Ask, tar
   if (shown.startsWith('..') || isAbsolute(shown)) throw new Error('name a document of this repository');
   const text = redact(readFileSync(full, 'utf8'));
   if (text.length > MOST) throw new Error(`${shown} is ${text.length} characters; split it, since at most ${MOST} are read at once`);
-  const said = await ask(requirementsPrompt(shown, text));
+  return casesFromText(shown, text, ask, target);
+}
+/** Cases a model wrote from any words: a document, a pull request's description, or what a person typed. */
+export async function casesFromText(shown: string, words: string, ask: Ask, target: Target = 'web'): Promise<Case[]> {
+  const said = await ask(requirementsPrompt(shown, redact(words)));
   let raw: { cases?: unknown };
   try { raw = JSON.parse(said.slice(said.indexOf('{'), said.lastIndexOf('}') + 1)) as typeof raw; } catch { throw new Error('the model did not answer with cases; try again'); }
-  const words = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.replace(/\s+/g, ' ').trim()) : []);
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.replace(/\s+/g, ' ').trim()) : []);
   return (Array.isArray(raw.cases) ? raw.cases : []).flatMap((x) => {
     const c = x as Record<string, unknown>;
     if (typeof c?.name !== 'string' || !c.name.trim()) return [];
-    return [blank({ name: c.name.replace(/\s+/g, ' ').trim(), target, start: typeof c.start === 'string' && /^\/(?!\/)/.test(c.start) ? c.start : '/', steps: words(c.steps), expect: words(c.expect), tags: words(c.tags).map(idOf).filter(Boolean), source: shown })];
+    return [blank({ name: c.name.replace(/\s+/g, ' ').trim(), target, start: typeof c.start === 'string' && /^\/(?!\/)/.test(c.start) ? c.start : '/', steps: list(c.steps), expect: list(c.expect), tags: list(c.tags).map(idOf).filter(Boolean), source: shown })];
   });
 }

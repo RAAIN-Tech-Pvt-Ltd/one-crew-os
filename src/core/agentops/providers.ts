@@ -158,7 +158,7 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): Record<string
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (/^(ONECREW_LICENSE|ONECREW_TOKEN)/.test(k)) continue;
+    if (/^(ONECREW_LICENSE|ONECREW_TOKEN|ONECREW_SECRETS_KEY)/.test(k)) continue;
     out[k] = v;
   }
   return out;

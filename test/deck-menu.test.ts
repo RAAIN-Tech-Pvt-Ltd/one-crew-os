@@ -1,4 +1,4 @@
-// The developer's day on the deck (issues 4 and 27): tests are a sub-tab of Quality, opened by click, by Alt+Right and
+// The developer's day on the deck (issues 4 and 27): tests are a part of Code, opened by click, by Alt+Right and
 // by typing their command; ports, scripts, logs, search and anything else stay commands, listed in `help keys`.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { captureStdout } from './helpers.ts';
+import { PLACES } from '../src/core/places.ts';
 import { execute, KEYS } from '../src/ui/commands.ts';
 import { GIT_SECTIONS, QUALITY_SECTIONS, ROLE_SECTIONS, WORK_SECTIONS } from '../src/ui/reportview.ts';
 
@@ -45,32 +46,28 @@ async function deck(drive: (h: { type: (line: string) => Promise<string>; alt: (
   } finally { release(); process.stdin.pause(); }
 }
 
-test('Tests opens under Quality by its typed command, by Alt+Right and by a click on its sub-tab', async () => {
+test('Tests opens under Code by its typed command, by Alt+Right and by a click on its part', async () => {
   await deck(async ({ type, alt, click }) => {
-    const quality = await type('tab quality');
-    assert.match(quality, /\[ Quality \][\s\S]*Overview[\s\S]*Tests[\s\S]*Test runs[\s\S]*Checks/, 'Tests and Test runs sit after Overview');
-    // Typed: the command fills its sub-tab.
+    const checks = await type('tab quality');
+    assert.match(checks, /\[Code\][\s\S]*Changes[\s\S]*Pull requests[\s\S]*Tests[\s\S]*\[ Checks \][\s\S]*Releases/);
+    // Typed: the command fills its part.
     assert.match(await type('tests history'), /answer to tests history/);
-    // Shortcut: the screen keeps the part last open. From Test runs, Alt+Left steps to Tests, then Overview; Alt+Right
-    // steps forward again.
-    assert.match(await alt('left'), /answer to tests list/);
-    assert.match(await alt('left'), /\[ Overview \]/);
+    // Alt+Left and Alt+Right step through the parts of the place.
+    assert.match(await alt('left'), /\[ Pull requests \]/);
     assert.match(await alt('right'), /answer to tests list/);
-    assert.match(await alt('right'), /answer to tests history/);
-    await alt('left');
-    await alt('left');
-    // Click: on the row of sub-tabs, Tests opens.
+    assert.match(await alt('right'), /\[ Checks \]/);
+    // A place opens on the part it was left on; a click opens another.
     await type('tab inbox');
-    const back = await type('tab quality');
-    assert.match(back, /Test runs/);
-    assert.match(await click('Tests', /Overview.*Tests.*Test runs/), /answer to tests list|The test suites found/);
+    assert.match(await type('tab code'), /\[ Checks \]/);
+    assert.match(await click('Tests', /Pull requests.*Tests.*Checks/), /answer to tests list|The test suites found/);
   });
 });
 
-test('help keys lists every area, every sub-tab with its command, and the commands that have no tab', () => {
+test('help keys lists every place, every part and what it shows, and the commands that have no tab', () => {
   for (const s of [...WORK_SECTIONS, ...QUALITY_SECTIONS, ...ROLE_SECTIONS]) assert.ok(KEYS.includes(s.short), `${s.short} is missing from help keys`);
   for (const s of GIT_SECTIONS) assert.ok(KEYS.includes(s.short), `${s.short} is missing from help keys`);
-  for (const area of ['tab inbox', 'tab roles', 'tab quality', 'tab projects', 'tab agents', 'tab work', 'tab git', 'tab settings', 'Alt+1 to Alt+4', 'Alt+Left, Alt+Right']) assert.ok(KEYS.includes(area), area);
+  for (const p of PLACES) { assert.ok(KEYS.includes(`tab ${p.id}`), p.id); for (const x of p.parts) assert.ok(KEYS.includes(x.title), x.title); }
+  for (const key of ['Alt+1 to Alt+7', 'Alt+Left, Alt+Right', 'Ctrl+K']) assert.ok(KEYS.includes(key), key);
   const commandsOnly = KEYS.slice(KEYS.indexOf('Commands only'));
   for (const command of ['scripts', 'tasks', 'run', 'logs', 'ports', 'find', '!<command>']) assert.ok(commandsOnly.includes(command), `${command} is not listed as a command`);
   assert.doesNotMatch(KEYS, /^\s+(Ports|Docker|Environment|Logs|Search)\s{2,}tab /m, 'the items kept as commands have no tab');

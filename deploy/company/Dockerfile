@@ -33,16 +33,20 @@ WORKDIR /app
 COPY package.json brand.json brand-icon.png LICENSE ./
 COPY bin ./bin
 COPY src ./src
+COPY deploy/company/start.mjs ./start.mjs
 COPY --from=terminal /app/node_modules ./node_modules
 COPY --from=web /app/build/web-app ./build/web-app
-RUN ln -s /app/bin/onecrew.js /usr/local/bin/onecrew && chmod +x /app/bin/onecrew.js \
- && mkdir -p /data/server /data/people && chmod 700 /data/server && chmod 711 /data /data/people
+# The command and the server both go through start.mjs, which runs the version an owner chose on the page.
+RUN ln -s /app/start.mjs /usr/local/bin/onecrew && chmod +x /app/start.mjs /app/bin/onecrew.js \
+ && mkdir -p /data/server /data/people /data/app && chmod 700 /data/server && chmod 711 /data /data/people && chmod 755 /data/app
 ENV NODE_ENV=production \
     LANG=C.UTF-8 \
     HOME=/data/server/home \
     ONECREW_HOME=/data/server/onecrew \
     ONECREW_HOST_ROOT=/data/server/company \
     ONECREW_HOST_PEOPLE=/data/people \
+    ONECREW_APP_DIR=/data/app \
+    ONECREW_IMAGE_LEVEL=1 \
     ONECREW_HOST_LISTEN=0.0.0.0 \
     ONECREW_HOST_PORT=8443 \
     DISABLE_AUTOUPDATER=1
@@ -50,4 +54,4 @@ VOLUME /data
 EXPOSE 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["curl", "-fsSk", "-o", "/dev/null", "https://127.0.0.1:8443/healthz"]
 ENTRYPOINT ["tini", "--"]
-CMD ["sh", "-c", "umask 077; mkdir -p \"$HOME\" \"$ONECREW_HOME\" \"$ONECREW_HOST_ROOT\" && chmod 700 /data/server && cd \"$ONECREW_HOST_ROOT\" && exec onecrew host serve"]
+CMD ["sh", "-c", "umask 077; mkdir -p \"$HOME\" \"$ONECREW_HOME\" \"$ONECREW_HOST_ROOT\" && chmod 700 /data/server && mkdir -p \"$ONECREW_APP_DIR\" && chmod 755 \"$ONECREW_APP_DIR\" && cd \"$ONECREW_HOST_ROOT\" && exec onecrew host serve"]

@@ -144,3 +144,24 @@ test('the Git page reads GitHub work and every GitHub write is confirmed and sen
     await stop(host);
   }
 });
+
+test('the Git page gets a person off the base branch, and adds a new file', async () => {
+  const r = makeRepo({ 'README.md': 'x\n' });
+  const host = new WebHost(repoPagesApi(r.root));
+  try {
+    const s = await signedIn(host);
+    r.write('new.md', 'new\n');
+    const refused = (await s.post('git-commit', { message: 'docs: add a page', all: true })).body.error ?? '';
+    assert.match(refused, /Press New branch first/, 'the way out is one the page has');
+    assert.doesNotMatch(refused, /--to-base/);
+    assert.equal((await s.post('git-branch', { name: 'docs/page' })).status, 200);
+    assert.match((await s.post('git-commit', { message: 'docs: add a page', all: true })).body.error ?? '', /nothing is staged/, 'a new file goes in only when it is included');
+    assert.equal((await s.post('git-stage', { files: ['new.md'] })).status, 200);
+    assert.equal((await s.post('git-unstage', { files: ['new.md'] })).status, 200);
+    assert.match((await s.post('git-stage', { files: [] })).body.error ?? '', /choose a file/);
+    assert.equal((await s.post('git-stage', { files: ['new.md'] })).status, 200);
+    assert.equal((await s.post('git-commit', { message: 'docs: add a page' })).status, 200);
+    const git = await s.read<{ status: { branch: string; clean: boolean }; log: { subject: string }[] }>('/api/git');
+    assert.deepEqual([git.status.branch, git.status.clean, git.log[0]?.subject], ['docs/page', true, 'docs: add a page']);
+  } finally { await stop(host); }
+});

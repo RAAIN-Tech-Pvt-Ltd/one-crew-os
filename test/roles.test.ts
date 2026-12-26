@@ -242,6 +242,18 @@ test('an approved finding creates one issue with every heading of the form and n
   assert.doesNotMatch(body, /generated (with|by) \[?claude|claude\.ai\/code\/session_|co-authored-by:.*noreply@anthropic\.com/i);
 });
 
+test('a finding made before a repository was named can be approved once one is', async () => {
+  const { root, home } = dirs();
+  const store = new RoleStore(root, home);
+  recordRun(store, pack(), { findings: [finding()] });
+  assert.deepEqual(inbox(store).map((i) => i.kind), ['notify']);
+  recordRun(store, pack(), { findings: [finding({ proposal: { output: 'github-issue', repo: 'o/r', title: 'fix: the app starts again' } })] });
+  assert.deepEqual(inbox(store).map((i) => [i.id, i.kind]), [['I-0001', 'review']], 'the same item, now one to approve');
+  const seen = store.findings()[0]!.history.length;
+  recordRun(store, pack(), { findings: [finding({ proposal: { output: 'github-issue', repo: 'o/r', title: 'fix: the app starts again' } })] });
+  assert.equal(store.findings()[0]!.history.length, seen, 'and it is not news twice');
+});
+
 test('a finding whose issue is open gets a comment, not a second issue', () => {
   const f = stored();
   const api = fake([{ number: 7, state: 'open', body: `x\n${marker(f)}` }]);
@@ -450,4 +462,19 @@ test('role show and role list say nothing of a copy that is at its built-in\'s v
   assert.match(show, /CTO assistant \(cto, repository/);
   assert.doesNotMatch(show, /the built-in is now/);
   assert.doesNotMatch((await run(roleCommand, ['list'], root, { home })).text, /the built-in is now/);
+});
+
+test('an approval that OneCrew OS stopped in the middle of comes back to the person, who looks before sending it again', async () => {
+  const { root, home } = dirs();
+  const store = new RoleStore(root, home);
+  recordRun(store, pack(), { findings: [finding({ proposal: { output: 'github-issue', title: 'Fix it' } })] });
+  const id = inbox(store)[0]!.id;
+  const s = store.load();
+  Object.assign(s.items.find((i) => i.id === id)!, { status: 'approving', updatedAt: Date.now() - 60 * 60_000 });
+  store.save(s);
+  assert.deepEqual(inbox(store).map((i) => [i.id, i.status]), [[id, 'failed']]);
+  assert.match(inbox(store)[0]!.result!, /Look whether it is there/);
+  Object.assign(s.items.find((i) => i.id === id)!, { updatedAt: Date.now() });
+  store.save(s);
+  await assert.rejects(approve(store, id, async () => ({ ref: '1', note: 'x' })), /already approving/, 'one still being sent is left alone');
 });

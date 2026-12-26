@@ -69,7 +69,7 @@ test('ask sends a question from any tab to the default account and opens its tab
     const screen = await type('ask what changed today');
     assert.match(screen, /\[ ?Agents/, 'the Agents tab is open');
     assert.match(screen, /❯ what changed today/, 'on the conversation it was asked in');
-    assert.match(await type('ask home'), /❯ home/, 'words that are also a command are still sent');
+    assert.match(await type('/ask home'), /❯ home/, 'words that are also a command are still sent');
   }, { calls });
   const store = new PaneStore(root);
   const sent = calls.filter((c) => c.method === 'runAgent');

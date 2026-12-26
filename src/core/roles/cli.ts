@@ -3,7 +3,7 @@
  * listed, switched on or off, run, and its findings reach the Inbox; nothing is written outside this computer until a
  * person approves an Inbox item with --yes.
  */
-import { answerOf, askAgent, gather, type Answer, type AskAgent } from './agent-run.ts';
+import { answerOf, askAgent, askApartFrom, gather, type Answer, type AskAgent } from './agent-run.ts';
 import { applyProfile, PROFILES, setObjectives, STARTER_MONTHLY_CAP } from './profile.ts';
 import { readFileSync } from 'node:fs';
 import { READERS } from './builtin.ts';
@@ -25,15 +25,18 @@ import { readRelay, relayIn, setRelay } from './relay.ts';
 import { AGENT_ROLES, agentRegressions, evalAgentRoles, readBaseline, writeBaseline } from './agent-evals.ts';
 import { chooseAccount } from '../agentops/accounts.ts';
 import { nodeSpawner, runProvider } from '../agentops/providers.ts';
+import { repoCopies } from '../host/repos.ts';
+import { makeReady, optionFor, setupOf } from './ready.ts';
 import { READ_ONLY_ARGS } from '../agentops/review.ts';
 import { dataHome } from '../paths.ts';
 import { postsHere } from '../social/report.ts';
 import { join } from 'node:path';
-import { answerItem, connectable, connectRunner, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, storeAt, switchRole, type Where } from './service.ts';
+import { answerItem, connectable, connectRunner, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
 
 export const ROLE_HELP = `onecrew role [list]   every role assistant: where it comes from, when it runs, whether it is on, and what it still needs
 onecrew role show <name>   what the role reads, may produce and spend, and its instructions
 onecrew role on|off <name>   switch a role on or off: on schedules it at its cadence, off removes the job and keeps its findings
+onecrew role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]   connect what it uses, give it what it asks for, and switch it on, in one step
 onecrew role connect|disconnect <source|output>   say what this workspace has connected (${[...SOURCES, ...OUTPUTS].filter((x) => !['repository', 'docs', 'work-map', 'company-records', 'inbox'].includes(x)).join(', ')})
 onecrew role run <name> [--json]   run a role now: the engine reads for itself, or your coding agent does, read-only and within the role's budget; its findings go to the Inbox
 onecrew role connect|disconnect <source|output> --runner <name>   say what a runner (onecrew schedule serve --runner <name>) has connected for itself
@@ -42,7 +45,8 @@ onecrew role export   on a runner: its findings, Inbox items and runs as JSON
 onecrew role import <file>   bring a runner's export into this Inbox: a finding already here is updated, never added twice
 onecrew role relay [<folder>|off]   read every runner's results from a shared folder by themselves (the runner runs onecrew schedule serve --relay <folder>); no folder shows the one in use
 onecrew role pull   read the relay folder now; the daemon also reads it every minute
-onecrew role watch   start the roles that listen for a failed CI run, a release or a label on the watched repositories, once per event
+onecrew role repositories [<owner/name>...|none]   show or replace the GitHub repositories the roles read and file to
+onecrew role watch [--runner <name>]   start the roles that listen for a failed CI run, a release or a label on the watched repositories, once per event
 onecrew role prompt <name>   the prompt an agent role is given, without what it would fetch, to try it in an agent yourself
 onecrew role record <name> <output.json> [--spent <dollars>]   store an agent role's answer and what it cost: checked, screened, then merged into the findings
 onecrew role eval --agents [--role <name>] [--account <id>] [--baseline <file>] [--write-baseline]   score the agent roles on planted problems with the configured model: precision and recall per role, and exit 1 when one is below its baseline. It spends tokens
@@ -56,14 +60,15 @@ A role does not start when one more run could take it past its monthly budget; t
 export const INBOX_HELP = `onecrew inbox [--all] [--json]   what the role assistants found: most severe first, then newest
 onecrew inbox --role <name> [--all] [--json]   the notes other roles sent that role
 onecrew inbox show <id>   the item, its finding, the evidence and what approving would do
-onecrew inbox approve <id> [--yes] [--by <id> [--authority <profile>]]   without --yes, shows what would be written; with --yes, writes it once
+onecrew inbox approve <id> [--yes] [--type bug|improvement|gap|feature|task] [--title "<words>"] [--by <id> [--authority <profile>]]   without --yes, shows what would be written; with --yes, writes it once; --type and --title change a proposed issue first
 onecrew inbox reject <id> --reason "<why>" [--by <id> [--authority <profile>]]   the finding is dismissed and does not come back unless it gets worse
 onecrew inbox return <id> --reason "<what to fix>" [--by <id> [--authority <profile>]]   send it back to the assistant that wrote it; the reason (200 characters at most) is in its next run
-onecrew inbox done <id> [--by <id> [--authority <profile>]]   mark a briefing, question or finding as read
+onecrew inbox done <id> [--by <id> [--authority <profile>]]   acknowledge it: seen, nothing is written, and it leaves the open items
+onecrew inbox ignore <id> [--by <id> [--authority <profile>]]   drop it without a reason; it comes back only if it gets worse
 A role that has owners (role-<name> in .onecrew/company/authority.json) takes answers only from someone with one of
 those profiles: --by names you, and with an employee registry your profile comes from it, so --authority is ignored.`;
 
-export interface RoleSeams { api?: GitHubApi; home?: string; /** The built-in assistants, for tests of a newer built-in. */ builtIn?: readonly string[]; /** How the hub is reached for a wider scope; the network when not given. */ http?: Http; now?: number; tracked?: () => string[]; catalog?: () => ModelEntry[]; ask?: (role: string, prompt: string) => Promise<string>; /** The agent that carries out an agent role's run. */ agent?: AskAgent }
+export interface RoleSeams { /** The agent gets only what was fetched, with no tools and no folder: how a company server runs one. */ apart?: boolean; api?: GitHubApi; home?: string; /** The built-in assistants, for tests of a newer built-in. */ builtIn?: readonly string[]; /** How the hub is reached for a wider scope; the network when not given. */ http?: Http; now?: number; tracked?: () => string[]; catalog?: () => ModelEntry[]; ask?: (role: string, prompt: string) => Promise<string>; /** The agent that carries out an agent role's run. */ agent?: AskAgent }
 
 /** Where the agent roles' released scores are kept: next to the rule-based roles' baseline. */
 export const AGENT_BASELINE = join('test', 'fixtures', 'role-agent-evals-baseline.json');
@@ -105,7 +110,7 @@ async function evalCommand(args: string[], root: string, out: (t: string) => voi
 }
 
 const flag = (a: string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
-const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--account', '--baseline']);
+const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--account', '--baseline', '--repository', '--month-budget', '--spent-in']);
 const valuesOf = (a: string[], n: string): string[] => a.flatMap((x, i) => (x === `--${n}` && a[i + 1] !== undefined ? [a[i + 1]!] : []));
 const positional = (a: string[]): string[] => { const out: string[] = []; for (let i = 0; i < a.length; i++) { if (a[i]!.startsWith('--')) { if (VALUED.has(a[i]!)) i++; } else out.push(a[i]!); } return out; };
 const TRIGGER = /^[a-z][a-z0-9:/#._-]{0,200}$/i;
@@ -131,9 +136,16 @@ function runRole(root: string, pack: Pack, s: RoleSeams, trigger: string, settin
   const now = s.now ?? Date.now();
   const held = capReached(store(root, s), pack, trigger, now, settings.budgets?.[pack.name]);
   if (held) { out(json ? JSON.stringify({ held }) : `${pack.name} did not run: ${held}`); return { code: 1, ran: false }; }
-  const reader = READERS[pack.runner.slice('builtin:'.length)];
+  const kind = pack.runner.slice('builtin:'.length), reader = READERS[kind];
   if (!reader) { out(`${pack.name} has no reader in this version`); return { code: 1, ran: false }; }
-  const output = reader({ root, settings, api: s.api ?? ghApi, now, store: store(root, s), packs: packs(root, s).packs, posts: () => postsHere(root, s.home), ...(s.tracked ? { tracked: s.tracked } : {}) });
+  const read = (at: string, set: RoleSettings): RunOutput => reader({ root: at, settings: set, api: s.api ?? ghApi, now, store: store(root, s), packs: packs(root, s).packs, posts: () => postsHere(root, s.home), ...(s.tracked ? { tracked: s.tracked } : {}) });
+  const output = read(root, settings);
+  // A company server's folder holds the company's records; the products are in the copies it keeps, so these read them too.
+  if (['security', 'designer', 'marketing'].includes(kind)) for (const c of repoCopies(s.home ?? dataHome())) {
+    const more = read(c.root, { ...settings, repositories: [c.repo!] });
+    output.findings.push(...more.findings.map((f) => (f.subject === c.repo ? f : { ...f, subject: `${c.repo}:${f.subject}`, title: `${c.repo}: ${f.title}`, evidence: f.evidence.map((e) => ({ ...e, ref: `${c.repo}:${e.ref}` })) })));
+    if (more.brief?.length) output.brief = [...(output.brief ?? []), ...more.brief.map((l) => `${c.repo}: ${l}`)];
+  }
   return { code: store_(root, pack, s, output, trigger, 0, out, json), ran: true };
 }
 
@@ -147,15 +159,15 @@ async function runAgentRole(root: string, pack: Pack, s: RoleSeams, trigger: str
   const held = capReached(st, pack, trigger, now, settings.budgets?.[pack.name]);
   if (held) { out(json ? JSON.stringify({ held }) : `${pack.name} did not run: ${held}`); return { code: 1, ran: false }; }
   const failed = (reason: string, spent = 0): { code: number; ran: boolean } => { st.log({ at: now, role: pack.name, trigger, outcome: 'failed', reason: reason.slice(0, 300), findings: 0, spent }); out(json ? JSON.stringify({ failed: reason }) : `${pack.name}: the run failed: ${reason}`); return { code: 1, ran: true }; };
-  const got = gather(pack, settings, s.api ?? ghApi, now);
+  const apart = s.apart === true, got = gather(pack, settings, s.api ?? ghApi, now, apart);
   if (got.missing.length && !got.evidence.length) return failed(`nothing it reads could be fetched: ${got.missing.join('; ')}`);
   const prompt = [
     buildPrompt(pack, got.evidence, notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings)),
     ...(got.missing.length ? [`Not fetched for this run, so say nothing about it: ${got.missing.join('; ')}`] : []),
-    ...(pack.sources.some((x) => x === 'repository' || x === 'docs') ? ['The repository is the folder you are in: read its files as you need them, and name each as evidence with source "repository" and its path as ref. Change nothing.'] : []),
+    ...(!apart && pack.sources.some((x) => x === 'repository' || x === 'docs') ? ['The repository is the folder you are in: read its files as you need them, and name each as evidence with source "repository" and its path as ref. Change nothing.'] : []),
   ].join('\n\n');
   let answer: Answer;
-  try { answer = await (s.agent ?? askAgent(root, join(s.home ?? dataHome(), 'agentops')))(pack, prompt); } catch (e) { return failed((e as Error).message); }
+  try { answer = await (s.agent ?? (apart ? askApartFrom : askAgent)(root, join(s.home ?? dataHome(), 'agentops')))(pack, prompt); } catch (e) { return failed((e as Error).message); }
   const spent = answer.costUsd ?? pack.budget.run;
   let raw: unknown;
   try { raw = answerOf(answer.text); } catch (e) { return failed((e as Error).message, spent); }
@@ -284,19 +296,28 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       return 0;
     }
     if (sub === 'place') { if (!name || !file) { out(ROLE_HELP); return 2; } out(placeRole(where(root, s), name, file)); return 0; }
+    if (sub === 'repositories') {
+      const list = positional(args).slice(1);
+      if (!list.length) out(settings.repositories?.length ? settings.repositories.join('\n') : 'No repositories yet: onecrew role repositories <owner/name>...');
+      else out(setRepositories(root, list[0] === 'none' ? [] : list));
+      return 0;
+    }
     if (sub === 'watch') {
+      // A named runner starts only the roles placed on it that the engine reads for; without one, the company server's are left to it.
+      const runner = flag(args, 'runner');
+      const enabled = settings.enabled.filter((n) => (runner ? settings.placement?.[n] === runner && loaded.packs.find((p) => p.name === n)?.runner.startsWith('builtin:') : settings.placement?.[n] !== 'company-server'));
       const st = store(root, s);
       const now = s.now ?? Date.now();
       let started = 0;
       const called = new Set<string>();
       // Unanswered notes past their deadline move up first, so a role started below reads its notes as they now stand.
-      const moved = escalateOverdue(st, loaded.packs, settings.enabled, deadlines(settings), now);
+      const moved = escalateOverdue(st, loaded.packs, enabled, deadlines(settings), now);
       for (const m of moved) {
         out(`${m.note} moved from ${m.from} to ${m.to ?? 'your Inbox'} after ${m.age} without an answer: ${m.why}`);
         // Issue 279: the delivery rules hear of each move, by ids, roles, age and why; never the note's detail or evidence.
         send(root, { key: `escalated:${m.note}`, source: m.from, kind: 'escalated', severity: m.severity, title: `${m.note} moved from ${m.from} to ${m.to ?? 'a person'} after ${m.age} (${m.why}): ${m.title}`, ...(m.item ? { item: m.item } : {}) }, s.home ? { home: s.home, now } : { now });
       }
-      for (const { event, roles } of newEvents(st, s.api ?? ghApi, loaded.packs, settings)) {
+      for (const { event, roles } of newEvents(st, s.api ?? ghApi, loaded.packs, { ...settings, enabled })) {
         for (const role of roles) {
           const p = loaded.packs.find((x) => x.name === role)!;
           if (unconnected(p, settings).length) continue;
@@ -336,7 +357,15 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       for (const l of pack.instructions.split('\n')) out(l);
       return 0;
     }
-    if (sub === 'on' || sub === 'off') { out(switchRole(where(root, s), name, sub === 'on')); return 0; }
+    if (sub === 'on') {
+      const budget = flag(args, 'month-budget'), given = { repositories: valuesOf(args, 'repository'), objectives: valuesOf(args, 'objective'), spending: valuesOf(args, 'spent-in').map((x) => x.replace('=', ',')).join('\n'), ...(budget !== undefined ? { monthBudget: Number(budget) } : {}) };
+      if (args.includes('--connect') || given.repositories.length || given.objectives.length || given.spending || budget !== undefined) for (const l of makeReady(root, pack, given)) out(l);
+      const lacks = setupOf(pack, readSettings(root));
+      out(switchRole(where(root, s), name, true));
+      if (lacks.ask.length) out(`It has nothing to work from yet: onecrew role on ${name} ${lacks.ask.map((x) => optionFor[x]).join(' ')}`);
+      return 0;
+    }
+    if (sub === 'off') { out(switchRole(where(root, s), name, false)); return 0; }
     const missing = unconnected(pack, settings);
     if (sub === 'prompt') { const st = store(root, s); out(buildPrompt(pack, [], notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings))); return 0; }
     if (sub === 'run' || sub === 'record') {
@@ -344,7 +373,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       const trigger = flag(args, 'trigger') ?? 'manual';
       if (!TRIGGER.test(trigger)) { out('--trigger is a short name such as schedule or ci-failed:owner/name:123'); return 2; }
       if (sub === 'run') {
-        return (await runAny(root, pack, s, trigger, settings, out, json)).code;
+        return (await runAny(root, pack, args.includes('--evidence-only') ? { ...s, apart: true } : s, trigger, settings, out, json)).code;
       }
       if (!file) { out(ROLE_HELP); return 2; }
       const spentText = flag(args, 'spent');
@@ -411,13 +440,14 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
     }
     if (sub === 'approve') {
       if (!args.includes('--yes')) { for (const l of it.post || it.message ? reviewLines() : preview(settings, f)) out(l); out(`Nothing was written. To write it: onecrew inbox approve ${it.id} --yes`); return 0; }
-      const done = await answerItem(where(root, s), it.id, 'approve', { ...as, ...(s.api ? { api: s.api } : {}), ...(s.now !== undefined ? { now: s.now } : {}) });
+      const done = await answerItem(where(root, s), it.id, 'approve', { ...as, ...(flag(args, 'type') || flag(args, 'title') ? { issue: { ...(flag(args, 'type') ? { type: flag(args, 'type')! } : {}), ...(flag(args, 'title') ? { title: flag(args, 'title')! } : {}) } } : {}), ...(s.api ? { api: s.api } : {}), ...(s.now !== undefined ? { now: s.now } : {}) });
       out(`${done.id}: ${done.result}`);
       return 0;
     }
     if (sub === 'reject') { const r = await answerItem(where(root, s), it.id, 'reject', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} rejected; ${f ? `${f.id} is dismissed and comes back only if it gets worse.` : 'it will not be shown again.'}`); return 0; }
     if (sub === 'return') { const r = await answerItem(where(root, s), it.id, 'return', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} sent back to ${r.role} with your reason; it comes back to you when ${r.role} next finds it.`); return 0; }
-    if (sub === 'done') { const r = await answerItem(where(root, s), it.id, 'done', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} marked read.`); return 0; }
+    if (sub === 'done') { const r = await answerItem(where(root, s), it.id, 'done', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} acknowledged.`); return 0; }
+    if (sub === 'ignore') { const r = await answerItem(where(root, s), it.id, 'ignore', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} ignored; it comes back only if it gets worse.`); return 0; }
   } catch (e) { out((e as Error).message); return 1; }
   out(INBOX_HELP);
   return 2;

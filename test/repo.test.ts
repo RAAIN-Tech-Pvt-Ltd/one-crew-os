@@ -177,6 +177,9 @@ test('hooks refuse protected edits and agent signatures, and fail open when they
   const edit = await runHook('protected-paths', payload({ tool_name: 'Write', tool_input: { file_path: join(r.root, '.env') } }), {}, r.root);
   assert.equal(edit.code, 2);
   assert.match(edit.stderr ?? '', /secrets file/);
+  const write = async (file: string) => (await runHook('protected-paths', payload({ tool_name: 'Write', tool_input: { file_path: join(r.root, file) } }), {}, r.root)).code;
+  for (const real of ['.env.release', '.env.local', 'apps/web/.env', 'apps/web/.env.production', '.env.example.local']) assert.equal(await write(real), 2, `${real} holds secrets`);
+  for (const template of ['.env.example', '.env.release.example', 'apps/web/.env.example']) assert.equal(await write(template), 0, `${template} holds placeholders`);
   assert.equal((await runHook('protected-paths', payload({ tool_name: 'Write', tool_input: { file_path: join(r.root, 'src', 'ok.ts') } }), {}, r.root)).code, 0);
   const sig = await runHook('refuse-signature', payload({ tool_name: 'Bash', tool_input: { command: 'git commit -m "x\n\nCo-Authored-By: Claude <noreply@anthropic.com>"' } }), {}, r.root);
   assert.equal(sig.code, 2);

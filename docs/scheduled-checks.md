@@ -33,6 +33,13 @@ live in `.onecrew/schedule.json`: commit it and everyone working on the reposito
 **When**, in local time: `hourly`, `every 30m`, `every 6h`, `daily 02:00`, `weekdays 09:00`, `weekly mon 08:00`,
 `monthly 1 03:00`. The shortest interval is 15 minutes.
 
+## In the browser
+
+Open **Work**, then **Scheduled jobs**. **Add a job** asks what it does (a coding agent's task, a check, or testing the open pull
+requests), when, and for an agent how far it may go and the most it may spend. Each job has **Run now**, **Pause** and **Remove**,
+and under the list is what the jobs did. If nothing on this computer starts them yet, the page says so and has the button that
+turns it on. **Runs**, beside it, lists every task a coding agent worked on, with the files it changed and its steps.
+
 ## Make it run on its own
 
 ```

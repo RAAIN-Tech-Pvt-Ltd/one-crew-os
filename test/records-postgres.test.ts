@@ -1,5 +1,5 @@
-// Records on a real PostgreSQL server (issue 220): runs when ONECREW_TEST_POSTGRES holds a connection string to an
-// empty database, and is skipped otherwise. The same moves are covered with a stand-in in records-move.test.ts.
+// Records on a real PostgreSQL server (issue 220): runs when ONECREW_TEST_POSTGRES holds a connection string whose
+// person may create databases, and is skipped otherwise. The same moves are covered with a stand-in in records-move.test.ts.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,12 +12,13 @@ import { planCommand } from '../src/core/storage/plan-cli.ts';
 import { readPlan } from '../src/core/storage/plan.ts';
 import { RemoteStorage } from '../src/core/storage/remote.ts';
 import { execFileSync } from 'node:child_process';
+import { ownDatabase } from './fixtures/own-database.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { runs, startRun } from '../src/core/workflows/engine.ts';
 import { WORKFLOWS } from '../src/core/workflows/templates.ts';
 import { savePlan, DEFAULTS } from '../src/core/storage/plan.ts';
 
-const url = process.env.ONECREW_TEST_POSTGRES;
+const url = await ownDatabase(process.env.ONECREW_TEST_POSTGRES, 'records');
 
 function clear(): void {
   const s = new RemoteStorage('postgres', url!);

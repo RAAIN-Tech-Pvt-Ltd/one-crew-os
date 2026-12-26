@@ -39,7 +39,8 @@ export function TerminalDrawer({ open, onClose }: { open: boolean; onClose: () =
           ].map((b) => <button key={b.label} type="button" title={b.label} aria-label={b.label} onClick={b.run} className={TOOL}><b.icon className="size-3.5" /></button>)}
         </div>
       </div>
-      <TerminalScreen again={generation} active={open} onStatus={setStatus} />
+      {/* The page around it has the menu, so this one draws only its content and its input. */}
+      <TerminalScreen what="panel" again={generation} active={open} onStatus={setStatus} />
     </section>
   );
 }
