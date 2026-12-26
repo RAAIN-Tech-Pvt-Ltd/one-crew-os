@@ -32,7 +32,7 @@ Free does not mean finished. Each capability carries its own status (verified, b
 
 ## What needs an account
 
-Two things go through our server, so they need a free [onecrew account](account.md): sync of a repository's work state between your machines, and share links for reports. The server is not running yet; until it is, [sync through a folder](session-continuity.md) every machine can reach, and send a report as a file.
+Two things go through our server, so they need a free [onecrew account](account.md): sync of a repository's work state between your machines, and share links for reports. Accounts are not open yet; until they are, [sync through a folder](session-continuity.md) every machine can reach, and send a report as a file.
 
 ## If paid modules come later
 

@@ -26,7 +26,7 @@ export const ASSETS = ['onecrew-cli.tgz', 'install.sh', 'install.ps1', 'SHA256SU
 /** The files the release page carries: everything SHA256SUMS lists, and the list. Throws when a file or a system is missing. */
 export function releaseFiles(sums, version, platforms = PLATFORMS) {
   const listed = sums.split('\n').filter(Boolean).map((l) => l.split(/\s+/)[1]);
-  const want = [...ASSETS.filter((f) => f !== 'SHA256SUMS'), ...platforms.map((p) => `onecrew-${version}-${p}.tar.gz`)];
+  const want = [...ASSETS.filter((f) => f !== 'SHA256SUMS'), ...platforms.map((p) => `onecrewos-cli-${version}-${p}.tar.gz`)];
   const missing = want.filter((f) => !listed.includes(f));
   if (missing.length) throw new Error(`SHA256SUMS does not list ${missing.join(', ')}: run build-packages.mjs, build-bundle.mjs --all, then checksums.mjs`);
   return [...listed, 'SHA256SUMS'];
@@ -53,8 +53,8 @@ export function releaseBody(section, version, repo) {
     '```',
     '',
     'Neither Node.js nor git is needed: on a computer without them the same lines install the download that brings its own',
-    `Node.js. On Debian and Ubuntu you can also download \`onecrew_${version}_amd64.deb\` (or \`_arm64.deb\`) below and run`,
-    `\`sudo apt install ./onecrew_${version}_amd64.deb\`.`,
+    `Node.js. On Debian and Ubuntu you can also download \`onecrewos-cli_${version}_amd64.deb\` (or \`_arm64.deb\`) below and run`,
+    `\`sudo apt install ./onecrewos-cli_${version}_amd64.deb\`.`,
     '',
     'Already installed? Run the same line again: it moves your copy to this version. Without `ONECREW_VERSION` the',
     'scripts install the newest release.',

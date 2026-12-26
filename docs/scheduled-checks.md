@@ -63,8 +63,7 @@ writes `.github/workflows/onecrew-schedule.yml`, which runs the same jobs at the
 A job that finds something fails the run, and GitHub tells you by email. Export again after changing the schedule or
 after a clock change, since cron runs in UTC.
 
-> Note: The workflow installs onecrew from npm, and the package is not published yet. Until it is, the export works
-> only in a repository that carries onecrew itself.
+> Note: The workflow installs onecrew from npm, as `@raaintech/onecrewos-cli`, unless the repository carries onecrew itself.
 
 ## What a finding looks like
 

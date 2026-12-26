@@ -16,7 +16,7 @@ const posix = process.platform === 'linux' || process.platform === 'darwin';
 function release(version: string, prints = version, doctorCode = 0): { from: string; cleanup: () => void } {
   const work = mkdtempSync(join(tmpdir(), 'crew-smoke-'));
   const from = join(work, 'release');
-  const top = `onecrew-${version}-${platform()}`;
+  const top = `onecrewos-cli-${version}-${platform()}`;
   const stage = join(work, 'stage', top);
   mkdirSync(join(stage, 'bin'), { recursive: true });
   mkdirSync(from);
@@ -58,7 +58,7 @@ test('install smoke names a command that fails and a version that is not the rel
 test('install smoke stops after a failed install, and leaves no folder behind', { skip: !posix }, () => {
   const r = release('0.1.0');
   try {
-    writeFileSync(join(r.from, 'SHA256SUMS'), `${'0'.repeat(64)}  onecrew-0.1.0-${platform()}.tar.gz\n`);
+    writeFileSync(join(r.from, 'SHA256SUMS'), `${'0'.repeat(64)}  onecrewos-cli-0.1.0-${platform()}.tar.gz\n`);
     const smokes = () => readdirSync(tmpdir()).filter((n) => n.startsWith('onecrew-smoke-')).length;
     const before = smokes();
     const rows = smoke({ from: r.from, version: '0.1.0' });

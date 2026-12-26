@@ -871,6 +871,7 @@ describe('the chat and the company server', () => {
     fireEvent.click(row('Google Drive').getByRole('button', { name: 'Connect' }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('https://crew.acme.test/connect/google')).toBeTruthy();
+    expect(within(dialog).getByText(/A gmail\.com address: choose/).textContent).toMatch(/External.*Test users.*org_internal/);
     fireEvent.change(within(dialog).getByLabelText('Client ID'), { target: { value: '1.apps.googleusercontent.com' } });
     fireEvent.change(within(dialog).getByLabelText('Client secret'), { target: { value: 'secret-of-the-client' } });
     await flush(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in with Google' })); });

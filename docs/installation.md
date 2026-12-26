@@ -26,6 +26,17 @@ Terminal profile with the product's logo), choose your project folder (Windows o
 [setup questions](setup.md), then open the [workspace terminal](workspace-terminal.md). Run it again to update.
 `ONECREW_VERSION` picks a released version, `ONECREW_DIR` the folder, and `ONECREW_REPO` a mirror.
 
+### With Homebrew or Scoop
+
+| System | Commands |
+| --- | --- |
+| macOS and Linux, with [Homebrew](https://brew.sh) | `brew install raain-tech-pvt-ltd/tap/onecrewos-cli` |
+| Windows, with [Scoop](https://scoop.sh) | `scoop bucket add raaintech https://github.com/RAAIN-Tech-Pvt-Ltd/scoop-bucket`, then `scoop install raaintech/onecrewos-cli` |
+
+Every channel has the same package name, `onecrewos-cli`, and installs the command `onecrew`. Both bring their
+own Node.js. Installed, run and removed from these addresses on Linux and on Windows 11; Homebrew has not been
+tried on a Mac.
+
 ### Without Node.js or git
 
 When Node.js 24, npm or git is missing, the same line installs the release's download for your system instead. It brings
@@ -133,9 +144,9 @@ onecrew writes its own settings, logs and process records **outside your reposit
 - Stop everything onecrew started: `onecrew down`. Remove its data: delete the data folder above. Files written into your
   projects stay until you delete them; `onecrew files` lists them.
 
-## Package: name decided, not published yet
+## With npm
 
-The npm package's name is decided and the release pipeline builds it, but **it has not been published yet**. This page will say so the day it is.
+Published on npm from 0.1.1, as [`@raaintech/onecrewos-cli`](https://www.npmjs.com/package/@raaintech/onecrewos-cli).
 
 | Channel | Package | Global install | In a project or monorepo |
 | --- | --- | --- | --- |
@@ -151,8 +162,8 @@ Every release is a tag in the public repository, and its release page carries th
 packages, the npm package, both install scripts and `SHA256SUMS`. Set `ONECREW_VERSION` and fetch the script of that same release:
 
 ```
-$env:ONECREW_VERSION = '0.1.1'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.1/install.ps1 | iex     # Windows
-curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.1/install.sh | ONECREW_VERSION=0.1.1 sh            # macOS, Linux
+$env:ONECREW_VERSION = '0.1.2'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.2/install.ps1 | iex     # Windows
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.2/install.sh | ONECREW_VERSION=0.1.2 sh            # macOS, Linux
 ```
 
 Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest
@@ -172,7 +183,7 @@ the program. Tools that ship only an installer compile theirs first, and some pu
 | --- | --- |
 | A download for each operating system and processor that brings its own Node.js | on every release from 0.1.1 |
 | Debian and Ubuntu package (`.deb`) | on every release from 0.1.1 |
-| Homebrew, Scoop | the formula and the manifest are made with each release; their repositories are not published yet |
+| Homebrew, Scoop | published from 0.1.1: [the commands](#with-homebrew-or-scoop) |
 | winget | planned: it takes only a Windows program or installer |
 | Container image for CI jobs | planned |
 | Pinning a onecrew version per project in `.onecrew/config` | planned |

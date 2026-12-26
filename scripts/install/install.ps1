@@ -55,18 +55,19 @@ $ErrorActionPreference = 'Stop'
             }
             Write-Host "Installing OneCrew OS from $base (for your user; no administrator, no Node.js needed)"
             $sums = & $fetch 'SHA256SUMS'
-            $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match "  onecrew-$version-$plat\.tar\.gz$" })[-1]
+            # The first releases named their downloads onecrew-<version>.
+            $line = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match "  onecrew(os-cli)?-$version-$plat\.tar\.gz$" })[-1]
             if (-not $line) { throw "No artifact for $plat $wanted is listed in $base/SHA256SUMS. With Node.js 24 and git installed, run this again." }
             $want, $name = $line -split '\s+', 2
             $file = & $fetch $name
             if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $want) { throw "$name does not match its checksum. Nothing was installed." }
-            $ver = $name -replace '^onecrew-', '' -replace "-$plat\.tar\.gz$", ''
+            $ver = $name -replace '^onecrew(os-cli)?-', '' -replace "-$plat\.tar\.gz$", ''
             & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $file -C $tmp
             if ($LASTEXITCODE -ne 0) { throw "$name could not be unpacked. Nothing was installed." }
             New-Item -ItemType Directory -Force -Path $root, $bin | Out-Null
             $target = Join-Path $root $ver
             if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-            Move-Item -LiteralPath (Join-Path $tmp "onecrew-$ver-$plat") -Destination $target
+            Move-Item -LiteralPath (Join-Path $tmp ($name -replace '\.tar\.gz$', '')) -Destination $target
             Set-Content -LiteralPath $shim -Encoding Default -Value "@echo off`r`ncall `"$target\bin\onecrew.cmd`" %*"
             Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^\d' -and $_.Name -ne $ver } | Remove-Item -Recurse -Force
             Write-Host "Installed $ver. The Node.js it runs on is bundled with it, as a separate file."

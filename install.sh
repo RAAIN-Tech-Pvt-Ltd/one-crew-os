@@ -110,19 +110,21 @@ bundle_install() {
   trap 'rm -rf "$tmp"' EXIT
   echo "Installing OneCrew OS from $base (for your user; no sudo, no Node.js needed)"
   fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
-  pattern="  onecrew-${version:-[0-9][^ ]*}-$plat\.tar\.gz\$"
+  # The first releases named their downloads onecrew-<version>.
+  pattern="  onecrew(os-cli)?-${version:-[0-9][^ ]*}-$plat\.tar\.gz\$"
   line=$(grep -E "$pattern" "$tmp/SHA256SUMS" | tail -1 || true)
   [ -n "$line" ] || fail "no artifact for $plat${version:+ version $version} is listed in $base/SHA256SUMS. With Node.js 24 and git installed, run this again."
   want="${line%% *}"
   name="${line##* }"
   fetch "$base/$name" "$tmp/$name"
   [ "$(sha256_of "$tmp/$name")" = "$want" ] || fail "$name does not match its checksum. Nothing was installed."
-  ver="${name#onecrew-}"
+  ver="${name#onecrewos-cli-}"
+  ver="${ver#onecrew-}"
   ver="${ver%-$plat.tar.gz}"
   tar -xzf "$tmp/$name" -C "$tmp" || fail "$name could not be unpacked. Nothing was installed."
   mkdir -p "$root" "$bin"
   rm -rf "$root/$ver"
-  mv "$tmp/onecrew-$ver-$plat" "$root/$ver"
+  mv "$tmp/${name%.tar.gz}" "$root/$ver"
   ln -sfn "$root/$ver" "$root/current"
   ln -sf "$root/current/bin/onecrew" "$bin/onecrew"
   for old in "$root"/*; do

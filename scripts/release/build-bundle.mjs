@@ -3,8 +3,8 @@
 // machine without Node can run onecrew. The runtime is a separate file inside the artifact: it is bundled, not embedded
 // in one executable, and not runtime-free.
 //   node scripts/release/build-bundle.mjs [--platform linux-x64 | --all] [--node-archive <file>] [--node-version 24.x.y]
-// Writes build/out/onecrew-<version>-<platform>.tar.gz, and for Linux also a Debian package with the same content,
-// onecrew_<version>_<cpu>.deb. checksums.mjs lists them afterwards. Nothing is published. Any system builds all of them.
+// Writes build/out/onecrewos-cli-<version>-<platform>.tar.gz, and for Linux also a Debian package with the same content,
+// onecrewos-cli_<version>_<cpu>.deb. checksums.mjs lists them afterwards. Nothing is published. Any system builds all of them.
 // Needs build/engine: run `node scripts/release/build-packages.mjs --only npm` first. A downloaded Node is kept in build/node.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -92,8 +92,10 @@ export function debPackage({ version, cpu, entries, brand: { sentence, home, com
   add({ link: '../lib/onecrew/bin/onecrew' }, 'usr/bin/onecrew');
   const size = Math.ceil(entries.reduce((n, e) => n + Buffer.byteLength(e.data), 0) / 1024);
   const control = [
-    'Package: onecrew', `Version: ${version}`, `Architecture: ${cpu === 'x64' ? 'amd64' : cpu}`, `Installed-Size: ${size}`,
+    'Package: onecrewos-cli', `Version: ${version}`, `Architecture: ${cpu === 'x64' ? 'amd64' : cpu}`, `Installed-Size: ${size}`,
     `Maintainer: ${company}`, `Homepage: ${home}`, 'Section: devel', 'Priority: optional', 'Recommends: git',
+    // 0.1.1 was packaged as onecrew: this one takes its place.
+    'Provides: onecrew', 'Conflicts: onecrew', 'Replaces: onecrew',
     `Description: ${sentence.split(':')[0]}`, ` ${sentence}`, ' Its Node.js runtime is included.', '',
   ].join('\n');
   return ar([['debian-binary', Buffer.from('2.0\n')], ['control.tar.gz', tarGz([{ path: './', dir: true }, { path: './control', data: control }])], ['data.tar.gz', tarGz(data)]]);
@@ -115,13 +117,13 @@ export function buildBundle({ platform, nodeArchive: given, nodeVersion = proces
     ...filesOf(engine, 'engine'),
   ];
   mkdirSync(OUT, { recursive: true });
-  const top = `onecrew-${version}-${platform}`;
+  const top = `onecrewos-cli-${version}-${platform}`;
   const files = [join(OUT, `${top}.tar.gz`)];
   writeFileSync(files[0], tarGz(entries.map((e) => ({ ...e, path: `${top}/${e.path}` }))));
   if (platform.startsWith('linux-')) {
     const brand = JSON.parse(readFileSync(join(ROOT, 'brand.json'), 'utf8'));
     const cpu = platform.slice('linux-'.length);
-    files.push(join(OUT, `onecrew_${version}_${cpu === 'x64' ? 'amd64' : cpu}.deb`));
+    files.push(join(OUT, `onecrewos-cli_${version}_${cpu === 'x64' ? 'amd64' : cpu}.deb`));
     writeFileSync(files[1], debPackage({ version, cpu, entries, brand }));
   }
   return { files, version, platform };

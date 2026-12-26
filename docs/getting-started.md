@@ -57,7 +57,7 @@ npm link
 onecrew --version
 ```
 
-You should see `onecrew 0.1.1` (or a later version). If `onecrew` is not found, open a new terminal and try again;
+You should see `onecrew 0.1.2` (or a later version). If `onecrew` is not found, open a new terminal and try again;
 `npm link` changes your PATH for terminals opened after it. Keep this folder: onecrew runs from it, and
 [Updating](updating.md) pulls new versions into it.
 

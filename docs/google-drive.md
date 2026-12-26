@@ -24,6 +24,19 @@ five minutes. After that, connecting is one press.
 | **Sign in with Google**, steps 1 to 6 | you run a company server. This is the usual way |
 | [A key file](#the-second-way-a-key-file) | you work without a server, or do not want the connection to belong to a person's account |
 
+## Choose the Google account first
+
+The folders belong to the Google account you choose in step 6. It can be a different email from the one you use for onecrew.
+Which kind it is decides one setting in step 3:
+
+| The account that will own the folders | Audience in step 3 | What to expect |
+| --- | --- | --- |
+| A company address in Google Workspace, such as `you@acme.com` | **Internal** | nothing to renew each week, no warning page |
+| A `gmail.com` address, even one you use only for the company | **External**, with that address under **Test users** | Google warns that the app is not verified, and ends the access after 7 days until you publish the app |
+
+An **Internal** app refuses every address outside its own organization with "Error 403: org_internal", also the address that
+made the app.
+
 ## Step 1: Make a Google Cloud project
 
 1. On the server, open **Server**. Beside **Google Drive** press **Connect**. The window shows these steps with their links.
@@ -39,11 +52,19 @@ Drive API**, and press **Enable**. Google may label it "Google Enterprise API". 
 
 1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and press **Get started**.
 2. Type a name, such as `Acme OneCrew OS`, and your email.
-3. Under **Audience** choose **Internal**. Only your company can then use it, and Google has nothing to review.
+3. Under **Audience** choose **Internal** for a Google Workspace address, or **External** for a `gmail.com` address. If
+   **Internal** cannot be chosen, the project is not in an organization: use **External**.
 
-> Note: No **Internal**? Your account is not in a Google Workspace. Choose **External** and add your own email under **Test
-> users**. Google then [ends the access after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration) (read
-> 2026-12-25), and you connect again, until you publish the app.
+With **External**, do this too:
+
+1. Open [Audience](https://console.cloud.google.com/auth/audience) and add the address from step 6 under **Test users**.
+2. While the app is in testing, Google [ends the access after 7 days](https://developers.google.com/identity/protocols/oauth2#expiration)
+   and you connect again. To stop that, press **Publish app** on the same page once it works, then connect again. Google names
+   the 7 days for apps in testing only.
+3. A published app that Google has not verified still shows the warning, and [100 people at most](https://support.google.com/cloud/answer/15549945)
+   can ever allow it. onecrew needs one.
+
+Google's pages were read on 2026-12-26.
 
 ## Step 4: Make the client
 
@@ -54,14 +75,20 @@ Drive API**, and press **Enable**. Google may label it "Google Enterprise API". 
 
 ## Step 5: Paste the two values
 
-Copy the **Client ID** and the **Client secret** into the window. Leave **Folder to use** empty and onecrew makes a folder named
-`OneCrew OS`, or paste the address of a folder you can edit, for example in a Shared drive.
+Copy the **Client ID** and the **Client secret** into the window. Leave the folder field empty and onecrew makes a folder
+named `OneCrew OS` for you. This is the usual way.
+
+To use a folder you already have:
+
+1. Open it in [Google Drive](https://drive.google.com), signed in with the account you will connect. It must be able to edit the folder.
+2. Copy the address from the browser's address bar. It looks like `https://drive.google.com/drive/folders/1AbC...`.
+3. Paste it into the folder field.
 
 The secret works like a password. The server keeps it in its own closed data folder.
 
 ## Step 6: Allow it
 
-Press **Sign in with Google**, choose the account that should own the folders, and leave Google Drive ticked. You come back to
+Press **Sign in with Google**, choose the account that should own the folders, the one step 3 was set for, and leave Google Drive ticked. If Google warns that the app is not verified, continue: it is your own app. You come back to
 the server, and the row says **Connected**, with the account and how many folders are set up.
 
 Everything the server does in Drive is done as that account. A separate account made for this keeps working when a person leaves.
@@ -126,9 +153,10 @@ On the server, an owner opens the terminal with the button at the top right of t
 | You see | Do this |
 | --- | --- |
 | Google says `redirect_uri_mismatch` | the address under **Authorized redirect URIs** must be exactly the one the window shows |
+| "restricted to users within its organization", `org_internal` | the app is **Internal** and you chose an address outside its organization. A `gmail.com` address is always outside. Choose your Google Workspace address, or open [Audience](https://console.cloud.google.com/auth/audience), change the app to **External** and add the address under **Test users**. The Client ID and secret stay the same |
 | "administrator does not allow this app" | your Google Workspace administrator allows the client ID under **Security**, **Access and data control**, **API controls** |
 | "Google Drive was not ticked" | connect again and leave the Google Drive box ticked |
-| "Google ended the Drive sign-in" | press **Connect again**. It ends when the account's password changes, the access is removed, or after 7 days with **External** in testing |
+| "Google ended the Drive sign-in" | press **Connect again**. It ends when the account's password changes, the access is removed, or after 7 days with **External** in testing: [publish the app](#step-3-say-who-may-use-it) |
 | "that is not a service account key" | paste the whole file, from the first `{` to the last `}` |
 | "that folder is not shared with ..." | share the folder with exactly that email, wait a minute, and connect again |
 | Google says the API has not been used or is disabled | step 2, in the same project as the service account |

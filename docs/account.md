@@ -4,7 +4,7 @@ A free account for sync and report links. How to sign in, link and remove machin
 
 An account is free and optional. It is used for two things: `onecrew sync push` and `pull`, which move a repository's work state between your machines, and `onecrew reports share`, which makes a report link that expires. Everything else works without one.
 
-> Built: Sign-in, linked machines, encrypted sync and share links are built and tested end to end against a local server. Not live yet: the hosted server is not running, so there is nothing to sign in to today.
+> Built: Sign-in, linked machines, encrypted sync and share links are built and tested end to end against a local server. Not open yet: the server runs only as our own test, and this release of onecrew does not connect to it, so `onecrew login` cannot be used today.
 
 ## Link a machine
 

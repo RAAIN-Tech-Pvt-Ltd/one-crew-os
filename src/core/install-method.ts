@@ -14,12 +14,12 @@ const norm = (p: string): string => p.replace(/\\/g, '/').toLowerCase();
 /** `product` is the folder holding the running code; `hasGit` whether it is a git checkout. */
 export function detectInstall(product: string, hasGit: boolean): InstallInfo {
   const p = norm(product);
-  if (/\/(cellar|homebrew|linuxbrew)\//.test(p)) return { method: 'homebrew', command: 'brew update && brew upgrade onecrew' };
-  if (/\/scoop\/(apps|persist)\//.test(p)) return { method: 'scoop', command: 'scoop update onecrew' };
+  if (/\/(cellar|homebrew|linuxbrew)\//.test(p)) return { method: 'homebrew', command: 'brew update && brew upgrade onecrewos-cli' };
+  if (/\/scoop\/(apps|persist)\//.test(p)) return { method: 'scoop', command: 'scoop update onecrewos-cli' };
   if (/\/(winget|windowsapps)\//.test(p)) return { method: 'winget', command: 'winget upgrade onecrew' };
   if (`${p}/`.includes(`/node_modules/${NPM_PACKAGE}/`)) return { method: 'npm', command: `npm install -g ${NPM_PACKAGE}@latest` };
   if (/^\/(usr\/lib|usr\/share|opt)\/onecrew(\/|$)/.test(p)) {
-    return { method: 'apt', command: 'sudo apt install ./onecrew_<version>_<cpu>.deb', note: `It came from a .deb file. Download the newest one from ${SOURCE}/releases first.` };
+    return { method: 'apt', command: 'sudo apt install ./onecrewos-cli_<version>_<cpu>.deb', note: `It came from a .deb file. Download the newest one from ${SOURCE}/releases first.` };
   }
   // The download with its own Node.js: the install script keeps each version in a folder of its own.
   if (/\/bundle\/\d+\.\d+\.\d+[^/]*\/engine$/.test(p)) {

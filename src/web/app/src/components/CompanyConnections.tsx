@@ -50,9 +50,10 @@ const CLOUD = 'https://console.cloud.google.com';
 const googleSteps = (back: string): ReactNode[] => [
   <><Away href={`${CLOUD}/projectcreate`}>Make a Google Cloud project</Away>, named onecrew for example, and select it at the top of the page.</>,
   <>Open the <Away href={`${CLOUD}/apis/library/drive.googleapis.com`}>Google Drive API</Away> and press Enable.</>,
-  <>Open <Away href={`${CLOUD}/auth/overview`}>Google Auth Platform</Away> and press Get started. Under Audience choose <strong>Internal</strong>, so that only your company can use it and Google has nothing to review.</>,
+  <>Open <Away href={`${CLOUD}/auth/overview`}>Google Auth Platform</Away> and press Get started. Audience depends on the Google account that will own the folders:<ul className="mt-1 list-disc space-y-1 pl-5"><li>A company address in Google Workspace, such as you@acme.com: choose <strong>Internal</strong>.</li><li>A gmail.com address: choose <strong>External</strong>, then add that address under Test users. Internal always refuses it, with "Error 403: org_internal".</li></ul></>,
   <>Open <Away href={`${CLOUD}/auth/clients`}>Clients</Away>, Create client, Web application. Under Authorized redirect URIs add this address:<CopyLine text={back} /></>,
-  <>Copy the client ID and the client secret into the fields below.</>,
+  <>Copy the client ID and the client secret into the fields below. Leave the folder empty unless you already have one for the company.</>,
+  <>Press Sign in with Google and choose that same Google account. It can differ from the one you use for onecrew. With External, Google warns that the app is not verified: it is your own, so continue.</>,
 ];
 const slackSteps = (make: string): ReactNode[] => [
   <><Away href={make}>Make the Slack app</Away>. Everything is filled in: choose your workspace, then Next and Create.</>,
@@ -100,7 +101,7 @@ export function CompanyConnections({ c, drive, person, reload }: { c: Connect; d
             {google.clientId ? <ConnectButton kind="google" name="Google Drive" again={drive.account !== undefined} /> : null}
             <FormAction action="connect-start" extra={{ kind: 'google' }} confirm label={google.clientId ? 'Change' : 'Connect'} size="sm" variant={google.clientId ? 'ghost' : 'default'} icon={Link2} title="Connect Google Drive" submit="Sign in with Google" onDone={gone} steps={googleSteps(google.back)}
               description="Google wants your company to register once. After that, connecting is one press."
-              fields={[{ name: 'clientId', label: 'Client ID', required: true, value: google.clientId ?? '', placeholder: '….apps.googleusercontent.com' }, { name: 'clientSecret', label: 'Client secret', kind: 'password', required: !google.clientId, ...(google.clientId ? { hint: 'Empty keeps the one it has' } : {}) }, { name: 'folder', label: 'Folder to use', placeholder: 'https://drive.google.com/drive/folders/...', hint: 'Empty makes a folder named OneCrew OS' }]} />
+              fields={[{ name: 'clientId', label: 'Client ID', required: true, value: google.clientId ?? '', placeholder: '….apps.googleusercontent.com' }, { name: 'clientSecret', label: 'Client secret', kind: 'password', required: !google.clientId, ...(google.clientId ? { hint: 'Empty keeps the one it has' } : {}) }, { name: 'folder', label: 'Existing Drive folder', placeholder: 'https://drive.google.com/drive/folders/...', hint: 'Leave empty: a folder named OneCrew OS is made for you. To use your own, open it in Google Drive and copy the address from the browser\'s address bar' }]} />
             {drive.account ? <Button size="sm" variant="ghost" onClick={() => remove('server-drive-remove')}>Disconnect<span className="sr-only"> Google Drive</span></Button>
               : <FormAction action="server-drive" confirm label="Use a key file" size="sm" variant="ghost" icon={HardDrive} title="Connect Google Drive with a key file" submit="Connect" onDone={reload} steps={KEY_STEPS}
                 description="For a company that wants a service account instead of a person's sign-in. The key is kept in this server's closed data folder, never in a repository."

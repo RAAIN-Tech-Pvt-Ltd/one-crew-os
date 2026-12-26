@@ -2,6 +2,16 @@
 
 Every release of OneCrew OS, newest first. Install a given version with the commands in the README.
 
+## v0.1.2 (2026-12-26)
+
+### Changed
+
+- One package name in every install channel
+
+### Fixed
+
+- The Drive form says where a folder's address comes from
+
 ## v0.1.1 (2026-12-26)
 
 ### Security

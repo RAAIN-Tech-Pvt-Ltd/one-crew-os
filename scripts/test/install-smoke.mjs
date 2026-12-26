@@ -5,7 +5,7 @@
 //
 //   node scripts/test/install-smoke.mjs [--from <folder>] [--build]
 //
-// --from   a release folder with SHA256SUMS and onecrew-<version>-<os>-<cpu>.tar.gz (default: build/out)
+// --from   a release folder with SHA256SUMS and onecrewos-cli-<version>-<os>-<cpu>.tar.gz (default: build/out)
 // --build  build the npm package and this system's artifact into build/out first (downloads the official Node runtime)
 //
 // Everything happens in a new temporary folder, which is removed afterwards. Prints one line per step and exits 1 when
@@ -106,7 +106,7 @@ function main(argv) {
     execFileSync(process.execPath, [join(ROOT, 'scripts', 'release', 'build-bundle.mjs'), '--platform', platform()], { stdio: 'inherit' });
     execFileSync(process.execPath, [join(ROOT, 'scripts', 'release', 'checksums.mjs')], { stdio: 'inherit' });
   }
-  const artifact = join(from, `onecrew-${version}-${platform()}.tar.gz`);
+  const artifact = join(from, `onecrewos-cli-${version}-${platform()}.tar.gz`);
   if (!existsSync(artifact)) {
     console.log(`no artifact at ${artifact}; build one with --build, or pass --from <folder>`);
     return 2;

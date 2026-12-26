@@ -2,7 +2,7 @@
 
 Give each agent its own folder and branch, in two repositories at once, from PowerShell, with git alone or with onecrew.
 
-Tested with onecrew 0.1.1 on 2026-12-25, on Linux, with a stand-in for the agent. The commands use no pipes and nothing else that belongs to one shell, so PowerShell takes the same words. If one of
+Tested with onecrew 0.1.2 on 2026-12-26, on Windows, with a stand-in for the agent. The commands use no pipes and nothing else that belongs to one shell, so PowerShell takes the same words. If one of
 them behaves differently for you, [tell us](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/issues).
 
 Two agents in one folder change the same files, and neither knows about the other. The answer is a folder and a branch for

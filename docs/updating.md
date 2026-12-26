@@ -76,4 +76,4 @@ The card and `onecrew upgrade --check` say why, and which command does it.
 | "needs a newer image of the server" | rebuild it once: [Run a company server](company-server.md#update-it) |
 
 > Unverified: Updating was tried with a real copy on Windows and with the server's image in Docker, against versions made for
-> the test. Updating a published npm package has not been tried, because none is published yet.
+> the test. Updating from one published npm version to the next has not been tried: there is one so far.

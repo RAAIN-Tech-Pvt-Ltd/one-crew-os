@@ -82,8 +82,10 @@ function bundleFixture(...versions: string[]) {
   const work = mkdtempSync(join(tmpdir(), 'crew-bundle-'));
   const base = join(work, 'release');
   mkdirSync(base);
+  // The first one has the name the first releases used.
+  let made = 0;
   const add = (version: string) => {
-    const top = `onecrew-${version}-${plat}`;
+    const top = `${made++ ? 'onecrewos-cli' : 'onecrew'}-${version}-${plat}`;
     const stage = join(work, 'stage', top);
     mkdirSync(join(stage, 'bin'), { recursive: true });
     writeFileSync(join(stage, 'bin', 'onecrew'), `#!/bin/sh\necho "onecrew ${version}"\n`, { mode: 0o755 });
@@ -188,8 +190,10 @@ test('install.ps1 installs the artifact, upgrades, refuses a tampered one and un
   const dir = join(work, 'install');
   mkdirSync(base);
   const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe');
+  // The first one has the name the first releases used.
+  let made = 0;
   const add = (version: string) => {
-    const top = `onecrew-${version}-${winPlat}`;
+    const top = `${made++ ? 'onecrewos-cli' : 'onecrew'}-${version}-${winPlat}`;
     mkdirSync(join(work, 'stage', top, 'bin'), { recursive: true });
     writeFileSync(join(work, 'stage', top, 'bin', 'onecrew.cmd'), `@echo off\r\necho onecrew ${version}\r\n`);
     const file = join(base, `${top}.tar.gz`);
