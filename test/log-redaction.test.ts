@@ -9,7 +9,7 @@ import { Supervisor } from '../src/core/daemon/supervisor.ts';
 import { appendAudit, auditFile, verifyAudit } from '../src/core/hub/audit.ts';
 import { workspacePaths } from '../src/core/paths.ts';
 
-// A planted secret (#267): on a shared server one person's logs may be read by an administrator or end up in a
+// A planted secret: on a shared server one person's logs may be read by an administrator or end up in a
 // backup, so nothing onecrew writes may carry a credential it was handed. The token is built at run time, so this
 // file itself never holds one for a secret scanner to find.
 const TOKEN = ['ghp', 'Pl4nt3dS3cr3tF0rTh3L0gT3st0000000000'].join('_');

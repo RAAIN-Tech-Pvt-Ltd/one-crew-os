@@ -1,4 +1,4 @@
-/** What the platforms counted for a post, kept with it (#393). */
+/** What the platforms counted for a post, kept with it. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readSchedule } from '../src/core/schedule/file.ts';

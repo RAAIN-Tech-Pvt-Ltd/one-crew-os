@@ -92,7 +92,7 @@ test('the Agents tab says when a session is waiting for an answer, and leaving t
 
 test('down is the mode that ends sessions: it asks the service to stop everything it runs', async () => {
   const sent: unknown[] = [];
-  const client = { call: async (method: string, params: unknown) => { sent.push([method, params]); return { stopped: [] }; } };
+  const client = { shutdown: async (params: unknown) => { sent.push(['shutdown', params]); return { stopped: [] }; } };
   await execute('down', { client: client as never, out: () => undefined, interactive: false, json: false, ask: null, quit: () => undefined });
   assert.deepEqual(sent, [['shutdown', { stopServices: true, endSession: true }]]);
 });

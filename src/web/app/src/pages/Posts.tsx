@@ -1,4 +1,5 @@
 // Posts: what goes out and when, each post with its preview and answers, and the plans they come from.
+import { Picks } from '../components/Picks.tsx';
 import { useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Megaphone, Pause, Play } from 'lucide-react';
 import { act, useApi } from '../api.ts';
@@ -8,7 +9,7 @@ import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog.tsx';
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
+
 import { EmptyState, Loader, Notice, PageHeader, perform } from '../components/app.tsx';
 import { Listed } from '../components/list.tsx';
 import { FormAction } from '../components/forms.tsx';
@@ -96,16 +97,16 @@ export function PostsPage() {
   return (
     <>
       <PageHeader icon={Megaphone} title="Posts" description="What your company publishes, and when. Nothing goes out before a person approved it." actions={<>
-        <Tabs value={view} onValueChange={(v) => setQuery('view', v === 'calendar' ? '' : v)}><TabsList><TabsTrigger value="calendar">Calendar</TabsTrigger><TabsTrigger value="list">List</TabsTrigger><TabsTrigger value="plans">Plans</TabsTrigger></TabsList></Tabs>
+        <Picks label="How to show the posts" value={view} onChange={(v) => setQuery('view', v === 'calendar' ? '' : v)} options={[{ value: 'calendar', label: 'Calendar' }, { value: 'list', label: 'List' }, { value: 'plans', label: 'Plans' }]} />
         <Button variant={paused ? 'default' : 'outline'} disabled={!data.data} onClick={() => void perform(() => act('social-pause', { on: !paused }), data.reload)}>{paused ? <Play /> : <Pause />}{paused ? 'Resume publishing' : 'Pause publishing'}</Button>
-        {data.data ? <PlanPosts d={data.data} variant="default" onDone={data.reload} /> : null}</>} />
+        {data.data && (data.data.posts.length || data.data.plans.length) ? <PlanPosts d={data.data} variant="default" onDone={data.reload} /> : null}</>} />
       {paused ? <div className="mb-4"><Notice>Publishing is paused. Drafts and approvals go on.</Notice></div> : null}
       <Loader loaded={data}>{(d) => {
         const post = d.posts.find((p) => p.id === open);
         if (post) return <div className="grid gap-4"><Button variant="ghost" size="sm" className="w-fit" onClick={() => setQuery('post', '')}><ChevronLeft />All posts</Button><PostDetail post={post} company={d} onChanged={data.reload} /></div>;
         if (view === 'plans') return <Plans d={d} plans={d.plans} onChanged={data.reload} />;
         const entries: Entry[] = [...d.posts.map((p) => ({ when: p.slot, topic: p.topic, post: p, plan: p.plan })), ...d.plans.flatMap((p) => p.ahead.map((when) => ({ when, topic: p.topic, plan: p.id })))].sort((a, b) => a.when - b.when);
-        if (!entries.length) return <Card><EmptyState icon={Megaphone} title="No posts yet" action={<PlanPosts d={d} onDone={data.reload} />}>Plan one, and it is written from your own documents a day before its time.</EmptyState></Card>;
+        if (!entries.length) return <Card><EmptyState icon={Megaphone} title="No posts yet" action={<PlanPosts d={d} variant="default" onDone={data.reload} />}>Plan one, and it is written from your own documents a day before its time.</EmptyState></Card>;
         if (view === 'calendar') return <Calendar entries={entries} now={d.now} onOpen={(id) => setQuery('post', id)} />;
         return <Card className="overflow-hidden"><Listed items={[...d.posts].sort((a, b) => b.slot - a.slot)} text={(p) => `${p.topic} ${p.accounts.join(' ')} ${STATES[p.state]?.name ?? p.state}`} label="posts" filter={{ label: 'State', of: (p) => p.state, name: (s) => STATES[s as PostView['state']]?.name ?? s }}>{(shown) => <ul aria-label="Posts" className="divide-y">{shown.map((p) => (
           <li key={p.id}><button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => setQuery('post', p.id)}>

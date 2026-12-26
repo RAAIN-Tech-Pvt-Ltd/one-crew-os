@@ -6,7 +6,8 @@
 import { deviceId } from '../modules/device.ts';
 import { TRUSTED_LICENSE_KEYS } from '../modules/keys.ts';
 import { LicenseManager } from '../modules/license-store.ts';
-import { PlatformClient, platformUrl } from '../modules/platform-client.ts';
+import { PlatformClient } from '../modules/platform-client.ts';
+import { platformUrl } from '../modules/platform-address.ts';
 import { dataHome } from '../paths.ts';
 import { findSecrets } from '../standards/secrets.ts';
 import { PLATFORM_RUNNER } from './caps.ts';

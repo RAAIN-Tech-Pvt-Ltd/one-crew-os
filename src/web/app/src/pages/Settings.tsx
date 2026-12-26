@@ -4,6 +4,7 @@ import { Save, Settings as SettingsIcon } from 'lucide-react';
 import { act, can, onHost, useApi } from '../api.ts';
 import { CompanyRecords } from '../components/CompanyRecords.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
+import { SignIns } from '../components/SignIns.tsx';
 import { Updates } from '../components/Updates.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
@@ -66,6 +67,7 @@ export function SettingsPage() {
       <PageTabs label="Kinds of setting" tabs={[
         { id: 'company', label: 'Company', content: () => <CompanySettings /> },
         { id: 'computer', label: 'This computer', show: !onHost, content: () => <ComputerSettings /> },
+        { id: 'sign-ins', label: 'Your sign-ins', show: onHost && can('sign-out-others'), content: () => <SignIns /> },
         { id: 'version', label: 'Version', show: can('update-check'), content: () => <Updates /> },
       ]} />
     </>

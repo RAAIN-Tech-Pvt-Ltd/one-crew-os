@@ -17,15 +17,31 @@ A project's rules add to the repository's. A project can never remove or turn of
 
 ## Company rules
 
-A rule for the whole company, or for one department, product or project, is kept once in the company repository and written into each repository it applies to:
+A rule for the whole company, or for one department, product or project, is written once, in the **company repository**: the
+private one named `<company>-os`, such as `acme-os` ([what it is](set-up-your-company.md#the-idea)). OneCrew OS copies it
+into each product's repository it applies to.
+
+| Repository | What it holds |
+| --- | --- |
+| company, `acme-os` | the rules you write, with people, decisions and the rest of the company's records |
+| product, such as `shop` | a copy of the rules that apply to it, and nothing else of the company's |
+
+**Everyone who can open the product's repository can read the copied rules.** If the product is public, so are they. Keep
+names, prices and plans out of a rule.
+
+In the company repository:
 
 ```
 .onecrew/company/rules/company.json              settings rules for every repository
 .onecrew/company/rules/department-eng.json       more for the engineering department
 .onecrew/company/rules/project-web/frontend.md   a rule document for the web project
+```
 
-onecrew governance sync --company ../company     show what would be written here
-onecrew governance sync --company ../company --apply
+In the product's repository, with the company repository beside it in a folder named `acme-os`:
+
+```
+onecrew governance sync --company ../acme-os     show what would be written here
+onecrew governance sync --company ../acme-os --apply
 ```
 
 Rules only add up from the company down: a narrower scope cannot turn a rule off or replace a wider scope's document, and `sync` refuses rather than guess. The settings go into `.onecrew/company-rules.json` and the documents into `.claude/rules/company-<name>.md`, so an agent started outside onecrew reads them too. Commit them like any other change. If someone edits one of those files, `validate` says so; change the company rule and sync again.

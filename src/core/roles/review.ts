@@ -1,9 +1,9 @@
 /**
- * The weekly company review (issue 235): once every weekly role has run this week, the open findings of all roles
+ * The weekly company review: once every weekly role has run this week, the open findings of all roles
  * become at most five decisions, ranked by severity and then age, each grouped under the objective it serves and
  * linked to its findings. The same problem raised by two roles is one decision.
  *
- * With a chart (ADR 0014) it is a roll-up for one top of the chart: it covers the findings that reached a person and
+ * With a chart it is a roll-up for one top of the chart: it covers the findings that reached a person and
  * whose roles report up to that top, and the notes sent to the top itself. A matter a team settled between its roles
  * never reaches it. Each decision names the roles it came up through.
  */

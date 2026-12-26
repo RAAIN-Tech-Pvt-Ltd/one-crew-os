@@ -18,7 +18,7 @@ import { WHOSE_FILE } from '../company/whose-work.ts';
 import type { RunRecord } from '../schedule/check-run.ts';
 import { onecrewEntry } from '../entry.ts';
 import { TAKE_TOKEN } from './github-app.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export interface Member { id: string; uid: number; by: string; at: string }
 const FIRST_UID = 20_000;
@@ -26,7 +26,7 @@ export const MEMBER_AGENTS = ['claude', 'codex'] as const;
 export type MemberAgent = (typeof MEMBER_AGENTS)[number];
 
 const file = (home: string): string => join(home, 'host', 'members.json');
-export const members = (home: string): Member[] => readJson<Member[]>(file(home), []);
+export const members = (home: string): Member[] => readRecord<Member[]>(file(home), []);
 /** Beside the server's own data, not in it: that folder is closed to every other account. */
 const homeOf = (people: string, m: Member): string => join(people, String(m.uid));
 const systemName = (m: Member): string => `crew${m.uid}`;
@@ -61,7 +61,7 @@ export class Members {
     const no = this.why();
     if (on && no) throw new Error(no);
     if (on && resolve(this.o.root, id)?.employee.status !== 'active') throw new Error(`${id} is not an active employee`);
-    const all = members(this.o.home), known = readJson<Record<string, number>>(join(this.o.home, 'host', 'uids.json'), {});
+    const all = members(this.o.home), known = readRecord<Record<string, number>>(join(this.o.home, 'host', 'uids.json'), {});
     if (on && !all.some((m) => m.id === id)) {
       // An account number is never given to a second person: files of the first would become theirs.
       const uid = known[id] ?? Math.max(FIRST_UID - 1, ...Object.values(known)) + 1;
@@ -80,7 +80,7 @@ export class Members {
     const no = this.why();
     if (no) throw new Error(no);
     const m = members(this.o.home).find((x) => x.id === id);
-    if (!m || resolve(this.o.root, id)?.employee.status !== 'active') throw new Error('running your own jobs on this server is not switched on for you; ask a company owner or administrator');
+    if (!m || resolve(this.o.root, id)?.employee.status !== 'active') throw new Error('Running your own jobs on this server is not switched on for you. A company owner or administrator turns it on under Settings, Server, People\'s jobs.');
     return m;
   }
 

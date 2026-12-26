@@ -50,6 +50,6 @@ test('starting in a repository that was never set up and has nothing to run says
   const a = repo('bare');
   const r = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'bin', 'onecrew.js'), 'console'], { cwd: a, encoding: 'utf8', input: '', env: { ...process.env, ONECREW_WORKSPACE: '' } });
   assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /has not been set up for onecrew/);
+  assert.match(r.stderr, /is not set up for OneCrew OS yet/);
   assert.match(r.stderr, /nothing to run here/);
 });

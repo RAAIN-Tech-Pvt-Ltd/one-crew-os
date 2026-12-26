@@ -1,4 +1,4 @@
-/** Approving a post: who may, exactly what, and what happens without it (#385). */
+/** Approving a post: who may, exactly what, and what happens without it. */
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -119,7 +119,7 @@ test('the Inbox shows the whole post, and its answers approve, change or reject 
   t.after(() => s.store.close());
   const w = { root: s.root, home: s.home };
   const entry = () => inboxEntries(w, true).find((e) => e.post)!;
-  assert.match(entry().wouldWrite.join('\n'), /would publish at .* to x:acme, linkedin:acme: The new export\n\nx:acme\nFirst\.\n/);
+  assert.match(entry().wouldWrite.join('\n'), /Publishes at .* to x:acme, linkedin:acme: The new export\n\nx:acme\nFirst\.\n/);
   await assert.rejects(answerItem(w, entry().id, 'done', { now: s.now() }), /asks for an approval/);
   assert.equal((await answerItem(w, entry().id, 'return', { reason: 'say it warmer', now: s.now() })).status, 'read');
   assert.deepEqual((await tick(s.deps)).written, ['P-1']);

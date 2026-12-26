@@ -12,7 +12,7 @@ import { effectiveAccess, type Capped } from './access.ts';
 import { companyRecord } from './home.ts';
 
 export const PROFILES = ['employee', 'project_owner', 'department_lead', 'company_owner', 'system_administrator', 'auditor'] as const;
-/** Reads the audit trail and never approves, rejects or answers anything (ADR 0013): checking a decision is not making it. */
+/** Reads the audit trail and never approves, rejects or answers anything: checking a decision is not making it. */
 export const AUDITOR = 'auditor';
 export type Profile = (typeof PROFILES)[number];
 export type Permission = 'read' | 'triage' | 'write' | 'maintain' | 'admin';

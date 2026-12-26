@@ -14,6 +14,8 @@ import { listenerProblems } from '../hub/server.ts';
 import type { Http } from '../hub/signin.ts';
 import { dataHome } from '../paths.ts';
 import { saveCompany } from './company-git.ts';
+import { openBackup, restoreBackup } from '../company/backup.ts';
+import { useStaffHome } from '../company/home.ts';
 import { resolve as personOf } from '../company/people.ts';
 import { adoptCompany, firstRun, hostState, setupCode } from './first-run.ts';
 import { CompanyView, describe, fields, type CompanySession, type Fetch } from './company-view.ts';
@@ -28,6 +30,7 @@ onecrew host connect https://<address>   connect this computer to your company's
 onecrew host runs [off|tests|all]   whether tests and release steps can be started on this computer from the company server: none, those before production, or every one
 onecrew host show [<page>] [<name>=<value>...] [--json]   what the company server holds, read from here as you: people, decisions, roles, inbox, runs, github-repos and more; without a page it lists them
 onecrew host do [<action>] [<name>=<value>...] [--yes]   do what you may do on the company server from here; without an action it lists them, and what changes something asks first
+onecrew host restore <file> [--yes]   on the server, put a backup's staff records, hours and leave in place of what is there; it asks for the recovery key and keeps what was there beside it
 onecrew host disconnect   end the connection and its sign-in`;
 
 const flag = (a: readonly string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 && a[i + 1] !== undefined && !a[i + 1]!.startsWith('--') ? a[i + 1] : undefined; };
@@ -67,10 +70,28 @@ export async function hostCommand(args: string[], root: string, out: (t: string)
     if (sub === 'show' || sub === 'do') return await there(sub, args.slice(1), home, out, deps);
     if (sub === 'disconnect') { await new ServerConnection(home, deps.http).disconnect(); out('This computer is no longer connected to a company server.'); return 0; }
     if (sub === 'init') return await init(args, root, home, out, deps);
+    if (sub === 'restore') return await restore(args.slice(1), root, home, out, deps);
     if (sub === 'serve') return await serve(args, root, home, env, out, deps);
     out(HOST_HELP);
     return sub === undefined || sub === 'help' ? 0 : 2;
   } catch (e) { out((e as Error).message); return 1; }
+}
+
+/** Opens the backup and says what is in it before anything is replaced. */
+async function restore(args: string[], root: string, home: string, out: (t: string) => void, deps: HostDeps): Promise<number> {
+  const file = args.find((a) => !a.startsWith('--'));
+  if (!file) { out(HOST_HELP); return 2; }
+  if (deps.ask === null || (deps.ask === undefined && !process.stdin.isTTY)) throw new Error('run it in a terminal: it asks for the recovery key, which is never given on the command line');
+  const rl = deps.ask ? undefined : createInterface({ input: process.stdin, output: process.stdout }), ask = deps.ask ?? ((t: string) => rl!.question(t));
+  try {
+    const bytes = readFileSync(resolve(file)), key = (await ask('Recovery key: ')).trim(), b = openBackup(bytes, key);
+    out(`A backup of ${b.at.slice(0, 16).replace('T', ' ')} UTC: ${b.people} people, ${b.files.size} files, all whole.`);
+    if (!args.includes('--yes') && !/^y(es)?$/i.test((await ask('Put it in place of what is here? Stop the server first. (y/n) ')).trim())) { out('Nothing was changed.'); return 0; }
+    useStaffHome(root, home);
+    for (const l of restoreBackup(root, home, bytes, key)) out(`${l}.`);
+    out('Restored. Start the server again.');
+    return 0;
+  } finally { rl?.close(); }
 }
 
 /** The company server's pages and actions, from this computer. */
@@ -133,7 +154,7 @@ async function serve(args: string[], root: string, home: string, env: NodeJS.Pro
   const { createHosted } = await import('../../web/hosted.ts');
   const site = createHosted({
     root, home, folder: join(home, 'host', 'reports'), origin: new URL(origin).origin, people: resolve(flag(args, 'people') ?? env.ONECREW_HOST_PEOPLE ?? join(home, 'people')),
-    terminal: !(args.includes('--no-terminal') || env.ONECREW_HOST_TERMINAL === 'off'), log: out, ...(deps.http ? { http: deps.http } : {}),
+    terminal: !(args.includes('--no-terminal') || env.ONECREW_HOST_TERMINAL === 'off'), log: (t) => out(`${new Date().toISOString()} ${t}`), ...(deps.http ? { http: deps.http } : {}),
     ...(proxied ? { clientAddress: (req) => String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim() || (req.socket.remoteAddress ?? 'unknown') } : {}),
   });
   const server = createHttps({ cert: readFileSync(tls.cert), key: readFileSync(tls.key) }, (req, res) => void site.handle(req, res));

@@ -1,4 +1,4 @@
-/** Windows Credential Manager, for real: this runs only on Windows, in CI (#388). */
+/** Windows Credential Manager, for real: this runs only on Windows, in CI. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';

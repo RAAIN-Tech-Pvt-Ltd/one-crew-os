@@ -1,5 +1,5 @@
 /**
- * Paired phones (#261, route A, stage 2). A person signed in on a computer asks the hub for a pairing code; it lasts
+ * Paired phones (route A, stage 2). A person signed in on a computer asks the hub for a pairing code; it lasts
  * five minutes and works once. The phone sends the code and gets a device session of its own: 30 days at most, kept by
  * the hub only as a hash, and good only for what the phone is for (the person's Inbox, briefings, roles and, in later
  * stages, decisions and automations), never for reports, the company view or pairing another phone.
@@ -11,7 +11,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { join } from 'node:path';
 import { resolve as resolvePerson, type Resolved } from '../company/people.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export const PAIR_CODE_MS = 5 * 60_000;
 export const DEVICE_MAX_MS = 30 * 24 * 3_600_000;
@@ -25,7 +25,7 @@ interface Store { version: 1; codes: PairCode[]; devices: Device[] }
 
 export const devicesFile = (home: string): string => join(home, 'hub', 'devices.json');
 const hashOf = (v: string): string => createHash('sha256').update(v).digest('hex');
-const read = (file: string): Store => { const s = readJson<Partial<Store>>(file, {}); return { version: 1, codes: s.codes ?? [], devices: s.devices ?? [] }; };
+const read = (file: string): Store => { const s = readRecord<Partial<Store>>(file, {}); return { version: 1, codes: s.codes ?? [], devices: s.devices ?? [] }; };
 const write = (file: string, s: Store): void => writeJsonAtomic(file, s, 0o600);
 const codeLive = (c: PairCode, now: number): boolean => now - c.created < PAIR_CODE_MS;
 const deviceLive = (d: Device, now: number): boolean => now - d.created < DEVICE_MAX_MS;

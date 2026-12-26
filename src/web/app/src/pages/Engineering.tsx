@@ -1,4 +1,5 @@
 // The engineering pages: Git and GitHub, Quality, and Releases.
+import { DiffSheet } from '../components/Diff.tsx';
 import { useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, CheckCircle2, CircleX, ExternalLink, GitBranch, GitCommitHorizontal, GitPullRequest, MessageSquare, Rocket, ShieldCheck, Wrench, CircleDot } from 'lucide-react';
 import { act, get, useApi, when } from '../api.ts';
@@ -53,6 +54,7 @@ export function GitPage() {
   const [message, setMessage] = useState('');
   const [all, setAll] = useState(true);
   const [push, setPush] = useState(false);
+  const [shown, setShown] = useState<{ title: string; from: string } | null>(null);
   return (
     <>
       <PageHeader icon={GitBranch} title="Changes" description="Your branch, what changed and what was committed. Commits and pushes run the same checks as the terminal." />
@@ -68,19 +70,20 @@ export function GitPage() {
             <div className="ml-auto flex flex-wrap gap-2"><FormAction action="git-branch" label="New branch" size="sm" icon={GitBranch} title="Start a branch" submit="Start it" onDone={git.reload} description="It starts from the base branch, and the changes you have not committed come along." fields={[{ name: 'name', label: 'Name', required: true, placeholder: 'fix/checkout-total', hint: 'Letters, digits, and . _ - /' }]} /><Button variant="outline" size="sm" onClick={() => void perform(() => act('git-pull', {}), git.reload)}><ArrowDownToLine />Pull</Button><Button variant="outline" size="sm" onClick={() => setPush(true)}><ArrowUpFromLine />Push</Button></div>
           </CardContent></Card>
           <div className="mb-6 grid items-start gap-6 @3xl:grid-cols-[1fr_380px]">
-            <Card><CardHeader><CardTitle>Changes</CardTitle><CardDescription>{changed.length ? 'A commit takes the staged files. Include a new file to add it.' : 'Nothing to commit.'}</CardDescription></CardHeader>
+            <Card><CardHeader><CardTitle>Changes</CardTitle><CardDescription>{changed.length ? 'Press a file to see what changed in it.' : 'Nothing to commit.'}</CardDescription></CardHeader>
               <CardContent className="pt-3">{changed.length ? <Listed items={([['Staged', s.staged, 'success'], ['Changed', s.unstaged, 'warning'], ['New', s.untracked, 'info'], ['Conflict', s.conflicted, 'destructive']] as const).flatMap(([label, list, tone]) => list.map((f) => ({ label, tone, path: path(f) })))} text={(f) => `${f.label} ${f.path}`} label="changed files" size={12} loose>{(shown) => <ul className="divide-y rounded-lg border text-sm">{shown.map((f) =>
-                <li key={f.label + f.path} className="flex items-center gap-3 px-3 py-2"><Badge variant={f.tone}>{f.label}</Badge><span className="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}>{f.path}</span>{f.label === 'Conflict' ? null : <Button size="sm" variant="ghost" aria-label={`${f.label === 'Staged' ? 'Leave out' : 'Include'} ${f.path}`} onClick={() => void perform(() => act(f.label === 'Staged' ? 'git-unstage' : 'git-stage', { files: [f.path] }), git.reload)}>{f.label === 'Staged' ? 'Leave out' : 'Include'}</Button>}</li>)}</ul>}</Listed>
+                <li key={f.label + f.path} className="flex items-center gap-3 px-3 py-2"><Badge variant={f.tone}>{f.label}</Badge><button type="button" className="min-w-0 flex-1 cursor-pointer truncate text-left font-mono text-xs hover:underline" title={`What changed in ${f.path}`} onClick={() => setShown({ title: f.path, from: `git?file=${encodeURIComponent(f.path)}` })}>{f.path}</button>{f.label === 'Conflict' ? null : <Button size="sm" variant="ghost" aria-label={`${f.label === 'Staged' ? 'Leave out' : 'Include'} ${f.path}`} onClick={() => void perform(() => act(f.label === 'Staged' ? 'git-unstage' : 'git-stage', { files: [f.path] }), git.reload)}>{f.label === 'Staged' ? 'Leave out' : 'Include'}</Button>}</li>)}</ul>}</Listed>
                 : <p className="text-sm text-muted-foreground">The working tree matches the last commit.</p>}</CardContent></Card>
             <Card><CardHeader><CardTitle>Commit</CardTitle><CardDescription>Say what the change does, then why.</CardDescription></CardHeader>
               <CardContent className="grid gap-3 pt-3"><Textarea aria-label="Commit message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Fix the checkout total when a coupon is removed" />
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="size-4 accent-[var(--primary)]" />Include every changed file; new files only when you include them</label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="size-4 accent-[var(--primary)]" />Take every changed file. A new file goes in once you press Include on it</label>
                 <Button disabled={!message.trim() || !changed.length} onClick={() => void perform(() => act('git-commit', { message, all }), () => { setMessage(''); git.reload(); })}><GitCommitHorizontal />Commit</Button></CardContent></Card>
           </div>
           <h2 className="mb-3 font-semibold">History</h2>
           {log.length ? <Card className="overflow-hidden"><Listed items={log} text={(c) => `${c.hash} ${c.subject} ${c.author} ${c.date}`} label="commits">{(shown) => <Table><THead><TR className="hover:bg-transparent"><TH>Commit</TH><TH>Message</TH><TH>Author</TH><TH>Date</TH></TR></THead>
-              <TBody>{shown.map((c) => <TR key={c.hash}><TD className="font-mono text-xs text-primary">{c.hash}</TD><TD className="font-medium">{c.subject}</TD><TD className="text-muted-foreground">{c.author}</TD><TD className="whitespace-nowrap text-muted-foreground">{c.date}</TD></TR>)}</TBody></Table>}</Listed></Card>
+              <TBody>{shown.map((c) => <TR key={c.hash}><TD><button type="button" className="cursor-pointer font-mono text-xs text-primary hover:underline" aria-label={`What ${c.hash} changed`} onClick={() => setShown({ title: c.subject, from: `git?commit=${c.hash}` })}>{c.hash}</button></TD><TD className="font-medium">{c.subject}</TD><TD className="text-muted-foreground">{c.author}</TD><TD className="whitespace-nowrap text-muted-foreground">{c.date}</TD></TR>)}</TBody></Table>}</Listed></Card>
               : <Card><EmptyState icon={GitCommitHorizontal} title="No commits yet">Your first commit shows here.</EmptyState></Card>}
+          {shown ? <DiffSheet {...shown} onClose={() => setShown(null)} /> : null}
           {push ? <Confirm title={`Push ${s.branch} to the remote?`} body="The pull-request checks run first; nothing is pushed if they fail." button="Push" onConfirm={() => perform(() => act('git-push', { confirm: true }), git.reload)} onClose={() => setPush(false)} /> : null}
         </>;
       }}</Loader>
@@ -135,15 +138,15 @@ export function QualityPage() {
       <Loader loaded={q}>{({ installed, verification: v }) => {
         const l = v.latest;
         return <>
-          {!installed ? <div className="mb-6"><Notice>No standards are set up here yet. <Button variant="outline" onClick={() => navigate('/setup')}>Set up standards</Button></Notice></div> : null}
           {v.stale ? <div className="mb-4"><Notice>The files changed after this run, so run the checks again before trusting it.</Notice></div> : null}
           {l ? <>
             <Stats><StatCard label="Passed" value={l.counts.pass} tone="success" /><StatCard label="Failed" value={l.counts.fail} tone={l.counts.fail ? 'destructive' : undefined} /><StatCard label="Skipped" value={l.counts.skip} hint="Skipped checks did not run" /><StatCard label="Last run" value={when(l.at)} hint={`${l.tier} tier, ${l.counts.total} checks`} /></Stats>
             {l.checks.some((c) => c.status !== 'pass') ? <Card className="mb-6 overflow-hidden"><Listed items={l.checks.filter((c) => c.status !== 'pass')} text={(c) => `${c.id} ${c.category} ${c.status} ${c.reason ?? ''}`} label="checks" filter={{ label: 'Result', of: (c) => c.status }}>{(shown) => <Table><THead><TR className="hover:bg-transparent"><TH>Check</TH><TH>Area</TH><TH>Result</TH><TH>Why</TH></TR></THead>
               <TBody>{shown.map((c) => <TR key={c.id}><TD className="font-mono text-xs">{c.id}</TD><TD>{c.category}</TD><TD><Badge variant={c.status === 'fail' ? 'destructive' : 'secondary'} className="capitalize">{c.status}</Badge></TD><TD className="text-muted-foreground">{c.reason ?? ''}</TD></TR>)}</TBody></Table>}</Listed></Card> : null}
             {l.failedOutput.length ? <details className="mb-6 rounded-xl border bg-card p-4"><summary className="cursor-pointer font-medium">What the failed checks printed</summary><pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-[#0b0f14] p-3 font-mono text-xs text-[#d6dde6]">{l.failedOutput.join('\n\n')}</pre></details> : null}
-          </> : <Card className="mb-6"><EmptyState icon={ShieldCheck} title="No checks have run yet">{installed ? 'Run the fast checks to record where the repository stands.' : 'Set up standards first.'}</EmptyState></Card>}
-          <p className="mb-6 text-xs text-muted-foreground">Passing checks say only that those checks passed, not that every feature works.</p>
+          </> : <Card className="mb-6">{installed ? <EmptyState icon={ShieldCheck} title="No checks have run yet">Run the fast checks to record where the repository stands.</EmptyState>
+            : <EmptyState icon={ShieldCheck} title="This repository has no checks yet" action={<Button onClick={() => navigate('/setup')}>Set up checks</Button>}>Setup adds checks for secrets, conflicts and your own tests, and the rules your coding agents follow.</EmptyState>}</Card>}
+          {installed ? <p className="mb-6 text-xs text-muted-foreground">Passing checks say only that those checks passed, not that every feature works.</p> : null}
         </>;
       }}</Loader>
       <div className="grid items-start gap-6 @3xl:grid-cols-2">
@@ -210,7 +213,7 @@ export function NextVersion() {
         {r.open.filter((x) => !x.active).map((x) => <Card key={x.version}><CardHeader><div className="flex items-center gap-3"><CardTitle className="font-mono">{x.version}</CardTitle>{x.kind === 'hotfix' ? <Badge variant="warning">Hotfix</Badge> : null}{x.branch ? <span className="font-mono text-xs text-muted-foreground">{x.branch}</span> : null}</div></CardHeader>
           <CardContent className="pt-3 text-sm text-muted-foreground">Also open. Finish the newer release first.</CardContent></Card>)}
       </div>
-      <Card><CardHeader><CardTitle>Numbering</CardTitle><CardDescription>{r.scheme.inUse} is in use; {r.scheme.recommended.scheme} is recommended, because {r.scheme.recommended.why}.</CardDescription></CardHeader>
+      <Card><CardHeader><CardTitle>Numbering</CardTitle><CardDescription>{r.scheme.inUse === r.scheme.recommended.scheme ? `${r.scheme.inUse}: ${r.scheme.recommended.why}.` : `${r.scheme.inUse} is in use. ${r.scheme.recommended.scheme} would suit this repository better: ${r.scheme.recommended.why}.`}</CardDescription></CardHeader>
         <CardContent className="pt-3"><details><summary className="cursor-pointer text-sm font-medium">How to number a release</summary><pre className="mt-3 whitespace-pre-wrap text-xs text-muted-foreground">{r.guide}</pre></details></CardContent></Card>
     </div>;
   }}</Loader>;

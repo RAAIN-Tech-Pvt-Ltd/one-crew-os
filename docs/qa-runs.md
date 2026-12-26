@@ -8,14 +8,20 @@ out on your running app, in a real browser or on a phone, and OneCrew keeps a pi
 ## The short version
 
 1. Say how your app is started and reached (next section).
-2. Turn it on: `onecrew qa auto on`, or **QA**, **Pull requests**, **Turn on** in the web app.
+2. Turn it on: `onecrew qa auto on`, or **Code**, **Tests**, **Pull requests**, **Turn on for this computer** in the browser.
 3. Open a pull request as you always do. OneCrew works out what to test, uses the app, and writes the result on the pull
    request, on its issue and in your [Inbox](roles-and-inbox.md).
 4. Say yes to what it proposes: an issue to file, or an agent to fix what failed.
 
 ## Say how your app is reached
 
-In `.onecrew/qa.json`:
+Say where your app answers, on the Tests page or with a command:
+
+```
+onecrew qa app --url http://localhost:3000
+```
+
+It is saved in `.onecrew/qa.json`, where you can add more, such as test accounts:
 
 ```json
 {
@@ -29,9 +35,29 @@ In `.onecrew/qa.json`:
 }
 ```
 
-`accounts` names environment variables, never the values. A test opens your app and the addresses you list under
+`accounts` holds names, never values: see [test accounts](#test-accounts). A test opens your app and the addresses you list under
 `allowedOrigins`, and nothing else, so nobody tests a live site by mistake. `onecrew qa ready web` checks it, and
 `onecrew qa setup` says what is missing on this computer.
+
+## Test accounts
+
+Tests that sign in need an account made for tests. Add one under **Test accounts** on the Tests page, or in the terminal,
+where the value is typed unseen:
+
+```bash
+onecrew qa account set user.email
+onecrew qa account set user.password
+onecrew qa account                      # what is set and what is missing; never a value
+```
+
+The values stay in your computer's secret store, apart for each project. `--on staging` keeps other ones for that environment.
+A build server gives them as environment variables instead, by the names in `.onecrew/qa.json`.
+
+When your app asks for the code of an authenticator app, set `user.authenticator` to the setup key, the long text shown beside
+the QR code. A test then types the code of that moment.
+
+The agent that carries out a test sees only names such as `USER_PASSWORD`, and the values are taken out of everything a run
+keeps.
 
 ## Write a case, or have it drafted
 
@@ -67,7 +93,7 @@ onecrew qa run coupon
 onecrew qa run tag:smoke
 ```
 
-Open **QA** in the web app to watch the real screen beside the steps, pause it or stop it. Afterwards you have a picture for
+Open **Code**, **Tests** in the browser to watch the real screen beside the steps, pause it or stop it. Afterwards you have a picture for
 each step, a video, the console, the network list and a trace. `onecrew qa show Q-1` lists them.
 
 A case passes when every step was done, every exact check holds and every expectation was seen on the screen. The agent
@@ -97,7 +123,15 @@ Java and [Maestro](https://maestro.dev). A simulator needs a Mac with Xcode. A r
 ## Every pull request, tested by itself
 
 For each open pull request OneCrew takes a copy of its code, starts the app from that copy, tests it, and removes the copy.
-Your own checkout is not touched. Say in `.onecrew/qa.json` how a copy is started, or where its preview is deployed:
+Your own checkout is not touched. Say how a copy is started, or where its preview is deployed, on the Tests page under
+Pull requests or with a command:
+
+```
+onecrew qa app web --install "npm ci" --start "npm run dev"
+onecrew qa app web --preview "https://shop-*.vercel.app"
+```
+
+In `.onecrew/qa.json` that is:
 
 ```json
 {
@@ -215,7 +249,7 @@ and the title before it is filed. It gets the issue type or the label your repos
 
 | Where | How |
 | --- | --- |
-| Web app | **Inbox**, or **QA**, **Findings**, **File issue** |
+| Web app | **Inbox**, or **Code**, **Tests**, **Findings**, **File issue** |
 | Terminal | `onecrew inbox approve I-9 --type improvement --title "…"` |
 | Company server | **QA**, a pull request, **What it noticed**, **Create issue** |
  When a commit says `Refs: #7`, the case runs again:

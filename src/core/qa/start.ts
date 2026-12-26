@@ -1,4 +1,4 @@
-/** A run nobody has to wait for (issues 402 and 403). */
+/** A run nobody has to wait for. */
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

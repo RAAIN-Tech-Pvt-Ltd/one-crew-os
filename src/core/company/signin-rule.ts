@@ -1,9 +1,9 @@
 /**
- * Requiring the sign-in (issue 215). `--as <id>` names a person without proving it: it is a record, and a gate for
+ * Requiring the sign-in. `--as <id>` names a person without proving it: it is a record, and a gate for
  * honest use. `--as me` is proven: GitHub says who is signed in on this computer, and the registry matches them by
  * numeric id. A company that turns this setting on accepts only the proven form wherever a person is named: company
  * commands, timesheets, leave, `me`, search, Inbox answers and the hub. An agent still names itself with `--agent`,
- * because an agent never approves or answers for anyone (ADR 0013).
+ * because an agent never approves or answers for anyone.
  *
  * The setting is kept with the company's records in `.onecrew/company/sign-in.json`, with who changed it and when.
  * Turning it on or off is a company owner's or a system administrator's, and they must prove who they are to do it, so

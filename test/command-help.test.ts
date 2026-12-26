@@ -15,13 +15,14 @@ test('help for one command shows its own lines and an example, however it is ask
   for (const typed of ['help start', 'start --help', 'start -h']) assert.deepEqual([lines(typed)[0]!.split('\n')[0], lines(typed).at(-1)], ['start [project|all] [opts]', 'for example: start web']);
   assert.match(lines('down --help', true)[0]!, /^onecrew down\n/);
   assert.ok(lines('git commit --help').every((l) => !l.startsWith('git status')), 'one part of a command');
-  assert.match(lines('work add --help')[0]!, /^work list\|add/);
+  assert.match(lines('work add --help')[0]!, /^work list\|show/);
 });
 
 test('a longer text of its own is shown instead, and another program keeps its own --help', () => {
-  assert.deepEqual(helpRequest(['schedule', 'add', '--help'], HELP, true), { args: ['schedule', '--help'] });
-  assert.deepEqual(helpRequest(['qa', '--help'], HELP, true), { args: ['qa'] });
-  for (const typed of ['start web --help', 'agent start claude --help', 'exec web -- npm --help', 'help', 'help advanced', 'status', 'nosuch --help']) assert.equal(helpRequest(typed.split(' '), HELP, true), null, typed);
+  assert.match(lines('schedule add --help')[0]!, /^onecrew schedule add <id>/);
+  assert.match(lines('qa --help')[0]!, /^onecrew qa cases/);
+  assert.match(lines('start web --help')[0]!, /^start \[project/, 'nothing is started');
+  for (const typed of ['start web -- --help', 'agent start claude --help', 'exec web -- npm --help', 'help', 'help advanced', 'status', 'nosuch --help']) assert.equal(helpRequest(typed.split(' '), HELP, true), null, typed);
 });
 
 test('in a shell nothing runs, an unknown word is said to be one, and a screen command says where it works', async () => {
@@ -33,7 +34,7 @@ test('in a shell nothing runs, an unknown word is said to be one, and a screen c
     assert.ok(r.text.startsWith(`onecrew ${args[0]}`), r.text);
   }
   const odd = await m.run(dir, 'upgrade', '--chek');
-  assert.deepEqual([odd.code, /unknown option '--chek'; nothing was updated/.test(odd.text)], [2, true]);
+  assert.deepEqual([odd.code, /unknown option '--chek'; did you mean '--check'\? Nothing was done/.test(odd.text)], [2, true]);
   const no = await m.run(dir, 'help', 'nosuch');
   assert.deepEqual([no.code, /unknown command 'nosuch'/.test(no.text)], [2, true]);
   assert.match((await m.run(dir, 'tab')).text, /tab works on the screen/);

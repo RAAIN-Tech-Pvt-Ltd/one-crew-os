@@ -1,5 +1,5 @@
 /**
- * Clocking in and out, and the weekly timesheet built from it (issue 172). A session is one stretch of work with the
+ * Clocking in and out, and the weekly timesheet built from it. A session is one stretch of work with the
  * time it started and ended, taken from this computer's clock, and the time zone it was recorded in. A week runs Monday
  * to Sunday in that zone. A week is submitted by its owner and approved or rejected by someone `mayApprove` allows. An
  * approved week is never overwritten: a correction keeps the old value with who changed it and why, and sends the week

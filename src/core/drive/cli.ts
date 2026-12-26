@@ -1,6 +1,5 @@
 /**
- * `onecrew company drive`: the company Drive layout, who may open what, setting it up, and writing records into it
- * (issue 171). It works against the stand-in Drive until the company connects its own (ONECREW_DRIVE_KEY).
+ * `onecrew company drive`: the company Drive layout, who may open what, setting it up, and writing records into it. It works against the stand-in Drive until the company connects its own (ONECREW_DRIVE_KEY).
  */
 import { employees, resolve as resolvePerson } from '../company/people.ts';
 import { withRecords } from '../company/records.ts';
@@ -9,7 +8,7 @@ import type { DriveApi } from './api.ts';
 import { describe, index, mayOpen, passes, type Person } from './access.ts';
 import { setUp, writeSheet } from './company-drive.ts';
 import { GoogleDrive } from './google.ts';
-import { expand, readConfig, writeConfig, type DriveConfig, type Expanded } from './layout.ts';
+import { depthOf, expand, readConfig, writeConfig, type DriveConfig, type Expanded } from './layout.ts';
 import { StandInDrive } from './standin.ts';
 import { companyFile } from '../company/home.ts';
 
@@ -55,7 +54,7 @@ export async function driveCommand(args: string[], root: string, out: (t: string
     if (sub === 'layout') {
       const p = flag(args, 'as') ? person(root, flag(args, 'as')) : undefined;
       for (const e of layout) {
-        const depth = e.key.split('/').length - 1;
+        const depth = depthOf(layout, e);
         const mark = p ? (passes(e.write, p, e.key.split('/').pop()) ? 'edit' : passes(e.read, p, e.key.split('/').pop()) ? 'open' : '—   ') + '  ' : '';
         out(`${mark}${'  '.repeat(depth)}${e.name.padEnd(28 - depth * 2)} ${e.sensitivity.padEnd(10)} open: ${describe(e.read)}; edit: ${describe(e.write)}${config.folders[e.key] ? '' : '  (not set up)'}`);
         for (const f of e.files ?? []) out(`${p ? '      ' : ''}${'  '.repeat(depth + 1)}${f.name} (${f.type}): ${f.what}`);

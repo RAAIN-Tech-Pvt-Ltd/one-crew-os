@@ -16,6 +16,7 @@ import { searchDrive, type DriveSource } from '../src/core/drive/search.ts';
 import { StandInDrive } from '../src/core/drive/standin.ts';
 import { copyAll, hostRepos, missingRepos, removeHostRepo, repoCopies } from '../src/core/host/repos.ts';
 import { search } from '../src/core/knowledge/index.ts';
+import { zip } from './office-file.ts';
 
 const tmp = (p: string): string => mkdtempSync(join(tmpdir(), `crew-cd-${p}-`));
 const git = (cwd: string, ...a: string[]): void => { execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, stdio: 'ignore' }); };
@@ -89,6 +90,28 @@ test('the chat hands the Drive passages to the agent, and to the asker\'s comput
   await none.ask('dana', 'What is the business target?').done;
   assert.equal(none.view('dana')[0]!.state, 'waiting');
   assert.match(none.take('dana')!.prompt, /40 shops/);
+});
+
+test('the text inside a Word file is found for who may open it, and a picture is only named', async () => {
+  const { api, ask } = await world(), type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', mine = api.root('My Drive');
+  const file = zip({ 'word/document.xml': `<w:p><w:r><w:t>${'Filler. '.repeat(1200)}</w:t></w:r></w:p><w:p><w:r><w:t>The business notice period is 90 days.</w:t></w:r></w:p>` }).toString('base64');
+  const doc = await api.create(mine.id, 'Business terms.docx', type, { text: file, type }), photo = await api.create(mine.id, 'Business photo.png', 'image/png', { text: 'business', type: 'image/png' });
+  for (const f of [doc, photo]) api.share(f.id, [{ type: 'user', role: 'reader', emailAddress: 'eli@acme.test' }]);
+  const find = api.find.bind(api);
+  // Google finds the words inside a Word file; the stand-in sees only its bytes.
+  api.find = async (w, n) => [...new Map([...await find([], 100), ...await find(w, n)].map((f) => [f.id, f])).values()];
+  const eli = words(await ask('eli', 'What is the business notice period?'));
+  assert.match(eli, /notice period is 90 days/);
+  assert.match(eli, /Business photo\.png[\s\S]*Only its name is known here/);
+  assert.doesNotMatch(words(await ask('dana', 'What is the business notice period?')), /90 days|photo/);
+});
+
+test('a Google Sheet comes as a workbook with all its sheets, another file as it is', async () => {
+  const asked: string[] = [], g = new GoogleDrive({ type: 'oauth', client_id: 'c', client_secret: 's', refresh_token: 'r', account: 'a@b.test' }, async (url) => { asked.push(url); return { ok: true, status: 200, text: async () => '{"access_token":"t"}', arrayBuffer: async () => new Uint8Array([80, 75, 255]).buffer }; });
+  assert.deepEqual([...await g.bytes({ id: 'f1', mimeType: 'application/vnd.google-apps.spreadsheet' })], [80, 75, 255], 'no byte is lost');
+  assert.match(decodeURIComponent(asked[1]!), /files\/f1\/export\?mimeType=.*spreadsheetml\.sheet$/);
+  await g.bytes({ id: 'f2', mimeType: 'application/pdf' });
+  assert.match(asked[2]!, /files\/f2\?alt=media/);
 });
 
 test('Google is asked for the words in every Drive, with the sharing of each file', async () => {

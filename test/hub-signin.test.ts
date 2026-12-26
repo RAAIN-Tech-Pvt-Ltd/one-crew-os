@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,9 @@ import { addRepo, addUnit } from '../src/core/company/scopes.ts';
 import { readAudit } from '../src/core/hub/audit.ts';
 import { hubCommand, mySessionFile } from '../src/core/hub/cli.ts';
 import { writeReport, buildReport } from '../src/core/hub/report.ts';
-import { checkSession, createSession, endSessionsOf, RateLimit, sameOrigin, sessionCookie, sessionsFile, SESSION_IDLE_MS, SESSION_MAX_MS } from '../src/core/hub/sessions.ts';
+import { checkSession, createSession, endSessionsOf, RateLimit, sameOrigin, sessionCookie, sessionsFile } from '../src/core/hub/sessions.ts';
+import { companyRecord } from '../src/core/company/home.ts';
+import { CONFIRM, sessionRule, setSessionRule, STAY } from '../src/core/hub/session-rule.ts';
 import { employeeFor, startDeviceFlow, waitForToken, type Http } from '../src/core/hub/signin.ts';
 
 const tmp = (p: string): string => mkdtempSync(join(tmpdir(), `crew-hubsign-${p}-`));
@@ -64,17 +66,17 @@ test('only an active employee, matched by GitHub numeric id, signs in', async ()
   await assert.rejects(employeeFor(root, 'wrong', github([], 3)), /did not say who/);
 });
 
-test('sessions end after 8 hours, after 30 idle minutes, and at once when the person is offboarded; only a hash is kept', () => {
+test('sessions end after a week without use, after 30 days, and at once when the person is offboarded; only a hash is kept', () => {
   const root = company(); const file = join(tmp('home'), 'hub', 'sessions.json');
   const dev = resolve(root, 3)!;
-  const t0 = Date.UTC(2026, 11, 16, 8);
+  const t0 = Date.UTC(2026, 11, 16, 8), { idle: SESSION_IDLE_MS, max: SESSION_MAX_MS } = STAY.week;
   const id = createSession(file, dev, t0);
   assert.equal(readFileSync(file, 'utf8').includes(id), false, 'the id itself is never stored');
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(checkSession(file, root, id, t0 + SESSION_IDLE_MS - 1)?.employee.id, 'dev');
   let t = t0 + SESSION_IDLE_MS - 1;
   while (t + SESSION_IDLE_MS - 1 < t0 + SESSION_MAX_MS) { t += SESSION_IDLE_MS - 1; if (t < t0 + SESSION_MAX_MS) assert.ok(checkSession(file, root, id, t)); }
-  assert.equal(checkSession(file, root, id, t0 + SESSION_MAX_MS), undefined, 'eight hours is the most, however active');
+  assert.equal(checkSession(file, root, id, t0 + SESSION_MAX_MS), undefined, 'thirty days is the most, however active');
   const idle = createSession(file, dev, t0);
   assert.equal(checkSession(file, root, idle, t0 + SESSION_IDLE_MS), undefined);
   const live = createSession(file, dev, t0);
@@ -88,8 +90,22 @@ test('sessions end after 8 hours, after 30 idle minutes, and at once when the pe
   assert.equal(endSessionsOf(file, 'owner'), 2);
 });
 
+test('the company chooses how long people stay signed in, and a shorter choice counts for who is signed in already', () => {
+  const root = company(), file = join(tmp('home'), 'hub', 'sessions.json'), dev = resolve(root, 3)!, t0 = Date.UTC(2026, 11, 16, 8);
+  assert.deepEqual([sessionRule(root).stay, sessionRule(root).terminal], ['week', 'day']);
+  const id = createSession(file, dev, t0), twoDays = t0 + 2 * STAY.day.idle;
+  assert.ok(checkSession(file, root, id, twoDays - 2 * 60_000));
+  setSessionRule(root, { stay: 'day' });
+  assert.ok(checkSession(file, root, id, twoDays), 'used a moment ago');
+  assert.equal(checkSession(file, root, id, twoDays + STAY.day.idle), undefined);
+  assert.throws(() => setSessionRule(root, { stay: 'forever' }), /day, week, month/);
+  const kept = companyRecord(root, 'hub.json');
+  writeFileSync(kept, JSON.stringify({ version: 1, stay: 'forever', terminal: 'toString' }));
+  assert.deepEqual([sessionRule(root).idle, sessionRule(root).fresh], [STAY.day.idle, CONFIRM.hour.fresh], 'a value nobody could choose is the strictest one');
+});
+
 test('the cookie, the origin check and the sign-in limit', () => {
-  assert.match(sessionCookie('abc'), /^__Host-onecrew-hub=abc; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800$/);
+  assert.match(sessionCookie('abc', STAY.week.max), /^__Host-onecrew-hub=abc; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000$/);
   assert.equal(sameOrigin({ origin: 'https://hub.acme.test' }, 'https://hub.acme.test'), true);
   assert.equal(sameOrigin({ origin: 'https://evil.test' }, 'https://hub.acme.test'), false);
   assert.equal(sameOrigin({ referer: 'https://hub.acme.test/inbox' }, 'https://hub.acme.test'), true);
@@ -134,4 +150,17 @@ test('signing in at the hub, viewing as yourself, ending sessions, and the audit
 
   const trail = readAudit(join(home, 'hub', 'audit.jsonl')).map((e) => `${e.who} ${e.what} ${e.outcome}`);
   assert.deepEqual(trail, ['owner hub setting ok', 'owner hub view refused', 'dev sign-in ok', 'dev hub view ok', 'dev end sessions refused', 'owner sign-in ok', 'owner end sessions ok', 'unknown sign-in refused']);
+});
+
+test('GitHub not answering for a moment ends neither the wait for an approval nor the sign-in after it', async () => {
+  const flaky = (steps: (object | number | 'lost')[]): Http => async () => {
+    const x = steps.shift()!;
+    if (x === 'lost') throw new TypeError('fetch failed');
+    return typeof x === 'number' ? { status: x, json: async () => { throw new SyntaxError('Unexpected token <'); } } : { status: 200, json: async () => x };
+  };
+  const waits: number[] = [], code = { deviceCode: 'd', userCode: 'u', verificationUri: 'https://github.com/login/device', interval: 5, expiresIn: 900 };
+  assert.equal(await waitForToken(CLIENT, code, flaky(['lost', 502, { error: 'authorization_pending' }, { access_token: 'gho_x' }]), async (ms) => { waits.push(ms / 1000); }), 'gho_x');
+  assert.deepEqual(waits, [5, 10, 15, 15]);
+  await assert.rejects(startDeviceFlow(CLIENT, flaky([502])), /GitHub did not answer; check the connection/);
+  await assert.rejects(employeeFor('/nowhere', 't', flaky(['lost', 'lost'])), /GitHub did not answer; sign in again/);
 });

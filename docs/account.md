@@ -14,6 +14,13 @@ An account is free and optional. It is used for two things: `onecrew sync push` 
 
 Remove a machine you no longer have on your account page. It loses its access at the next check.
 
+## Take your data, or leave
+
+Your account page has both under **Your data**:
+
+- **Download** gives one JSON file with everything the server keeps about you.
+- **Delete** removes the account, its linked machines, synced data and share links at once. You type your email address to confirm. The files on your computers stay.
+
 ## On your machine
 
 ```

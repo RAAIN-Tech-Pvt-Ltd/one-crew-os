@@ -1,5 +1,5 @@
 /**
- * The company's own GitHub App (ADR 0026). One press makes it: GitHub shows the app this server describes, an owner of the
+ * The company's own GitHub App. One press makes it: GitHub shows the app this server describes, an owner of the
  * organization accepts it and installs it, and GitHub gives the server its id and key. From then on the server is the
  * app and not a person: each token lasts an hour, reaches only the repositories the app was installed on, and is handed
  * to `gh` and git on the server, so everything that uses them works as with a person's sign-in. People connect their own
@@ -10,12 +10,12 @@ import { createSign } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { httpFetch, type Http } from '../hub/signin.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export interface GitHubApp { id: number; slug: string; clientId: string; clientSecret: string; pem: string; owner: string; installation?: number; at: string }
 const file = (home: string): string => join(home, 'host', 'github-app.json');
-export const readApp = (home: string): GitHubApp | undefined => readJson<GitHubApp | undefined>(file(home), undefined);
-const saveApp = (home: string, a: GitHubApp): void => writeJsonAtomic(file(home), a, 0o600);
+export const readApp = (home: string): GitHubApp | undefined => readRecord<GitHubApp | undefined>(file(home), undefined);
+export const saveApp = (home: string, a: GitHubApp): void => writeJsonAtomic(file(home), a, 0o600);
 export const forgetApp = (home: string): void => rmSync(file(home), { force: true });
 
 const API = 'https://api.github.com';
@@ -24,7 +24,7 @@ export const ORG = /^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/;
 
 /** What the server does on GitHub, and no more: teams and invitations, records and copies, pull requests, issues and the board, and the checks. */
 export const PERMISSIONS = {
-  metadata: 'read', members: 'write', contents: 'write', workflows: 'write', pull_requests: 'write', issues: 'write', actions: 'write',
+  metadata: 'read', administration: 'write', organization_administration: 'write', members: 'write', contents: 'write', workflows: 'write', pull_requests: 'write', issues: 'write', actions: 'write',
   checks: 'read', statuses: 'write', deployments: 'read', vulnerability_alerts: 'read', organization_projects: 'write',
 } as const;
 
@@ -128,7 +128,7 @@ export class GitHubKeeper {
   constructor(o: KeeperOptions) { this.o = o; }
   private get http(): Http { return this.o.http ?? httpFetch; }
   private now(): number { return (this.o.now ?? Date.now)(); }
-  private people(): Record<string, PersonToken> { return readJson(join(this.o.home, 'host', 'github-people.json'), {}); }
+  private people(): Record<string, PersonToken> { return readRecord(join(this.o.home, 'host', 'github-people.json'), {}); }
   private savePeople(p: Record<string, PersonToken>): void { writeJsonAtomic(join(this.o.home, 'host', 'github-people.json'), p, 0o600); }
 
   /** The server's own access. `true` once it works; nothing happens on a server whose app is not installed. */

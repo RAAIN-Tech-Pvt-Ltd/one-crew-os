@@ -1,5 +1,5 @@
 /**
- * The push delivery target (issue 262): each message goes to the hub this computer is signed in to, which notifies the
+ * The push delivery target: each message goes to the hub this computer is signed in to, which notifies the
  * person's paired phones. Only a title and the role or job that sent it leave this computer; the severity, the Inbox item
  * and any link stay here. The router delivers one message at a time and waits for the answer, so the hub is called from a
  * short child process (sync-io.ts); a failure is retried by the router like any other target's.

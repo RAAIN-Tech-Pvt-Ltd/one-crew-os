@@ -1,4 +1,4 @@
-/** Carrying a session on passes the structured packet, with a summary where one can be written (#378). */
+/** Carrying a session on passes the structured packet, with a summary where one can be written. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';

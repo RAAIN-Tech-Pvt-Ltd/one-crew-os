@@ -75,7 +75,7 @@ test('an employee on their own computer is refused what they are refused on the 
 test('the browser on this computer switches to the company and back, and its own token guards every change', async (t) => {
   const w = await world(t), appDir = tmp('app');
   writeFileSync(join(appDir, 'index.html'), '<html lang="en"><body>app</body></html>');
-  const web = new WebHost({ app: true, appDirs: [appDir], company: w.view, endpoints: { people: () => ({ people: [{ id: 'here' }] }) }, actions: {} });
+  const web = new WebHost({ appDirs: [appDir], company: w.view, endpoints: { people: () => ({ people: [{ id: 'here' }] }) }, actions: {} });
   const started = await web.start(), base = `http://127.0.0.1:${started.port}`;
   t.after(async () => { await web.stop(); });
   const login = await fetch(`${base}/login?token=${started.url!.split('token=')[1]}`, { redirect: 'manual' });

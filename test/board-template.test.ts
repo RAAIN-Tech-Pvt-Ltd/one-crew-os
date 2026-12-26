@@ -2,6 +2,7 @@
 // second time, an issue goes from backlog to released with no card moved by hand, and what is missing is said.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { queueText } from '../src/core/work/queue-file.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -123,7 +124,7 @@ test('an issue goes from backlog to released through the roles, and no card is m
   assert.equal(issue.fields.status, 'Backlog', 'nothing happened yet, so nothing moves');
 
   mkdirSync(join(root, '.todo'));
-  writeFileSync(join(root, '.todo', 'queue.json'), JSON.stringify({ items: { 'W-1': { id: 'W-1', status: 'in-progress', key: 'github:acme/shop#12', claim: { agent: 'claude-code' } } } }));
+  writeFileSync(join(root, '.todo', 'queue.json'), queueText({ version: 2, rev: 1, updatedAt: 1, nextId: 2, order: ['W-1'], items: { 'W-1': { id: 'W-1', title: 'x', status: 'in-progress', priority: 2, source: 'github', key: 'github:acme/shop#12', dependsOn: [], labels: [], createdAt: 1, updatedAt: 1, claim: { session: 's', agent: 'claude-code', at: 1, heartbeat: 1 } } } }));
   assert.match(board('apply', '--yes'), /#12 Backlog -> In Progress/);
   const pull: Pull = { number: 40, isDraft: false, state: 'OPEN', body: 'Closes #12', reviewDecision: '', statusCheckRollup: [] };
   hub.s.pulls.push(pull);

@@ -1,4 +1,4 @@
-// The Git and Work map pages (issue 250): each action goes through the repository API the `git` and `work` commands
+// The Git and Work map pages: each action goes through the repository API the `git` and `work` commands
 // call, so a change made on a page is read back by the command, and the other way round.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -37,7 +37,8 @@ async function signedIn(host: WebHost) {
     const r = await fetch(`${base}/api/action/${name}`, { method: 'POST', headers: { cookie, connection: 'close', 'content-type': 'application/json', 'x-onecrew-csrf': csrf, origin: base, 'idempotency-key': `repo-pages-${++n}` }, body: JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as { error?: string; result?: unknown } };
   };
-  return { read, post };
+  const said = async (path: string): Promise<string> => (await fetch(base + path, { headers: { cookie, connection: 'close' } })).text();
+  return { read, said, post };
 }
 
 const stop = async (host: WebHost): Promise<void> => { await new Promise((r) => setTimeout(r, 100)); await host.stop(); };
@@ -55,6 +56,9 @@ test('the Git and Work map pages make the same changes as the git and work comma
     assert.equal(git.status.branch, 'feature');
     assert.deepEqual(git.status.unstaged.map((f) => f.path), ['README.md']);
     assert.equal(git.log[0]?.subject, 'chore: init');
+    assert.match((await s.read<{ diff: string }>('/api/git?file=README.md')).diff, /^-x\n\+changed on the web$/m);
+    assert.match((await s.read<{ diff: string }>('/api/git?commit=' + r.run('rev-parse', '--short', 'HEAD').trim())).diff, /^chore: init\n[\s\S]*^\+x$/m);
+    for (const q of ['file=../../etc/passwd', 'file=nothing.md', 'commit=--output%3Dx', 'commit=HEAD']) assert.match(await s.said('/api/git?' + q), /not uncommitted|is not a commit/, q);
     assert.match((await s.post('git-commit', { message: '' })).body.error ?? '', /message is required/);
     assert.match((await s.post('git-commit', { message: 'feat: <what this change does, in the imperative>' , all: true })).body.error ?? '', /placeholder/);
     assert.match((await s.post('git-commit', { message: 'docs: say what changed' })).body.error ?? '', /nothing is staged/, 'without staging, as in the terminal');
@@ -160,7 +164,9 @@ test('the Git page gets a person off the base branch, and adds a new file', asyn
     assert.equal((await s.post('git-unstage', { files: ['new.md'] })).status, 200);
     assert.match((await s.post('git-stage', { files: [] })).body.error ?? '', /choose a file/);
     assert.equal((await s.post('git-stage', { files: ['new.md'] })).status, 200);
-    assert.equal((await s.post('git-commit', { message: 'docs: add a page' })).status, 200);
+    const made = await s.post('git-commit', { message: 'docs: add a page' });
+    assert.equal(made.status, 200);
+    assert.match(JSON.stringify(made.body), /Committed [0-9a-f]{7} on docs\/page/, 'what was made is named');
     const git = await s.read<{ status: { branch: string; clean: boolean }; log: { subject: string }[] }>('/api/git');
     assert.deepEqual([git.status.branch, git.status.clean, git.log[0]?.subject], ['docs/page', true, 'docs: add a page']);
   } finally { await stop(host); }

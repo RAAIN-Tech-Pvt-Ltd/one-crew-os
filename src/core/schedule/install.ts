@@ -40,6 +40,9 @@ export interface InstallTarget {
 
 const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
 
+/** A percent sign starts a specifier in a systemd unit, and a new line in a crontab. */
+const unitText = (s: string): string => s.replace(/%/g, '%%');
+
 export function planInstall(t: InstallTarget): InstallPlan {
   const platform = t.platform ?? process.platform;
   // Paths follow the system the plan is for, not the one building it.
@@ -117,7 +120,7 @@ export function planInstall(t: InstallTarget): InstallPlan {
     return {
       system: 'systemd', name: unit,
       files: [
-        { path: join(dir, `${unit}.service`), text: `[Unit]\nDescription=onecrew scheduled jobs for ${t.root}\n\n[Service]\nType=oneshot\nExecStart=${exec}\nStandardOutput=append:${log}\nStandardError=append:${log}\n` },
+        { path: join(dir, `${unit}.service`), text: `[Unit]\nDescription=onecrew scheduled jobs for ${t.root}\n\n[Service]\nType=oneshot\nExecStart=${unitText(exec)}\nStandardOutput=append:${unitText(log)}\nStandardError=append:${unitText(log)}\n` },
         // Persistent: a timer missed while the machine was off fires once at the next boot.
         { path: join(dir, `${unit}.timer`), text: `[Unit]\nDescription=Run onecrew scheduled jobs every 15 minutes\n\n[Timer]\nOnCalendar=*:0/15\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n` },
       ],
@@ -129,7 +132,7 @@ export function planInstall(t: InstallTarget): InstallPlan {
   return {
     system: 'cron', name: `onecrew-schedule ${id}`,
     files: [], commands: [], removeFiles: [], removeCommands: [],
-    cronLine: `*/15 * * * * ${exec} >> ${q(log)} 2>&1 # onecrew-schedule ${id}`,
+    cronLine: `*/15 * * * * ${`${exec} >> ${q(log)} 2>&1`.replace(/%/g, '\\%')} # onecrew-schedule ${id}`,
   };
 }
 
@@ -147,9 +150,17 @@ function run(cmd: string[], mayFail: boolean): string {
   return r.stdout ?? '';
 }
 
+/**
+ * The person's own crontab. An empty one is said in words by each cron; anything else that goes wrong is an error, since
+ * what is read here is written back and a table taken for empty would be lost.
+ */
 function crontab(): string {
-  const r = spawnSync('crontab', ['-l'], { windowsHide: true, encoding: 'utf8' });
-  return r.status === 0 ? r.stdout : '';
+  const r = spawnSync('crontab', ['-l'], { windowsHide: true, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  if (r.status === 0) return r.stdout;
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') throw new Error('this computer has neither systemd for your account nor cron, so nothing here can start jobs by itself. Install cron, or keep this running: onecrew schedule serve');
+  const said = (r.stderr || r.error?.message || '').trim();
+  if (/no crontab for|can't open .*no such file/i.test(said)) return '';
+  throw new Error(`your crontab could not be read, so nothing was changed: ${said || `exit ${r.status}`}`);
 }
 
 function writeCrontab(text: string): void {
@@ -185,7 +196,7 @@ export function applyUninstall(p: InstallPlan): void {
 /** Whether this repository's tick is in the system scheduler. */
 export function installed(p: InstallPlan): boolean {
   if (p.system === 'windows') return spawnSync('schtasks', ['/Query', '/TN', p.name], { windowsHide: true }).status === 0;
-  if (p.cronLine) return crontab().includes(p.cronLine.slice(p.cronLine.lastIndexOf('# ')));
+  if (p.cronLine) { try { return crontab().includes(p.cronLine.slice(p.cronLine.lastIndexOf('# '))); } catch { return false; } }
   return p.files.every((f) => existsSync(f.path) && (f.utf16 || readFileSync(f.path, 'utf8') === f.text));
 }
 

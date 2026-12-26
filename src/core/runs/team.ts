@@ -15,7 +15,7 @@ import { companyHome, companyRecord } from '../company/home.ts';
 import { remoteOf } from '../company/identity.ts';
 import { employees } from '../company/people.ts';
 import { parseClaudeTranscript } from '../ledger/claude-transcript.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { isFinal, RunStore, type RunRecord } from './store.ts';
 
 export interface WorkLine {
@@ -39,7 +39,7 @@ export interface WorkLine {
 }
 
 const settingFile = (root: string): string => companyRecord(root, 'agent-work.json');
-export const agentWorkKept = (root: string): boolean => readJson<{ kept?: boolean }>(settingFile(root), {}).kept === true;
+export const agentWorkKept = (root: string): boolean => readRecord<{ kept?: boolean }>(settingFile(root), {}).kept === true;
 export function keepAgentWork(root: string, kept: boolean, by: string | undefined): void {
   writeJsonAtomic(settingFile(root), { version: 1, kept, ...(by ? { by } : {}), at: new Date().toISOString() });
 }

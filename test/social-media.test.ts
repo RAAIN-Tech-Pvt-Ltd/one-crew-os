@@ -1,4 +1,4 @@
-/** Pictures and videos for a post, fitted to each platform (#384). ffmpeg makes and reads the fixtures; without it the video tests are skipped. */
+/** Pictures and videos for a post, fitted to each platform. ffmpeg makes and reads the fixtures; without it the video tests are skipped. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';

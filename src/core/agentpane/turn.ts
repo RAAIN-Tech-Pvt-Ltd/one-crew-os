@@ -218,7 +218,7 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
   // Said, so a provider that changes its output is noticed rather than silently half shown.
   if (unknown.size) say([`  (output onecrew does not read yet: ${[...unknown].join(', ')})`]);
   say([code === 0 && !failed ? '-- done' : `-- failed (exit ${code})`]);
-  // A session at its account's limit is offered a free model; it does not move on its own (#82).
+  // A session at its account's limit is offered a free model; it does not move on its own.
   if (!ok && session.provider !== 'opencode' && stoppedAtLimit(trouble.join('\n'), now)) say([freeOffer(account)]);
   return code === 0 && !failed ? 0 : 1;
 }

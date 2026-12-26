@@ -2,18 +2,14 @@
  * Help for one command: `help start`, `start --help` and `start -h` show its lines of the catalogue and an example, and
  * run nothing. A command that has a longer text of its own shows that instead.
  */
+import { HELP_OF } from '../core/help.ts';
+import { helpFor } from '../core/usage.ts';
 import { EXAMPLES } from './examples.ts';
 
-/** Their arguments are another program's, so only a --help right after the name is about the command itself. */
-const PASSES_ON = new Set(['start', 'debug', 'restart', 'rebuild', 'run', 'task', 'test', 'exec', 'send', 'ask', 'risk', 'message', 'chat', 'sh', '!']);
-/** They answer --help themselves, with more than the catalogue holds. */
-const OWN_HELP = new Set(['agent', 'board', 'budget', 'changes', 'clockin', 'clockout', 'dev', 'devices', 'fleet', 'founder', 'hr', 'hub', 'index', 'init', 'integrations',
-  'look', 'me', 'message', 'projects', 'reliability', 'reports', 'risk', 'runplan', 'schedule', 'search', 'setup', 'starter', 'storage', 'style', 'sync', 'timesheet', 'trust', 'verification',
-  'verify', 'workflow', 'workflows']);
-/** They print their usage for a word they do not know, and call that an error. */
-const USAGE_ONLY = new Set(['architect', 'company', 'docs', 'feedback', 'host', 'kickstart', 'modules', 'perf', 'rules', 'runs', 'site', 'structure', 'uninstall', 'watch']);
-/** They print their usage when nothing follows the name. */
-const USAGE_BARE = new Set(['qa', 'social', 'chat']);
+/** Their arguments are another program's, so only a --help right after the name is about the command itself. A project's own --help is `start web -- --help`. */
+const PASSES_ON = new Set(['run', 'task', 'test', 'exec', 'send', 'ask', 'risk', 'message', 'chat', 'sh', '!']);
+/** Built from what is installed or asked for, so the command writes its own. */
+const OWN_HELP = new Set(['budget', 'fleet', 'founder', 'init', 'integrations', 'reports', 'setup', 'trust', 'uninstall', 'verify']);
 
 /** What to do for a line that asks for help: print `lines`, or run `args` (the command's own help), whose exit code is then 0. */
 export type HelpRequest = { lines: string[] } | { args: string[] } | null;
@@ -38,13 +34,14 @@ function catalogue(help: string, words: string[]): string[] {
  * Whether `args` asks what a command does. `shell` writes each command as typed in a terminal. A name that is no command
  * gives null, so the caller says that as it does for any other line.
  */
-export function helpRequest(args: string[], help: string, shell: boolean): HelpRequest {
+export function helpRequest(given: string[], help: string, shell: boolean): HelpRequest {
+  const end = given.indexOf('--'), args = end < 0 ? given : given.slice(0, end);
   const asked = args[0] === 'help' && args.length > 1 ? args.slice(1).filter((w) => !isFlag(w))
     : args.length > 1 && (isFlag(args[1]!) || (!PASSES_ON.has(args[0]!) && !(args[0] === 'agent' && args[1] === 'start') && args.some(isFlag))) ? args.filter((w) => !isFlag(w)) : null;
   const verb = asked?.[0];
   if (!asked || !verb || ['about', 'keys', 'tabs', 'all', 'advanced'].includes(verb)) return null;
-  if (OWN_HELP.has(verb) || USAGE_ONLY.has(verb)) return { args: [verb, '--help'] };
-  if (USAGE_BARE.has(verb)) return { args: [verb] };
+  if (OWN_HELP.has(verb)) return { args: [verb, '--help'] };
+  if (HELP_OF[verb]) return { lines: [helpFor(HELP_OF[verb], asked)] };
   const rows = catalogue(help, asked);
   if (!rows.length) return null;
   const typed = (c: string): string => (shell ? `onecrew ${c}` : c);

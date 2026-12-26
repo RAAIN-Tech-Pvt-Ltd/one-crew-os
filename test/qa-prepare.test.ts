@@ -1,4 +1,4 @@
-/** Reaching the app under test: ready or refused with the reason, no way out but the allowed origins, secrets by name (#395). */
+/** Reaching the app under test: ready or refused with the reason, no way out but the allowed origins, secrets by name. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
@@ -9,9 +9,11 @@ import { after, test } from 'node:test';
 import { Cdp, findBrowser, launch } from '../src/core/browser.ts';
 import type { Case } from '../src/core/qa/cases.ts';
 import { openGate } from '../src/core/qa/gate.ts';
+import { qaCommand } from '../src/core/qa/cli.ts';
 import { prepare, type PrepareIO } from '../src/core/qa/prepare.ts';
 import { qaSettings } from '../src/core/qa/settings.ts';
 import { askHealth } from '../src/core/services/health.ts';
+import { repo } from './module-helpers.ts';
 
 const servers: Server[] = [];
 after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -113,7 +115,7 @@ test('a browser behind the gate cannot load another origin, by address, redirect
 test('test accounts are read from the environment by name, and a value in the settings is refused', async () => {
   const app = await serve(() => ({}));
   const project = { url: app.url, accounts: { user: { email: 'QA_EMAIL', password: 'QA_PASSWORD' } }, data: { users: 'node -e "require(\'fs\').writeFileSync(process.env.OUT,\'x\')"', broken: 'node -e "console.error(\'no database\');process.exit(3)"' } };
-  await assert.rejects(prepare(io(project, { env: { QA_EMAIL: 'a@b.c' } }), undefined, [one()]), /need QA_PASSWORD in the environment/);
+  await assert.rejects(prepare(io(project, { env: { QA_EMAIL: 'a@b.c' } }), undefined, [one()]), /no value for user.password \(QA_PASSWORD\)/);
   const out = join(mkdtempSync(join(tmpdir(), 'qa-out-')), 'seeded');
   const r = await prepare(io(project, { env: { ...process.env, QA_EMAIL: 'a@b.c', QA_PASSWORD: 'hunter2', OUT: out } }), undefined, [one({ data: 'users' })]);
   assert.deepEqual(r.secrets, { USER_EMAIL: 'a@b.c', USER_PASSWORD: 'hunter2' });
@@ -131,4 +133,20 @@ test('a live address is reached only when the settings name it', () => {
   assert.throws(() => io({ url: 'http://localhost:1', allowedOrigins: ['https://acme.dev/login'] }), /must be an origin alone/);
   assert.throws(() => io({ url: 'file:///etc/passwd' }), /not an http or https/);
   assert.throws(() => io({ url: 'http://localhost:1', alowedOrigins: [] }), /alowedOrigins is not known/);
+});
+
+test('where an app answers is said by a command and written into the file beside what stands there', async () => {
+  const root = repo({ 'README.md': 'x\n', '.onecrew/qa.json': JSON.stringify({ version: 1, projects: { web: { url: 'http://localhost:3000', health: '/ok' } } }) }), out: string[] = [];
+  const qa = (...a: string[]) => qaCommand(a, root, { out: (t) => out.push(t) });
+  assert.equal(await qa('app', '--start', 'npm run dev'), 0);
+  assert.equal(await qa('app', 'shop', '--url', 'https://staging.shop.test'), 0);
+  const s = qaSettings(root);
+  assert.deepEqual([s.projects.web!.url, s.projects.web!.health, s.projects.web!.pulls], ['http://localhost:3000', '/ok', { start: 'npm run dev' }]);
+  assert.deepEqual(s.projects.shop!.allowedOrigins, ['https://staging.shop.test'], 'naming an address elsewhere allows it, and only it');
+  assert.equal(await qa('app', 'shop', '--url', 'ftp://shop.test'), 1);
+  assert.equal(await qa('app', '--url', 'http://localhost:1'), 1);
+  assert.match(out.at(-1)!, /say which project it is: web, shop/);
+  out.length = 0;
+  assert.equal(await qa('app'), 0);
+  assert.deepEqual(out, ["web  http://localhost:3000   a pull request's copy: npm run dev", 'shop  https://staging.shop.test']);
 });

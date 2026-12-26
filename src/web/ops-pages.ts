@@ -1,5 +1,5 @@
 /**
- * The Agents, Quality, Releases and Settings pages' data and actions (issue 251). Each is one call into the service the
+ * The Agents, Quality, Releases and Settings pages' data and actions. Each is one call into the service the
  * terminal command calls: the verification record and standards kit (`verification`, `standards`), the repository audit
  * (`audit`), the release flow (`release status`, `release plan`, `release guide`) and the daemon's settings (`config`).
  * Agent sessions and their approvals are already served by the daemon (`sessions`, `approvals`, `approve`).
@@ -69,7 +69,7 @@ export function opsPagesApi(o: { root: string; configure: Configure }): { endpoi
         const status = statusOf(history(file), options ? treeKey(std) : '');
         return { installed: !!options, verification: status, standards: await callRepo(root, 'standards.status', {}) };
       },
-      // The person's own rules for agents (issue 221): the same rows `rules list` prints and the deck's Context tab draws.
+      // The person's own rules for agents: the same rows `rules list` prints and the deck's Context tab draws.
       rules: () => ({ rules: ruleViews(dataHome()) }),
       // The audit reads every tracked file and may ask the package tools, so the page asks for it on a button.
       audit: () => callRepo(root, 'tool.audit', { who: WEB_ACTOR }),

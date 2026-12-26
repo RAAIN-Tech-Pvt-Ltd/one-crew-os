@@ -1,4 +1,4 @@
-/** Connecting social accounts: tokens only in a secret store, renewed before use, and taken back (#388). */
+/** Connecting social accounts: tokens only in a secret store, renewed before use, and taken back. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';

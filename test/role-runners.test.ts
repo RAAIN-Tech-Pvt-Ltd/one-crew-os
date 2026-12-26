@@ -1,4 +1,4 @@
-// Roles on a runner (issue 239): a role placed on a runner is scheduled only there, a runner without the role's
+// Roles on a runner: a role placed on a runner is scheduled only there, a runner without the role's
 // connections is refused, and the runner's results reach this Inbox once, however often they are imported, by hand or
 // through a shared relay folder.
 import assert from 'node:assert/strict';

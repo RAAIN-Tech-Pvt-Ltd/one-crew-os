@@ -4,7 +4,7 @@ What onecrew reads, writes and sends; how it treats secrets and untrusted text.
 
 ## Local first
 
-onecrew runs on your machine. **Your code, notes, transcripts and settings are not sent anywhere by onecrew.** There is no telemetry in this release. When telemetry is ever offered it will be off by default, documented field by field, and free of source and secrets. A onecrew account is optional and adds a few calls you start yourself: to sign in, to sync encrypted work state and to share a report. See [Your onecrew account](account.md#what-is-sent).
+onecrew runs on your machine and, if your company sets one up, on a [server it hosts itself](company-server.md). **Your code, notes, transcripts and settings are not sent to us by onecrew.** There is no telemetry in this release. When telemetry is ever offered it will be off by default, documented field by field, and free of source and secrets. A onecrew account is optional and adds a few calls you start yourself: to sign in, to sync encrypted work state and to share a report. See [Your onecrew account](account.md#what-is-sent).
 
 ## What it reads and writes
 

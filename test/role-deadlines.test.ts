@@ -13,7 +13,7 @@ import { recordRun, RoleStore, type RawFinding } from '../src/core/roles/store.t
 import { EVENTS_JOB, syncSchedule } from '../src/core/roles/triggers.ts';
 import { readSchedule } from '../src/core/schedule/run.ts';
 
-// An unanswered note moves up on a deadline (ADR 0014, issue 275).
+// An unanswered note moves up on a deadline.
 
 const H = 3_600_000;
 const CHART: Pick<Pack, 'name' | 'reportsTo'>[] = [

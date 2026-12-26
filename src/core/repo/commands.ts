@@ -358,7 +358,7 @@ async function work(rest: string[], io: RepoIO): Promise<number> {
     case 'list': {
       only(args, ['--all']);
       const top = topLevel(io.cwd);
-      // A wider scope adds the other workspaces' open items from the hub (#254); JSON stays this workspace's own.
+      // A wider scope adds the other workspaces' open items from the hub; JSON stays this workspace's own.
       const wide = top && !io.json ? await (io.wide ?? (() => wideFor(top)))() : undefined;
       if (wide) {
         io.out(wide.note);
@@ -371,6 +371,25 @@ async function work(rest: string[], io: RepoIO): Promise<number> {
       show(io, items, () => items.length ? items.map(itemLine) : 'nothing open.');
       return 0;
     }
+    case 'show': {
+      only(args, []);
+      if (!args[0]) throw new UsageError('usage: work show <id>');
+      const id = args[0].toUpperCase();
+      const item = (await io.call<Item[]>('work.list', { all: true })).find((i) => i.id.toUpperCase() === id);
+      if (!item) throw new Error(`no work item ${args[0]}. The list: onecrew work list --all`);
+      const said = (await io.call<JournalEntry[]>('work.journal', { limit: 100_000 })).filter((e) => e.item === item.id && e.text);
+      show(io, { ...item, journal: said }, () => [
+        itemLine(item),
+        ...(item.due ? [`  due ${item.due}`] : []),
+        ...(item.blockedReason ? [`  blocked: ${item.blockedReason}`] : []),
+        ...(item.ref ? [`  ${item.ref}`] : []),
+        ...(item.pull ? [`  pull request #${item.pull.number}  ${item.pull.url}`] : []),
+        ...(item.evidence ? [`  checks: ${item.evidence.summary}`] : []),
+        ...said.slice(-20).map((e) => paint(`  ${new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')}  ${e.kind.padEnd(8)} ${e.text}`, 'darkgray')),
+        ...(item.status === 'done' || item.status === 'dropped' ? [] : [paint(`  its plan: onecrew plan ${item.id}`, 'darkgray')]),
+      ]);
+      return 0;
+    }
     case 'add': {
       const a = parse(args, ['depends', 'after', 'priority', 'label', 'due']);
       if (!a.pos.length) throw new UsageError('usage: work add "<title>" [--depends id,id] [--after id] [--priority 0-3] [--label l] [--due YYYY-MM-DD]');
@@ -378,7 +397,7 @@ async function work(rest: string[], io: RepoIO): Promise<number> {
       show(io, item, () => `added ${item.id}: ${item.title}${item.due ? ` (due ${item.due})` : ''}`);
       return 0;
     }
-    case 'start': {
+    case 'start': case 'claim': {
       const a = parse(args, ['branch'], {}, ['take']);
       const item = await io.call<Item>('work.start', { who, ...(a.pos[0] ? { id: a.pos[0] } : {}), take: a.has('take'), ...(a.get('branch') ? { branch: a.get('branch') } : {}) });
       show(io, item, () => [`started ${item.id}: ${item.title}`, paint(`notes: onecrew work note "<progress>"   finish: onecrew work done ${item.id}   stop: onecrew pause`, 'darkgray')]);
@@ -493,7 +512,7 @@ async function work(rest: string[], io: RepoIO): Promise<number> {
       show(io, r, () => `imported ${r.added} item(s), ${r.done} already done`);
       return 0;
     }
-    default: throw new UsageError('work list [--all] | add | start [id] [--take] | note | done [id] [--force "<reason>"] | block | unblock | release | claims [share|keep] | drop | move | link <id> --issue n|--pr n | handoff | verify | journal | sync | import');
+    default: throw new UsageError(`${sub === '--help' ? '' : `work has no '${sub}'. It takes: `}work list [--all] | show <id> | add | start [id] [--take] | note | done [id] [--force "<reason>"] | block | unblock | release | claims [share|keep] | drop | move | link <id> --issue n|--pr n | handoff | verify | journal | sync | import`);
   }
 }
 
@@ -602,8 +621,8 @@ async function git(rest: string[], io: RepoIO): Promise<number> {
   const done = (value: unknown, text: string | string[]) => { show(io, value, () => text); return 0; };
   switch (sub) {
     case 'status': { const s = await io.call<GitStatus>('git.status'); return done(s, renderStatus(s)); }
-    case 'stage': case 'add': { const staged = await io.call<string[]>('git.stage', { files: args }); return done(staged, `staged: ${staged.join(', ') || 'nothing'}`); }
-    case 'unstage': { const r = await io.call<string[]>('git.unstage', { files: args }); return done(r, `unstaged: ${r.join(', ') || 'nothing'} (your edits are kept)`); }
+    case 'stage': case 'add': { const staged = await io.call<string[]>('git.stage', { files: args.filter((f) => f !== '--') }); return done(staged, `staged: ${staged.join(', ') || 'nothing'}`); }
+    case 'unstage': { const r = await io.call<string[]>('git.unstage', { files: args.filter((f) => f !== '--') }); return done(r, `unstaged: ${r.join(', ') || 'nothing'} (your edits are kept)`); }
     case 'draft': { const d = await io.call<{ message: string }>('git.draft'); return done(d, [d.message.trimEnd(), paint('a draft: replace the <...> parts, then onecrew git commit -m "<subject>"', 'darkgray')]); }
     case 'commit': {
       const a = parse(args, ['message'], { '-m': 'message' }, ['amend', 'all', 'no-check', 'to-base']);
@@ -985,7 +1004,7 @@ export const WORK_HELP = `Work (the ordered work of this repository, its handoff
   resume  where the work stands, and the last handoff
   pause [--summary s --next n]  hand off before stopping
   handoff  write or read the handoff
-  work list|add|start|note|done|block|release|drop|move|verify|sync|import  the work map
+  work list|show|add|start|note|done|block|release|drop|move|verify|sync|import  the work map
   work claims [share|keep]  share claims through origin at once, so an item held on one computer cannot be started on another; keep: only in the work map
   work due <id> <YYYY-MM-DD|none>  set or clear the day an item is due (also work add --due)
   work link <id> --issue <n>  tie a task kept here to an issue that already exists

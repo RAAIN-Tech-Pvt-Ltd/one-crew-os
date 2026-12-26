@@ -14,19 +14,25 @@ import { which } from '../core/agents/providers.ts';
 import { signInChecker } from '../core/agents/sign-in.ts';
 import { chatAccounts, chatAgent, setChatAgent } from '../core/chat/agent.ts';
 import type { ChatService } from '../core/chat/service.ts';
+import { chatApi } from './chat-api.ts';
 import type { Fetch } from '../core/delivery/services.ts';
 import { byEngine, SERVER_RUNNER, type Assistants } from '../core/host/assistants.ts';
 import { connectDriveKey, driveState, forgetDriveKey, readKept } from '../core/host/drive-key.ts';
-import type { GitHubWork } from '../core/host/github-work.ts';
+import { ghAsync, type Gh, type GitHubWork } from '../core/host/github-work.ts';
 import { readSettings } from '../core/roles/pack.ts';
 import { packsAt } from '../core/roles/service.ts';
 import { approvalBlock, authorityFor, find } from '../core/company/decisions.ts';
 import { fetchSnapshot } from '../core/company/github-org.ts';
 import { CHANNELS, importSnapshot, sameGrants, snapshot, type Resolved } from '../core/company/people.ts';
 import { onecrewEntry } from '../core/entry.ts';
-import { connectOrigin, originOf, saveCompany, syncCompany } from '../core/host/company-git.ts';
+import { connectOrigin, originOf, refuseHeld, saveCompany, syncCompany, type Held } from '../core/host/company-git.ts';
+import { noteStaff } from '../core/company/staff-store.ts';
 import { apiAs, hostState } from '../core/host/first-run.ts';
+import type { DriveApi } from '../core/drive/api.ts';
 import { githubLogin, members as memberList, type Launch, type Members } from '../core/host/members.ts';
+import { appendAudit, auditFile } from '../core/hub/audit.ts';
+import { changeAccess, keepTeamAccess, readAccess, type Change } from '../core/company/repo-access.ts';
+import { endSessionsOf, liveSessions, sessionsFile } from '../core/hub/sessions.ts';
 import { findInstallation, readApp, type GitHubKeeper } from '../core/host/github-app.ts';
 import { endGoogle, endSlack } from '../core/host/org-services.ts';
 import type { ConnectDesk } from './connect.ts';
@@ -46,6 +52,7 @@ import { minePageApi, modelsOf } from './mine-page.ts';
 import { modelsPageApi } from './models-page.ts';
 import { rolePagesApi, told, answersOf } from './pages.ts';
 import { repoPagesApi } from './repo-pages.ts';
+import { accessApi } from './access-api.ts';
 import type { WebAction } from './server.ts';
 import { setupPageApi } from './setup-page.ts';
 import { socialPageApi } from './social-page.ts';
@@ -70,8 +77,9 @@ export interface HostedApi {
 
 const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is required`); return v.trim(); };
 
-export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: string; home: string; origin: string; chat: ChatService; members: Members; computers: Computers; assistants: Assistants; github: GitHubWork; results: Results; people: string; now: () => number; chatFetch?: Fetch }): HostedApi {
+export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: string; home: string; origin: string; chat: ChatService; members: Members; computers: Computers; assistants: Assistants; github: GitHubWork; results: Results; people: string; now: () => number; gh?: Gh; drive?: () => DriveApi; chatFetch?: Fetch }): HostedApi {
   const { desk, keeper, root, home, chat, members, computers, assistants, github, results, now } = o;
+  const gh = o.gh ?? ghAsync;
   const agentops = new AgentOpsStore(join(home, 'agentops'));
 
   let grantsAt = 0;
@@ -105,11 +113,12 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
     ];
   };
 
-  let sync: { at: number; problem?: string } | undefined;
-  const synced = (problem?: string): void => { sync = { at: now(), ...(problem ? { problem } : {}) }; };
+  let sync: { at: number; problem?: string; held?: Held } | undefined;
+  const synced = (problem?: string, held?: Held): void => { sync = { at: now(), ...(problem ? { problem } : {}), ...(held ? { held } : {}) }; };
   const save = (p: Resolved, message: string): string[] => {
+    noteStaff(root, p.employee.id, message, now());
     const r = saveCompany(root, { id: p.employee.id, githubId: p.employee.githubId, login: p.employee.login }, message);
-    synced(r.problem);
+    synced(r.problem, r.held);
     return r.problem ? [`Saved on the server, but not sent to the company repository: ${r.problem}`] : [];
   };
 
@@ -148,10 +157,15 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
 
   const chatApps = (me: string) => chatAppsApi({ root, home, me, origin: o.origin, company: () => hostState(root).company ?? '', ...(o.chatFetch ? { fetch: o.chatFetch } : {}) });
 
+  const access = accessApi({ root, home, now, gh, save, ...(o.drive ? { drive: o.drive } : {}), jobs: (id) => memberList(home).some((m) => m.id === id), stopJobs: (id, by) => { members.allow(id, false, by); members.tend(); } });
+
   function forPerson(p: Resolved, session = ''): PersonApi {
     const me = p.employee.id, boss = manages(p), all = boss || p.authority === 'auditor';
+    const talk = chatApi(chat, () => me);
     const company = companyPagesApi(root, apiAs(p.employee, ghApi));
-    const records = rolePagesApi({ root, home }, apiAs(p.employee, ghApi));
+    const records = rolePagesApi({ root, home }, apiAs(p.employee, ghApi), undefined, {
+      me, mayWrite: (repo) => { if (!github.repos(p).some((r) => r.write && r.repo.toLowerCase() === repo.toLowerCase())) throw new Error(`you may not write to ${repo}`); },
+    });
     // What the server's own agent uses, for the chat and the assistants.
     const models = modelsPageApi({ root, store: () => agentops });
     /** Everyone's Inbox is what they may answer; those who run or audit the company see all of it. */
@@ -172,6 +186,7 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
     };
     const mine_ = minePageApi({
       root, home, me, who: () => me, chat, jobs: () => { const v = members.view(me); return v.jobs.map((j) => j.id); }, repos: () => github.repos(p).filter((r) => r.write).map((r) => r.repo), reads: all,
+      github: async () => ((await signIns()).github ? undefined : 'GitHub is not connected on this server.'),
       send: (r, to) => results.send(p, r, to),
     });
     /** The assistants' reports for those who run or audit the company, and everyone's own. */
@@ -203,12 +218,15 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         inbox: async (q) => ({ ...(await inbox(q)), mine: reports(home, me).filter((r) => !r.read).reverse() }),
         briefings,
         ...mine_.endpoints,
+        ...access.forPerson(p).endpoints,
         'github-repos': () => ({ repos: github.repos(p) }),
         'github-work': (q) => github.work(p, q.get('repo')),
         'github-checks': (q) => github.checks(p, q.get('repo')),
         'github-projects': () => github.projects(p),
         'github-quality': (q) => github.quality(p, q.get('repo')),
         'company-settings': () => ({ ...(company.endpoints['company-settings']!(new URLSearchParams()) as object), mayChange: boss }),
+        // Where they are signed in themselves; never anyone else's.
+        'my-sign-ins': () => ({ signIns: liveSessions(sessionsFile(home), root, now(), session).filter((x) => x.employee === me).map((x) => ({ from: x.from ?? '', created: x.created, seen: x.seen, here: x.here })).sort((x, y) => Number(y.here) - Number(x.here) || y.seen - x.seen) }),
         // What their own jobs did here, newest first.
         'my-runs': () => { const v = members.view(me); return v.allowed ? { allowed: true, lines: members.history(me).split('\n').filter(Boolean).reverse() } : { allowed: false, why: v.why, lines: [] }; },
         'github-qa': (q) => github.qa(p, q.get('repo')),
@@ -225,22 +243,32 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         // Their own computers only: what a workspace holds is shown to the person whose computer it is.
         pipeline: (q) => computers.view(me, q.get('computer') ?? ''),
         'chat-links': (q) => chatApps(me).endpoints['chat-links']!(q),
-        chat: () => { const here = chat.agent() !== undefined; return { messages: chat.view(me), ready: true, answers: here ? 'server' : 'computer', assistants: chat.assistants() }; },
+        chat: (q) => ({ ...talk.read(q), ready: true, answers: chat.agent() !== undefined ? 'server' : 'computer' }),
+        'chat-follow': talk.follow,
+        'chat-source': talk.source,
         server: async () => ({
           mode: 'server', address: o.origin, company: hostState(root).company ?? '', you: me, manages: boss, access: Object.keys(p.access).sort(), mine: { ...members.view(me), ...(readApp(home) ? { githubApp: true } : {}) }, note: desk.note(me) ?? null, connected: connectedHere(),
           ...(boss ? {
             signIns: await signIns(), chat: { ...chatAgent(home), accounts: chatAccounts(root, home, true) },
-            connect: desk.view(), drive: driveState(root, home), origin: originOf(root), sync: sync ?? null, repos: hostRepos(home), noJobs: members.why(), allowed: memberList(home).map((m) => m.id),
+            connect: desk.view(), drive: driveState(root, home), origin: originOf(root), sync: sync ?? null, mayRule: p.authority === 'company_owner', repos: hostRepos(home), noJobs: members.why(), allowed: memberList(home).map((m) => m.id),
             models: modelsOf(agentops), employees: (await people()).people.filter((x) => x.status === 'active').map((x) => x.id),
           } : {}),
         }),
+        ...(boss ? { 'repo-access': async (q: URLSearchParams) => {
+          const mainRepo = originRepo(root), repos = [...new Set([...(mainRepo ? [mainRepo] : []), ...github.repos(p).map((r) => r.repo)])], repo = q.get('repo') || repos[0];
+          if (!repo) return { repos: [], mayChange: false };
+          if (repo !== mainRepo) ours(p, [repo]);
+          const known = snapshot(root);
+          return { repos, mayChange: p.authority === 'company_owner', teams: (known?.teams ?? []).map((t) => t.slug).sort(), access: await readAccess(root, repo, mainRepo, gh) };
+        } } : {}),
         ...(boss ? { 'team-work': company.endpoints['team-work']!, ...chatApps(me).endpoints, ...setup.endpoints, 'setup-parts': (q) => { asked = p; return setup.endpoints['setup-parts']!(q); }, ...models.endpoints, ...updatePageApi({ by: me }).endpoints } : {}),
       },
       actions: {
-        'chat-ask': { run: (b) => { const r = chat.ask(me, b.question, typeof b.as === 'string' && b.as ? b.as : undefined); void r.done; return { id: r.id, state: r.state }; } },
-        'chat-clear': { run: () => { chat.clear(me); return { said: 'The conversation is cleared.' }; } },
+        'sign-out-others': { confirm: true, run: () => { const n = endSessionsOf(sessionsFile(home), me, session); return { said: n ? `Signed out in ${n} other place${n === 1 ? '' : 's'}.` : 'You are signed in nowhere else.' }; } },
+        ...talk.actions,
         'chat-link': chatApps(me).actions['chat-link']!,
         ...mine_.actions,
+        ...access.forPerson(p).actions,
         'connect-mine': { run: () => desk.start('my-github', p, session, {}) },
         // Their agent then works by itself and is billed to them, so the page confirms it.
         'job-add': { confirm: true, run: (b) => {
@@ -268,7 +296,7 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
       'github-deploy': { confirm: true, run: async (b) => ({ said: await github.deploy(p, b) }) },
       'github-rerun': { confirm: true, run: async (b) => ({ said: await github.again(p, b) }) },
     } satisfies Record<string, WebAction>);
-    if (p.authority !== 'auditor') for (const n of ['inbox-approve', 'inbox-reject', 'inbox-return', 'inbox-done', 'inbox-ignore']) {
+    if (p.authority !== 'auditor') for (const n of ['inbox-approve', 'inbox-reject', 'inbox-return', 'inbox-done']) {
       const a = records.actions[n]!, there = api.actions[n];
       api.actions[n] = { ...a, run: async (b) => {
         // A finding of their own computer has a number of its own, so it is never looked up among the server's items.
@@ -344,12 +372,27 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         known = undefined;
         return { said: `${id} is removed. The chat and the assistants use the company's other accounts.` };
       } },
-      'server-origin': { confirm: true, run: (b) => { const r = connectOrigin(root, text(b.repo, 'the repository')); synced(); return { said: `The company repository is connected${r.pushed ? ' and up to date' : ''}.` }; } },
+      // Who can open a repository on GitHub itself: only the company owner changes it.
+      ...(p.authority === 'company_owner' ? { 'repo-access-change': { confirm: true, run: async (b: Record<string, unknown>) => {
+        const repo = text(b.repo, 'the repository'), kind = String(b.kind), mainRepo = originRepo(root);
+        if (repo !== mainRepo) ours(p, [repo]);
+        if (kind !== 'team' && kind !== 'person' && kind !== 'everyone') throw new Error('say whether it is a team, a person or everyone');
+        const app = readApp(home), c = { kind, who: kind === 'everyone' ? '' : text(b.who, 'who'), from: text(b.from, 'what it was'), to: text(b.to, 'what it becomes') } as Change;
+        const said = await changeAccess(root, repo, c, mainRepo, gh, app);
+        appendAudit(auditFile(home), { who: me, what: 'repository access', scope: 'company', outcome: 'ok', from: 'web', detail: `${repo}: ${kind} ${c.who} ${c.from} to ${c.to}` }, now());
+        if (c.kind === 'team') keepTeamAccess(root, repo, c.who, c.to);
+        return kept(said);
+      } } } : {}),
+      'server-origin': { confirm: true, run: (b) => { const r = connectOrigin(root, text(b.repo, 'the repository')); synced(r.problem, r.held); return { said: r.held ? 'The company repository is connected. It has a change to who may do what, which waits for the company owner.' : `The company repository is connected${r.pushed ? ' and up to date' : ''}.` }; } },
+      ...(p.authority === 'company_owner' ? {
+        'server-held-accept': { confirm: true, run: (b: Record<string, unknown>) => { const r = syncCompany(root, text(b.commit, 'the change')); synced(r.problem, r.held); if (r.problem) throw new Error(r.held ? 'Something else was pushed since you looked. Look at it again.' : r.problem); return { said: 'The change is taken in and in force.' }; } },
+        'server-held-refuse': { confirm: true, run: (b: Record<string, unknown>) => { const r = refuseHeld(root, text(b.commit, 'the change'), { id: me, githubId: p.employee.githubId, login: p.employee.login }); synced(r.problem, r.held); if (r.problem) throw new Error(r.problem); return { said: 'The change is refused. The access records stay as they were, here and in the repository.' }; } },
+      } : {}),
       'server-sync': { run: () => {
         copy();
         const r = syncCompany(root);
         const grants = r.problem ? undefined : readGrants({ id: me, githubId: p.employee.githubId, login: p.employee.login }, true);
-        synced(r.problem ?? grants);
+        synced(r.problem ?? grants, r.held);
         if (r.problem ?? grants) throw new Error(r.problem ?? grants);
         return { said: `${r.pushed ? 'The company records and who may read what are up to date.' : 'Who may read what is up to date. The company repository is only on this server.'} The copies of the repositories follow in a few minutes.` };
       } },
@@ -371,10 +414,12 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
     forPerson, save, signIns,
     signInsChanged: () => { known = undefined; },
     refresh: () => {
-      let problem = syncCompany(root).problem;
+      const r = syncCompany(root);
+      let problem = r.problem;
       if (!problem) try { problem = readGrants({ id: 'onecrew', githubId: 0, login: 'onecrew' }); } catch (e) { problem = `GitHub did not say who may read what: ${(e as Error).message}`; }
-      synced(problem);
+      synced(problem, r.held);
       copy();
+      void access.daily().catch(() => undefined);
     },
     // admin:org is what GitHub asks for inviting people and adding them to teams, which the People page does.
     githubSignIn: () => ({ command: 'sh', args: ['-c', githubLogin('admin:org')], env: process.env, cwd: home }),

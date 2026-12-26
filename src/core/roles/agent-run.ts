@@ -1,5 +1,5 @@
 /**
- * Runs a role assistant that reads through an agent (issues 165 and 243): what the role may read from GitHub is fetched
+ * Runs a role assistant that reads through an agent: what the role may read from GitHub is fetched
  * here and quoted as evidence, the agent is started in its read-only mode in this repository, and its answer is checked
  * like any other role's output. The agent has no way to write, and the role spends no more than its budget allows.
  */

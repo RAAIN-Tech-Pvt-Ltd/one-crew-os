@@ -1,4 +1,4 @@
-/** A QA run: its cases, each on a screen of its own, with what is kept of them (issue 396). */
+/** A QA run: its cases, each on a screen of its own, with what is kept of them. */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBrowser } from '../browser.ts';

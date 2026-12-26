@@ -1,4 +1,4 @@
-/** A passed run is kept as a script, repeated without a model, and changed only by a person (#400). */
+/** A passed run is kept as a script, repeated without a model, and changed only by a person. */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -10,6 +10,9 @@ import { runCases } from '../src/core/qa/run.ts';
 import { readScript, statements } from '../src/core/qa/script.ts';
 import { commandIn } from '../src/core/qa/mobile.ts';
 import { answerItem, inboxEntries } from '../src/core/roles/service.ts';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { codeAt } from '../src/core/qa/accounts.ts';
 import { ACCOUNTS, noWeb, qaWorkspace, SIGN_IN, signIn, standIn, type Hands } from './fixtures/qa.ts';
 import { PHONE_CASE, qaPhone, signInOnPhone } from './fixtures/qa-phone/index.ts';
 import { qaWebApp } from './fixtures/qa-web-app/app.ts';
@@ -67,7 +70,7 @@ test('a renamed button is found by an agent, and the changed script waits for a 
   assert.equal(readFileSync(join(s.root, SCRIPT), 'utf8'), before, 'nothing is changed without a person');
   const [item] = inboxEntries({ root: s.root, home: s.home });
   assert.match(item!.title, /The screens of coupon changed/);
-  assert.match(item!.wouldWrite.join('\n'), /would write qa\/scripts\/coupon\.playwright\.ts[\s\S]*Log in/);
+  assert.match(item!.wouldWrite.join('\n'), /Writes qa\/scripts\/coupon\.playwright\.ts[\s\S]*Log in/);
   await answerItem({ root: s.root, home: s.home }, item!.id, 'approve');
   assert.match(readFileSync(join(s.root, SCRIPT), 'utf8'), /Log in/);
   assert.equal((await runCases(on(renamed.url, nobody), 'coupon', s.cases)).cases[0]!.state, 'passed');
@@ -106,4 +109,30 @@ test('a phone case and an API case are repeated too, and one nobody can prove is
   assert.deepEqual(readScript(s.root, { ...s.cases[0]!, steps: ['Ask for something else'] }), { why: 'the case changed since its script was saved' });
   assert.deepEqual(statements(['await a();', '  .b();', 'await c();'], false), ['await a();\n  .b();', 'await c();']);
   assert.throws(() => commandIn('- runScript:\n    file: ../x.js'), /cannot repeat/);
+});
+
+test('a page that asks for an authenticator code gets the one of that moment, by an agent and by the saved script', { skip: noWeb }, async (t) => {
+  const setup = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', given: string[] = [];
+  const app = createServer((req, res) => {
+    const code = new URL(req.url!, 'http://x').searchParams.get('code'), fits = [0, -30_000].some((ago) => code === codeAt(setup, Date.now() + ago));
+    if (code) given.push(code);
+    res.writeHead(200, { 'content-type': 'text/html' }).end(code ? `<title>Shop</title><h1>${fits ? 'Welcome back' : 'Wrong code'}</h1>` : '<title>Shop</title><form><label>Code <input name="code"></label><button>Check</button></form>');
+  });
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  t.after(() => { app.closeAllConnections(); app.close(); });
+  const s = qaWorkspace({ url: `http://127.0.0.1:${(app.address() as AddressInfo).port}`, accounts: { user: { authenticator: 'QA_SETUP' } } }, { code: 'name: The code opens the shop\ntarget: web\nstart: /\nsteps:\n  - Give the code\nexpect:\n  - The person is welcomed\n' });
+  const env = { QA_SETUP: setup }, with2 = (a: Agent) => { const d = s.deps(a); return { ...d, env: { ...d.env, ...env } }; };
+  const first = (await runCases(with2(standIn(async (h) => {
+    assert.match(await h.call('case'), /USER_AUTHENTICATOR.*gives the code the authenticator app shows/);
+    assert.doesNotMatch(await h.call('browser_type', { element: 'Code', target: await h.ref(/textbox "Code"/), text: 'USER_AUTHENTICATOR' }), /\d{6}/);
+    await h.call('browser_click', { element: 'Check', target: await h.ref(/button "Check"/) });
+    await h.call('step_done', { step: 1, worked: /Welcome/.test(await h.call('browser_snapshot')), saw: 'A welcome' });
+    await h.call('judge', { expectation: 1, met: true, saw: 'A welcome', shown: 'Welcome back' });
+  })), 'code', s.cases)).cases[0]!;
+  assert.equal(first.state, 'passed', first.reason);
+  const text = readFileSync(join(s.root, 'qa/scripts/code.playwright.ts'), 'utf8');
+  assert.match(text, /process\.env\.USER_AUTHENTICATOR!/);
+  assert.doesNotMatch(text, new RegExp(`${given[0]}|GEZD`));
+  const again = (await runCases(with2(nobody), 'code', s.cases)).cases[0]!;
+  assert.deepEqual([again.state, again.how, given.length], ['passed', 'script', 2], again.reason);
 });

@@ -1,5 +1,5 @@
 /**
- * A web page under test (issue 396): the person's own browser behind the gate, driven through Playwright MCP. The agent
+ * A web page under test: the person's own browser behind the gate, driven through Playwright MCP. The agent
  * gets the tools a person's hands and eyes are, and none that run code in the page or read files.
  */
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -71,7 +71,7 @@ export async function openWeb(o: WebOptions): Promise<Driver> {
     const film = new Film(o.runDir, o.case.id);
     const watch = await PageWatch.start(browser.ws, film, SIZE);
     const secrets = join(own, 'secrets.env'), init = join(own, 'init.js');
-    writeFileSync(secrets, Object.entries(ready.secrets).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('\n'), { mode: 0o600 });
+    writeFileSync(secrets, Object.entries(ready.secrets).filter(([k]) => !ready.codes.includes(k)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('\n'), { mode: 0o600 });
     // A hidden field is unreadable in the pictures, the video and the live view alike, because the page itself hides it.
     writeFileSync(init, ready.project.mask.length ? `(() => { const s = new CSSStyleSheet(); s.replaceSync(${JSON.stringify(`${ready.project.mask.join(', ')} { filter: blur(14px) !important; }`)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })();` : '');
     const mcp = await McpClient.start(process.execPath, [o.mcp, '--cdp-endpoint', browser.ws, '--caps', 'vision,devtools', '--secrets', secrets, '--init-script', init, '--output-dir', dir, '--viewport-size', `${SIZE.width}x${SIZE.height}`, '--ignore-roots'], { cwd: dir, env: process.env });
@@ -82,6 +82,11 @@ export async function openWeb(o: WebOptions): Promise<Driver> {
     await must('browser_start_tracing');
     await must('browser_navigate', { url: addressIn(ready, o.case.start) });
     const allowed = new Set([...HANDS, ...POINTS]);
+    /** The browser reads its secrets once, and an authenticator's code lasts half a minute, so a code is put in here as it is typed. */
+    const typed = new Map<string, string>();
+    const withCodes = (v: unknown): unknown => (typeof v === 'string' ? ready.codes.reduce((t, n) => { if (!t.includes(n)) return t; const code = ready.secrets[n]!; typed.set(code, n); return t.split(n).join(code); }, v)
+      : Array.isArray(v) ? v.map(withCodes) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withCodes(x)])) : v);
+    const named = (r: ToolResult): ToolResult => (typed.size ? { ...r, content: r.content.map((c) => (c.type !== 'text' ? c : { ...c, text: [...typed].reduce((t, [code, n]) => t.split(`'${code}'`).join(`process.env['${n}']`).split(code).join(n), c.text) })) } : r);
     /** The screen's text comes as a file; the agent has no hands for files, so it gets the text. */
     const inlined = (r: ToolResult): ToolResult => ({ ...r, content: r.content.map((c) => (c.type !== 'text' ? c : { ...c, text: c.text.replace(/- \[Snapshot\]\((?:\.\/)?(page-[\w.:-]+\.yml)\)/g, (_, f: string) => { try { const t = readFileSync(join(dir, f), 'utf8'); rmSync(join(dir, f), { force: true }); return `\`\`\`yaml\n${t.length > 20_000 ? `${t.slice(0, 20_000)}\n(cut; use browser_find)` : t.trimEnd()}\n\`\`\``; } catch { return 'Look with browser_snapshot'; } }) })) });
 
@@ -89,7 +94,7 @@ export async function openWeb(o: WebOptions): Promise<Driver> {
       tools: (await mcp.tools()).filter((t) => allowed.has(t.name)).map((t) => ({ ...t, inputSchema: { ...t.inputSchema, properties: Object.fromEntries(Object.entries((t.inputSchema.properties ?? {}) as Record<string, unknown>).filter(([k]) => k !== 'filename')) } })),
       call: async (name, { filename: _, ...args }) => {
         if (name === 'browser_navigate' || (name === 'browser_tabs' && args.url)) { try { args.url = addressIn(ready, String(args.url)); } catch (e) { return said((e as Error).message, true); } }
-        const r = inlined(await mcp.call(name, args));
+        const r = named(inlined(await mcp.call(name, name === 'browser_type' || name === 'browser_fill_form' ? withCodes(args) as Record<string, unknown> : args)));
         if (name === 'browser_take_screenshot') for (const f of readdirSync(dir).filter((x) => /^page-.*\.(png|jpe?g)$/.test(x))) rmSync(join(dir, f), { force: true });
         return r;
       },
@@ -119,6 +124,7 @@ export async function openWeb(o: WebOptions): Promise<Driver> {
         await undo();
         for (const f of readdirSync(dir).filter((x) => x.startsWith('page-'))) rmSync(join(dir, f), { force: true });
         scrub(dir, ready.secrets);
+        for (const [code, n] of typed) scrub(dir, { [n]: code });
         return notes;
       },
     };

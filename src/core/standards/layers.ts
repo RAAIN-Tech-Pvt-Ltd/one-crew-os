@@ -45,7 +45,7 @@ export function projectLayers(root: string): Layer[] {
     });
 }
 
-/** The company's rules for this repository, written by `governance sync` (ADR 0015); they apply everywhere in it. */
+/** The company's rules for this repository, written by `governance sync`; they apply everywhere in it. */
 export const SYNCED_SETTINGS = join('.onecrew', 'company-rules.json');
 
 export function companyLayer(root: string): (Partial<StandardsOptions> & { forbiddenProviders?: string[] }) | null {

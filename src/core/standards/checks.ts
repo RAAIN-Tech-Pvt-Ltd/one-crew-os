@@ -12,7 +12,7 @@ import { isAlive, killTree } from '../runs/tree.ts';
 import { sharedDir } from '../shared-host.ts';
 import { stepSlots, takeSlot } from '../step-slots.ts';
 import { sparesTemplate } from './env-files.ts';
-import { git } from './git.ts';
+import { git, paths } from './git.ts';
 import { withLayers } from './layers.ts';
 import { checksAllowed, NOT_ALLOWED } from '../trust.ts';
 import { findSecrets, SECRET_PATTERNS } from './secrets.ts';
@@ -22,7 +22,7 @@ import { discoverProjects, websitePages } from '../workspace.ts';
 import { recordsOwed } from '../docs.ts';
 import type { Step, StandardsOptions } from './options.ts';
 
-export { git } from './git.ts';
+export { git, paths } from './git.ts';
 export { findSecrets, SECRET_PATTERNS } from './secrets.ts';
 
 export type Tier = 'fast' | 'full' | 'pr' | 'message';
@@ -83,26 +83,23 @@ export function findStandardsRoot(from: string): string | null {
   }
 }
 
-const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 const posix = (p: string) => p.replace(/\\/g, '/');
 
 export function changedFiles(root: string, mode: 'working' | 'staged' | 'pr', base: string): string[] {
-  if (mode === 'staged') return lines(git(root, ['diff', '--cached', '--name-only', '--diff-filter=ACMR'])).map(posix);
+  if (mode === 'staged') return paths(root, ['diff', '--cached', '--name-only', '--diff-filter=ACMR']);
   if (mode === 'pr') {
     for (const b of [`origin/${base}`, base]) {
-      const out = git(root, ['diff', '--name-only', '--diff-filter=ACMR', `${b}...HEAD`]);
-      if (out.trim()) return lines(out).map(posix);
+      const out = paths(root, ['diff', '--name-only', '--diff-filter=ACMR', `${b}...HEAD`]);
+      if (out.length) return out;
     }
     return [];
   }
-  const tracked = lines(git(root, ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD']));
-  const untracked = lines(git(root, ['ls-files', '--others', '--exclude-standard']));
-  return [...new Set([...tracked, ...untracked])].map(posix);
+  return [...new Set([...paths(root, ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD']), ...paths(root, ['ls-files', '--others', '--exclude-standard'])])];
 }
 
 /** Every path a change touches, with the old name of a moved file and the ones it deleted: what was removed can break a test too. */
 export function touchedPaths(root: string, base: string): string[] {
-  const list = (...args: string[]): string[] => lines(git(root, args)).map(posix);
+  const list = (...args: string[]): string[] => paths(root, args);
   const from = [`origin/${base}`, base].find((b) => git(root, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]).trim());
   return [...new Set([
     ...list('diff', '--name-only', '--no-renames', 'HEAD'),
@@ -231,7 +228,7 @@ const CHECKS: Check[] = [
     },
   },
   {
-    // Rules written twice drift apart: another agent's file names the rule files and never repeats them (ADR 0004).
+    // Rules written twice drift apart: another agent's file names the rule files and never repeats them.
     id: 'agents.pointers', tiers: ['fast', 'full', 'pr'],
     run: ({ root, files, whole }) => {
       const dir = '.claude/rules';

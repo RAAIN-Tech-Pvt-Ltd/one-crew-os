@@ -13,7 +13,8 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { type Ctx, args, command, dataHome, err, out, readJson, repoRoot, table, UsageError, writeJson } from '../_shared/kit.ts';
+import { readRecord } from '../../core/state.ts';
+import { type Ctx, args, command, dataHome, err, out, repoRoot, table, UsageError, writeJson } from '../_shared/kit.ts';
 
 interface Rec {
   id: string;
@@ -41,8 +42,8 @@ function budgetsFile(): string {
 }
 
 function prices(moduleDir: string): Record<string, Price> {
-  const base = readJson<Record<string, Price>>(join(moduleDir, 'data', 'prices.json'), {});
-  const own = readJson<Record<string, Price>>(join(dataHome(), 'agentops', 'prices.json'), {});
+  const base = readRecord<Record<string, Price>>(join(moduleDir, 'data', 'prices.json'), {});
+  const own = readRecord<Record<string, Price>>(join(dataHome(), 'agentops', 'prices.json'), {});
   return { ...base, ...own };
 }
 
@@ -161,7 +162,7 @@ export function activate(ctx: Ctx): void {
     const [scope, amount] = p.pos;
     const n = Number(amount);
     if (!scope || !SCOPE.test(scope) || !Number.isFinite(n) || n <= 0) throw new UsageError('set <run|task|day|week|month|project:<name>|model:<name>> <usd>');
-    const b = readJson<Budgets>(budgetsFile(), {});
+    const b = readRecord<Budgets>(budgetsFile(), {});
     b[scope] = n;
     writeJson(budgetsFile(), b);
     out(`Budget ${scope} set to ${usd(n)}. Agent sessions with the guard hook stop when it is spent.`);
@@ -170,7 +171,7 @@ export function activate(ctx: Ctx): void {
 
   command(ctx, 'unset', 'remove a budget', (argv) => {
     const [scope] = args(argv).pos;
-    const b = readJson<Budgets>(budgetsFile(), {});
+    const b = readRecord<Budgets>(budgetsFile(), {});
     if (!scope || !(scope in b)) throw new UsageError('unset <scope> (see onecrew budget status)');
     delete b[scope];
     writeJson(budgetsFile(), b);
@@ -182,7 +183,7 @@ export function activate(ctx: Ctx): void {
     const p = args(argv, [], ['project', 'session', 'task']);
     const now = new Date();
     const project = p.str('project') ?? basename(repoRoot());
-    const checks = evaluate(readJson<Budgets>(budgetsFile(), {}), prices(ctx.dir), { now, project, ...(p.str('session') ? { session: p.str('session')! } : {}), ...(p.str('task') ? { task: p.str('task')! } : {}) });
+    const checks = evaluate(readRecord<Budgets>(budgetsFile(), {}), prices(ctx.dir), { now, project, ...(p.str('session') ? { session: p.str('session')! } : {}), ...(p.str('task') ? { task: p.str('task')! } : {}) });
     const monthSpent = evaluate({ month: Number.MAX_SAFE_INTEGER }, prices(ctx.dir), { now })[0]!;
     const day = now.getUTCDate();
     const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
@@ -240,7 +241,7 @@ export function activate(ctx: Ctx): void {
     } catch {
       /* no payload: check the global budgets only */
     }
-    const budgets = readJson<Budgets>(budgetsFile(), {});
+    const budgets = readRecord<Budgets>(budgetsFile(), {});
     if (!Object.keys(budgets).length) return 0;
     const project = basename(repoRoot(payload.cwd ?? process.cwd()));
     const live = transcriptRecords(payload.transcript_path ?? '', project);
@@ -255,7 +256,7 @@ export function activate(ctx: Ctx): void {
     const p = args(argv, [], ['dir']);
     const root = p.str('dir') ?? repoRoot();
     const file = join(root, '.claude', 'settings.local.json');
-    const s = readJson<{ hooks?: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]> }>(file, {});
+    const s = readRecord<{ hooks?: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]> }>(file, {});
     const hooks = (s.hooks ??= {});
     const list = (hooks.PreToolUse ??= []);
     const cmd = 'onecrew budget guard';

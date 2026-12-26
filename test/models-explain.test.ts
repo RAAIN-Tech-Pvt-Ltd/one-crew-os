@@ -1,4 +1,4 @@
-/** `onecrew models explain` says what would run each step, and why, without running anything (#381). */
+/** `onecrew models explain` says what would run each step, and why, without running anything. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

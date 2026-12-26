@@ -1,3 +1,4 @@
+import { readNamed } from '../named-file.ts';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Claim, Item, Queue, Status } from './model.ts';
@@ -32,7 +33,7 @@ export function addItem(store: WorkStore, who: Actor, o: { title: string; depend
   if (!title) throw new WorkError('an item needs a title');
   const due = o.due ? dueDay(o.due) : undefined;
   return store.mutate(who.session, { kind: 'add', text: title }, (q) => {
-    const id = `W-${q.nextId++}`;
+    const id = store.newId(q);
     for (const d of o.depends ?? []) find(q, d);
     const item: Item = {
       id, title, status: 'todo', priority: Math.min(3, Math.max(0, o.priority ?? 2)), source: 'manual',
@@ -244,13 +245,13 @@ export function syncGithub(store: WorkStore, who: Actor, cwd: string, o: GithubO
 
 export function importChecklist(store: WorkStore, who: Actor, file: string): { added: number; done: number } {
   const abs = resolve(store.root, file);
-  const items = parseChecklist(readFileSync(abs, 'utf8'), file.replace(/\\/g, '/'));
+  const items = parseChecklist(readNamed(abs), file.replace(/\\/g, '/'));
   let added = 0;
   let doneCount = 0;
   store.mutate(who.session, { kind: 'import', text: `${file}: ${items.length} item(s)` }, (q) => {
     for (const it of items) {
       if (Object.values(q.items).some((i) => i.key === it.key)) continue;
-      const id = `W-${q.nextId++}`;
+      const id = store.newId(q);
       const status: Status = it.done ? 'done' : 'todo';
       q.items[id] = { id, title: it.title, status, priority: 2, source: 'markdown', key: it.key, ref: file, dependsOn: [], labels: [], createdAt: Date.now(), updatedAt: Date.now(), ...(it.done ? { doneAt: Date.now() } : {}) };
       q.order.push(id);

@@ -1,4 +1,4 @@
-/** The Posts page: each account's version with its media, and answers held to the same rules as in the terminal (#392). */
+/** The Posts page: each account's version with its media, and answers held to the same rules as in the terminal. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

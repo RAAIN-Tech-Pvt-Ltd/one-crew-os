@@ -1,4 +1,4 @@
-// The company Drive in the asset inventory (issue 176) and in offboarding (issue 216), against the stand-in Drive.
+// The company Drive in the asset inventory and in offboarding, against the stand-in Drive.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -1,5 +1,5 @@
 /**
- * Where a role's notes go (ADR 0014). A note goes to each role it is addressed to; a role that is off reads nothing, so
+ * Where a role's notes go. A note goes to each role it is addressed to; a role that is off reads nothing, so
  * its notes go on up the chart to the first role above it that is on. A note with nowhere to go reaches a person.
  */
 import type { Pack } from './pack.ts';
@@ -7,7 +7,7 @@ import type { NoteIn } from './prompt.ts';
 import { inbox, type RoleStore } from './store.ts';
 
 /**
- * Who each built-in role reports to, as people in those jobs do (ADR 0014). The chief of staff and the CEO report to a
+ * Who each built-in role reports to, as people in those jobs do. The chief of staff and the CEO report to a
  * person: they are the two tops, one for the day's running of the work and one for the business.
  */
 export const CHART: Readonly<Record<string, readonly string[]>> = {
@@ -18,7 +18,7 @@ export const CHART: Readonly<Record<string, readonly string[]>> = {
   cto: ['ceo'], cpo: ['ceo'], cfo: ['ceo'], hr: ['ceo'],
 };
 
-/** The kinds each built-in role hears about whoever raises them (ADR 0014): the role that owns that kind of problem. */
+/** The kinds each built-in role hears about whoever raises them: the role that owns that kind of problem. */
 export const WATCHES: Readonly<Record<string, readonly string[]>> = {
   qa: ['pipeline-broken'], cto: ['secret-committed'], 'project-manager': ['single-person-dependency'], cfo: ['over-budget'],
 };

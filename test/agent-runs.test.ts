@@ -1,4 +1,4 @@
-/** Every run says what kind of work it was and what decided that (#374), and no model is asked unless a person turned it on. */
+/** Every run says what kind of work it was and what decided that, and no model is asked unless a person turned it on. */
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

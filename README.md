@@ -42,8 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main
 ```
 
 **Debian and Ubuntu**, with nothing else installed: download the `.deb` for your processor from the
-[release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.3), then
-`sudo apt install ./onecrewos-cli_0.1.3_amd64.deb`.
+[release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.4), then
+`sudo apt install ./onecrewos-cli_0.1.4_amd64.deb`.
 
 The scripts clone this repository, install the `onecrew` command for your user (npm install and npm link) and set up a
 project step by step. They never ask for administrator rights. Run them again to update. You can
@@ -54,17 +54,17 @@ project step by step. They never ask for administrator rights. Run them again to
 Every release is a tag. Name it in `ONECREW_VERSION`, and fetch the script of that same release:
 
 ```
-$env:ONECREW_VERSION = '0.1.3'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.3/install.ps1 | iex
+$env:ONECREW_VERSION = '0.1.4'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.ps1 | iex
 ```
 
 ```
-curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.3/install.sh | ONECREW_VERSION=0.1.3 sh
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.sh | ONECREW_VERSION=0.1.4 sh
 ```
 
 Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest
-release. The [release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.3) carries a
+release. The [release page](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/tag/v0.1.4) carries a
 download for each system, the npm package and both scripts, listed in
-[`SHA256SUMS`](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/download/v0.1.3/SHA256SUMS).
+[`SHA256SUMS`](https://github.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/releases/download/v0.1.4/SHA256SUMS).
 
 **From source**
 
@@ -139,14 +139,14 @@ stand-in providers.
 
 | Surface | Status |
 | --- | --- |
-| Terminal | pre-release, from source |
-| Desktop and mobile apps | planned |
+| Terminal | pre-release: npm, Homebrew, Scoop, one-line install, downloads |
 | Local web (`onecrew ui`) | pre-release |
+| Company server, in a browser or on a phone | pre-release |
 
 ## Versions and releases
 
 `main` holds only releases: each release is one commit and one tag, such as
-`v0.1.3`, and nothing is pushed here between
+`v0.1.4`, and nothing is pushed here between
 releases. [CHANGELOG.md](CHANGELOG.md) lists what each one changed, and its GitHub release page has the same notes
 with the files to download. Versions are `X.Y.Z`: a breaking release, a feature release and a fix. Every version below
 1.0.0 is a pre-release, and a feature release may change how something works.

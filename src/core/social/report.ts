@@ -1,4 +1,4 @@
-/** What the counts of published posts say: which reached the most people and which the fewest (issue 393). */
+/** What the counts of published posts say: which reached the most people and which the fewest. */
 import { existsSync } from 'node:fs';
 import { socialDir, SocialStore } from './store.ts';
 import { latest, type Metrics, type Post, type Result } from './types.ts';

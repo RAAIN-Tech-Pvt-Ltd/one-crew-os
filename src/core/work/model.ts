@@ -76,7 +76,7 @@ export interface SyncState {
 }
 
 export interface Queue {
-  version: 1;
+  version: 2;
   /** Bumped on every write; a writer that loaded an older rev refuses to overwrite. */
   rev: number;
   updatedAt: number;
@@ -97,8 +97,8 @@ export interface JournalEntry {
   kind: JournalKind;
   item?: string;
   text?: string;
-  /** Hash of the previous entry: an edited or removed line breaks the chain and `verify` says so. */
-  prev: string;
+  /** Hash of the entry before it, or of each side's last entry after a merge: an edited or removed line breaks the chain and `verify` says so. */
+  prev: string | string[];
   hash: string;
 }
 
@@ -117,7 +117,7 @@ export interface Handoff {
 }
 
 export function emptyQueue(now: number): Queue {
-  return { version: 1, rev: 0, updatedAt: now, nextId: 1, order: [], items: {} };
+  return { version: 2, rev: 0, updatedAt: now, nextId: 1, order: [], items: {} };
 }
 
 /** Text from an outside source (an issue title) made safe to show to a person or an agent. */

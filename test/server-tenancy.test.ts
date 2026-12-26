@@ -8,7 +8,7 @@ import { workspacePaths } from '../src/core/paths.ts';
 import { TenancyError, currentPerson, foreignOwner, ownWorkspace, ownerFile } from '../src/core/tenancy.ts';
 import { registerWorkspace, registeredWorkspaceFor, workspacesOf } from '../src/core/workspace.ts';
 
-// Two people on one server (#267). Ann is the account running the test; Ben is a second account, simulated with the
+// Two people on one server. Ann is the account running the test; Ben is a second account, simulated with the
 // next user id, so the files Ann creates belong to someone else as far as Ben is concerned.
 const me = currentPerson();
 const unix = me !== null;

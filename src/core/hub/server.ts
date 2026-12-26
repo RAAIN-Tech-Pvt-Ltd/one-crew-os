@@ -1,7 +1,7 @@
 /**
- * The hub's network listener (#256, ADR 0013). It serves the hub's views and takes workspace reports from signed-in
+ * The hub's network listener. It serves the hub's views and takes workspace reports from signed-in
  * people, over TLS only. It has no terminal, no file view and no way to run anything: the web terminal exists only on a
- * person's own machine (ADR 0013, decision 4).
+ * person's own machine.
  *
  * Before it listens, `listenerProblems` must come back empty: a certificate and a key the hub's account alone can read,
  * kept outside the company's repository; an active company owner in the registry; a GitHub sign-in app; and an https
@@ -16,11 +16,12 @@
  * own. It reads that person's Inbox (`/inbox`, or `GET /api/inbox`) and nothing else: not the company view, not
  * reports, not the audit trail, not another pairing.
  *
- * The phone's Alerts page (#262) is the one page with a script: it subscribes the phone to Web Push and registers a
+ * The phone's Alerts page is the one page with a script: it subscribes the phone to Web Push and registers a
  * service worker that shows each notification. A signed-in computer sends a notification through `/api/push`, and the
  * hub encrypts it for each of that person's paired phones (see push.ts).
  */
-import { randomBytes } from 'node:crypto';
+import { BAD_ADDRESS, requestAddress } from '../request-address.ts';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer as createHttps, type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -40,7 +41,9 @@ import { changesOf, recordChange, roleOwned, settleChange, type Change } from '.
 import { inboxesOf, sanitizeInbox, storeInbox } from './inbox.ts';
 import { checkSubscription, dropEndpoint, pushFile, pushKeys, pushPayload, sendPush, subscribe, subscriptionsOf, unsubscribe } from './push.ts';
 import { writeReport, type HubReport } from './report.ts';
-import { COOKIE_NAME, RateLimit, SESSION_MAX_MS, checkSession, createSession, endSession, sameOrigin, sessionCookie, sessionsFile } from './sessions.ts';
+import { brandPage, GITHUB_MARK, type BrandPage } from '../brand-page.ts';
+import { sessionRule } from './session-rule.ts';
+import { COOKIE_NAME, RateLimit, checkSession, createSession, endSession, sameOrigin, sessionCookie, sessionsFile } from './sessions.ts';
 import { employeeFor, hubSettings, httpFetch, pollToken, startDeviceFlow, type Http } from './signin.ts';
 import { place, reachOf, sanitize, viewFor, type View } from './view.ts';
 
@@ -51,7 +54,7 @@ const MAX_BODY = 256 * 1024;
 /** What a computer's key for company posts and messages opens. */
 const POSTS_API = new Set(['/api/messages', '/api/messages/done', '/api/posts', '/api/posts/settle', '/api/media', '/api/media/close']);
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
-/** Who reads the audit trail (ADR 0013): owners, system administrators and auditors. */
+/** Who reads the audit trail: owners, system administrators and auditors. */
 export const readsAudit = (authority: string): boolean => authority === 'company_owner' || authority === 'system_administrator' || authority === 'auditor';
 
 export interface HubContext {
@@ -71,7 +74,12 @@ export interface HubContext {
   env?: NodeJS.ProcessEnv;
   /** Someone linked themselves in a chat app, so the company's records changed. */
   linked?: (who: string, via: string) => void;
+  /** One press instead of a code to type, where the company has an app on GitHub that can do it; undefined when not. */
+  oneClick?: () => OneClick | undefined;
 }
+export interface OneClick { at: (state: string, challenge: string) => string; token: (code: string, verifier: string) => Promise<string> }
+/** A sign-in that went to GitHub's own page. The state starts with this, so its way back is told from other connections. */
+export const SIGN_IN_STATE = 'in.';
 
 export interface ListenerOptions { root: string; host: string; port: number; cert: string; key: string; origin: string }
 
@@ -99,11 +107,11 @@ export function listenerProblems(o: ListenerOptions, fresh = false): string[] {
 
 export const isLoopback = (host: string): boolean => LOOPBACK.has(host);
 
-interface Flow { deviceCode: string; userCode: string; verificationUri: string; interval: number; nextAt: number; expiresAt: number; from: string }
+interface Flow { deviceCode: string; userCode: string; verificationUri: string; interval: number; nextAt: number; expiresAt: number; from: string; back: string }
 
 const HEADERS: Record<string, string> = {
   'strict-transport-security': 'max-age=31536000',
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'",
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'same-origin',
@@ -112,12 +120,12 @@ const HEADERS: Record<string, string> = {
 
 const esc = (s: unknown): string => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /**
- * What a phone needs to keep the hub on its home screen (#261): a manifest that opens the Inbox in its own window, and
+ * What a phone needs to keep the hub on its home screen: a manifest that opens the Inbox in its own window, and
  * the brand icon at the sizes phones ask for. Nothing in them is private, so they are served without a sign-in.
  */
 export const MANIFEST = { name: 'OneCrew Inbox', short_name: 'OneCrew', start_url: '/inbox', scope: '/', display: 'standalone', background_color: '#ffffff', theme_color: '#0f6b80', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] } as const;
 /**
- * The two scripts the hub serves, both for phone notifications (#262), and the one page that loads them. Every other
+ * The two scripts the hub serves, both for phone notifications, and the one page that loads them. Every other
  * page runs no script at all; the Alerts page may load these from the hub itself and call back to the hub only.
  */
 export const PUSH_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -161,7 +169,34 @@ export const PUSH_JS = `(() => {
 })();
 `;
 const ICONS: Record<string, string> = { '/icon-180.png': 'brand-icon.png', '/icon-192.png': 'brand-icon-192.png', '/icon-512.png': 'brand-icon-512.png' };
-const page = (title: string, body: string): string => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="${MANIFEST.theme_color}"><meta name="apple-mobile-web-app-title" content="${MANIFEST.short_name}"><style>body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:.3rem .5rem;text-align:left}code{font-size:1.3em}form{display:inline}button,input{font:inherit;min-height:2.5rem}nav a{display:inline-block;padding:.5rem .6rem}@media (max-width:40rem){body{margin:1rem auto}table,tbody,tr,td{display:block}th{display:none}tr{border-bottom:1px solid #ddd;padding:.5rem 0}td{border:0;padding:.15rem 0}input:not([type=hidden]){width:100%;box-sizing:border-box}form{display:block;margin:.3rem 0}}</style></head><body>${body}</body></html>`;
+const HEAD = `<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="${MANIFEST.theme_color}"><meta name="apple-mobile-web-app-title" content="${MANIFEST.short_name}">`;
+export const page = (title: string, body: string, layout: BrandPage['layout'] = 'narrow', nav = '', home = '/'): string => brandPage({ title, body, layout, nav, home, head: HEAD, icon: '/icon-180.png' });
+/** Where a person goes on after signing in: a page of the web app here, never another address. */
+const backTo = (v: string | null | undefined): string => (v && v.length <= 300 && /^\/app(\/[\w-]+)*\/?(\?[\w=&.%-]*)?$/.test(v) ? v : '/');
+const hiddenBack = (back: string): string => (back === '/' ? '' : `<input type="hidden" name="back" value="${esc(back)}">`);
+const FRIENDLY = 'Sign in with your GitHub account';
+/** Copies the code, and goes on by itself once GitHub has said yes. Without it the Continue button does the same. */
+export const SIGNIN_JS = `(() => {
+  const copy = document.getElementById('copy'), code = document.getElementById('code'), state = document.getElementById('state');
+  if (copy && navigator.clipboard) { copy.hidden = false; copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(code.textContent); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select it'; } }); }
+  let timer, busy = false;
+  const ask = async () => {
+    if (busy) return;
+    busy = true; clearTimeout(timer);
+    let wait = 5;
+    try {
+      const r = await fetch('/signin/poll', { method: 'POST', headers: { accept: 'application/json' } }), b = await r.json();
+      if (b.to) { location.replace(b.to); return; }
+      if (b.problem) { state.textContent = b.problem; return; }
+      wait = b.waiting || 5;
+    } catch { wait = 10; } finally { busy = false; }
+    timer = setTimeout(ask, wait * 1000);
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void ask(); });
+  timer = setTimeout(ask, 5000);
+})();
+`;
+const SIGNIN_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const cookies = (req: IncomingMessage): Record<string, string> => Object.fromEntries((req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).filter((p) => p.length === 2 && p[0]).map(([k, v]) => [k!, v!]));
 const clear = (name: string): string => `${name}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`;
 const groups = (g: Record<string, number>): string => RUN_GROUPS.filter((k) => g[k]).map((k) => `${k} ${g[k]}`).join(', ') || 'no runs';
@@ -182,6 +217,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
   const now = ctx.now ?? Date.now;
   const host = new URL(ctx.origin).host;
   const flows = new Map<string, Flow>();
+  const trips = new Map<string, { state: string; verifier: string; expiresAt: number; back: string }>();
   const signinLimit = new RateLimit(5, 60_000);
   const pollLimit = new RateLimit(30, 60_000);
   const requestLimit = new RateLimit(120, 60_000);
@@ -203,13 +239,13 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
   const json = (res: ServerResponse, status: number, value: unknown): void => send(res, status, JSON.stringify(value), 'application/json');
   const redirect = (res: ServerResponse, to: string, extra: Record<string, string | string[]> = {}): void => send(res, 303, '', 'text/plain', { location: to, ...extra });
 
-  async function startFlow(from: string): Promise<{ id: string; flow: Flow }> {
+  async function startFlow(from: string, back = '/'): Promise<{ id: string; flow: Flow }> {
     const clientId = hubSettings(ctx.root).githubClientId;
     if (!clientId) throw new Error('this hub has no GitHub sign-in app yet');
     const code = await startDeviceFlow(clientId, http);
     for (const [k, f] of flows) if (f.expiresAt <= now()) flows.delete(k);
     const id = randomBytes(32).toString('base64url');
-    const flow: Flow = { deviceCode: code.deviceCode, userCode: code.userCode, verificationUri: code.verificationUri, interval: code.interval, nextAt: now() + code.interval * 1000, expiresAt: now() + code.expiresIn * 1000, from };
+    const flow: Flow = { deviceCode: code.deviceCode, userCode: code.userCode, verificationUri: code.verificationUri, interval: code.interval, nextAt: now() + code.interval * 1000, expiresAt: now() + code.expiresIn * 1000, from, back };
     flows.set(id, flow);
     return { id, flow };
   }
@@ -224,16 +260,29 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
       const p = await pollToken(clientId, flow.deviceCode, flow.interval, http);
       if (!('token' in p)) { flow.interval = p.interval; flow.nextAt = now() + p.interval * 1000; return { waiting: p.interval }; }
       flows.delete(id!);
-      const who = await employeeFor(ctx.root, p.token, http);
-      const session = createSession(sessions, who, now(), flow.from);
-      appendAudit(audit, { who: who.employee.id, what: 'sign-in', scope: 'company', outcome: 'ok', from: flow.from, detail: `GitHub ${who.login}` });
-      return { session, who };
+      return await admit(p.token, flow.from);
     } catch (e) {
       flows.delete(id!);
-      appendAudit(audit, { who: 'unknown', what: 'sign-in', scope: 'company', outcome: 'refused', from: flow.from, detail: (e as Error).message });
+      refusedSignIn(flow.from, e);
       throw e;
     }
   }
+
+  /** Starts the session of whoever GitHub says this is, when they work here. The token is used for that and not kept. */
+  async function admit(token: string, from: string): Promise<{ session: string; who: Resolved }> {
+    const who = await employeeFor(ctx.root, token, http);
+    const session = createSession(sessions, who, now(), from);
+    appendAudit(audit, { who: who.employee.id, what: 'sign-in', scope: 'company', outcome: 'ok', from, detail: `GitHub ${who.login}` });
+    return { session, who };
+  }
+  const refusedSignIn = (from: string, e: unknown): void => { appendAudit(audit, { who: 'unknown', what: 'sign-in', scope: 'company', outcome: 'refused', from, detail: (e as Error).message }); };
+  /** The cookies of a new sign-in. The one it replaces in this browser ends, so none is left behind. */
+  const signedInCookies = (session: string, before: string | undefined): Record<string, string[]> => {
+    if (before) endSession(sessions, before);
+    return { 'set-cookie': [sessionCookie(session, sessionRule(ctx.root).max), clear(FLOW_COOKIE)] };
+  };
+  const STAYS = { day: 'You stay signed in here while you use it at least once a day.', week: 'You stay signed in here while you use it at least once a week.', month: 'You stay signed in here for 30 days.' };
+  const signInHtml = (back = '/', problem = ''): string => page('Sign in', `<h1>Sign in</h1><p class="muted">to ${esc(host)}</p>${problem ? `<p class="bad" role="alert">${esc(problem)}</p>` : ''}<form method="post" action="/signin">${hiddenBack(back)}<button>${GITHUB_MARK}Sign in with GitHub</button></form>${ctx.oneClick?.() ? `<form method="post" action="/signin">${hiddenBack(back)}<input type="hidden" name="with" value="code"><button class="link">Use a code instead</button></form>` : ''}<p class="muted" style="margin-top:22px">${FRIENDLY}, the one your company added for you. ${STAYS[sessionRule(ctx.root).stay]}</p>`, 'split');
 
   const viewHtml = (v: View, who: Resolved): string => {
     const rows = v.records.map((p) => {
@@ -244,10 +293,10 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
     return page('Company hub', `<h1>Company hub</h1><p>Signed in as ${esc(who.employee.id)}. You see ${v.reach === 'all' ? 'every scope' : v.reach.length ? esc(v.reach.join(', ')) : 'no scope yet'}. <form method="post" action="/signout"><button>Sign out</button></form>${audits ? ' <a href="/audit">Audit trail</a>' : ''}</p>`
       + (v.records.length ? `<table><tr><th>Scope</th><th>Workspace</th><th>Reporter</th><th>Repository</th><th>Projects</th><th>Runs</th><th>Last check</th><th>Reported</th></tr>${rows}</table>` : '<p>No workspace report in your scopes yet.</p>')
       + (v.others.workspaces ? `<p>Elsewhere in the company: ${v.others.workspaces} workspace(s), ${esc(groups(v.others.runs))}.</p>` : '')
-      + v.refused.map((f) => `<p>Not read: ${esc(f.file)}: ${esc(f.why)}.</p>`).join(''));
+      + v.refused.map((f) => `<p>Not read: ${esc(f.file)}: ${esc(f.why)}.</p>`).join(''), 'wide');
   };
 
-  const flowHtml = (f: Flow, note = ''): string => page('Sign in to the hub', `<h1>Sign in to the hub</h1><p>Open <a href="${esc(f.verificationUri)}" target="_blank" rel="noopener noreferrer">${esc(f.verificationUri)}</a> and type this code:</p><p><code>${esc(f.userCode)}</code></p><p>After you approve it on GitHub, continue here.</p>${note ? `<p>${esc(note)}</p>` : ''}<form method="post" action="/signin/poll"><button>Continue</button></form>`);
+  const flowHtml = (f: Flow, note = ''): string => page('Sign in', `<h1>Approve it on GitHub</h1><ol class="steps"><li><div>Copy this code.</div></li></ol><div class="code"><code id="code">${esc(f.userCode)}</code><button id="copy" type="button" class="secondary" hidden>Copy</button></div><ol class="steps" style="counter-reset:s 1"><li><div>Open GitHub, paste the code and approve.<br><a class="button" style="margin-top:10px" href="${esc(f.verificationUri)}" target="_blank" rel="noopener noreferrer">${GITHUB_MARK}Open GitHub</a></div></li><li><div>Come back here.</div></li></ol><p id="state" class="${note ? 'note' : 'muted'}" role="status">${note ? esc(note) : 'This page goes on by itself after you approve.'}</p><form method="post" action="/signin/poll"><button class="secondary">Continue</button></form><script src="/signin.js"></script>`, 'split');
 
   /** Takes a report from a signed-in person: re-read as the hub reads any report, filed under them, refused outside their scopes. */
   function receiveReport(raw: unknown, who: Resolved, from: string): { status: number; body: Record<string, unknown> } {
@@ -315,8 +364,8 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
   const PHONE_PAGES = [['Inbox', '/inbox'], ['Reports', '/inbox/briefings'], ['Roles', '/inbox/roles'], ['Projects', '/inbox/projects'], ['Work', '/inbox/work'], ['Connections', '/inbox/connections'], ['Runs', '/inbox/runs'], ['Alerts', '/inbox/alerts']] as const;
   /** The start of one of the phone pages, up to and with each workspace's own part; the caller closes it. */
   const phoneHead = (title: typeof PHONE_PAGES[number][0], who: string, note: string): string =>
-    page(title === 'Inbox' ? 'Your Inbox' : title, '').replace('</body></html>', '')
-    + `<nav>${PHONE_PAGES.map(([t, href]) => (t === title ? `<strong>${t}</strong>` : `<a href="${href}">${t}</a>`)).join(' ')}</nav><main><h1>${title === 'Inbox' ? 'Your Inbox' : title}</h1><p>${esc(who)}. <form method="post" action="/inbox/signout"><button>Unpair this phone</button></form></p>${note ? `<p>${esc(note)}</p>` : ''}`;
+    page(title === 'Inbox' ? 'Your Inbox' : title, '', 'wide', PHONE_PAGES.map(([t, href]) => (t === title ? `<strong>${t}</strong>` : `<a href="${href}">${t}</a>`)).join(' '), '/inbox').replace(/<\/main><footer>.*$/s, '')
+    + `<h1>${title === 'Inbox' ? 'Your Inbox' : title}</h1><p>${esc(who)}. <form method="post" action="/inbox/signout"><button>Unpair this phone</button></form></p>${note ? `<p>${esc(note)}</p>` : ''}`;
   const phonePage = (title: typeof PHONE_PAGES[number][0], who: string, note: string, all: ReturnType<typeof inboxesOf>, each: (w: ReturnType<typeof inboxesOf>[number]) => string): string =>
     phoneHead(title, who, note)
     + (all.length ? all.map((w) => `<h2>${esc(w.workspace)}</h2><p><small>Sent ${esc(w.at.slice(0, 16).replace('T', ' '))} UTC.</small></p>${each(w)}`).join('')
@@ -375,7 +424,8 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
     const from = (ctx.clientAddress?.(req) ?? req.socket.remoteAddress ?? 'unknown').slice(0, 80);
     try {
       if (req.headers.host !== host) { send(res, 421, 'This hub answers only at its own address.', 'text/plain'); return; }
-      const url = new URL(req.url ?? '/', ctx.origin);
+      const url = requestAddress(req, ctx.origin);
+      if (!url) { send(res, 400, BAD_ADDRESS, 'text/plain'); return; }
       const path = url.pathname;
       const method = req.method ?? 'GET';
 
@@ -416,7 +466,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
           try {
             const r = await pollFlow(flowId);
             if ('waiting' in r) { json(res, 202, { status: 'pending', interval: r.waiting }); return; }
-            json(res, 200, { status: 'ok', session: r.session, employee: r.who.employee.id, expiresIn: SESSION_MAX_MS / 1000 });
+            json(res, 200, { status: 'ok', session: r.session, employee: r.who.employee.id, expiresIn: sessionRule(ctx.root).max / 1000 });
           } catch (e) { json(res, 403, { error: (e as Error).message }); }
           return;
         }
@@ -475,7 +525,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
           return;
         }
         if (method === 'POST' && path === '/api/push') {
-          // A notification for this person's own paired phones (#262): a title and where it came from, nothing else.
+          // A notification for this person's own paired phones: a title and where it came from, nothing else.
           let b: Record<string, unknown> = {};
           try { b = JSON.parse(await readBody(req, 4096)) as Record<string, unknown>; } catch { /* answered below */ }
           const note = pushPayload(b.title, b.source);
@@ -643,7 +693,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
           return;
         }
         if (method === 'GET' && path === '/api/inbox') {
-          // Each workspace with its scope chain from the hub's own tree (#254), so a computer can show a wider scope.
+          // Each workspace with its scope chain from the hub's own tree, so a computer can show a wider scope.
           const t = tree(ctx.root);
           const all = inboxesOf(ctx.home, who.employee.id).map((s) => ({ ...s, chain: place(t, s) }));
           appendAudit(audit, { who: who.employee.id, what: 'inbox read', scope: 'self', outcome: 'ok', from, detail: `${all.length} workspace(s)` });
@@ -668,20 +718,54 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
         return;
       }
       if (method === 'POST' && path === '/signin') {
-        if (!signinLimit.allow(from, now())) { send(res, 429, page('Sign in to the hub', '<p>Too many sign-in attempts from here. Wait a minute and try again.</p>')); return; }
-        const { id, flow } = await startFlow(from);
-        send(res, 200, flowHtml(flow), undefined, { 'set-cookie': `${FLOW_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900` });
+        const form = new URLSearchParams(await readBody(req, 4096).catch(() => '')), back = backTo(form.get('back'));
+        if (!signinLimit.allow(from, now())) { send(res, 429, signInHtml(back, 'Too many sign-in attempts from here. Wait a minute and try again.')); return; }
+        const flowCookie = (id: string): Record<string, string> => ({ 'set-cookie': `${FLOW_COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900` });
+        const one = form.get('with') === 'code' ? undefined : ctx.oneClick?.();
+        if (one) {
+          for (const [k, t] of trips) if (t.expiresAt <= now()) trips.delete(k);
+          const id = randomBytes(32).toString('base64url'), state = SIGN_IN_STATE + randomBytes(24).toString('base64url'), verifier = randomBytes(32).toString('base64url');
+          trips.set(id, { state, verifier, expiresAt: now() + 900_000, back });
+          redirect(res, one.at(state, createHash('sha256').update(verifier).digest('base64url')), flowCookie(id));
+          return;
+        }
+        let started: Awaited<ReturnType<typeof startFlow>>;
+        try { started = await startFlow(from, back); } catch (e) { send(res, 502, signInHtml(back, (e as Error).message)); return; }
+        send(res, 200, flowHtml(started.flow), undefined, { ...flowCookie(started.id), 'content-security-policy': SIGNIN_CSP });
+        return;
+      }
+      if (method === 'GET' && path === '/signin.js') { send(res, 200, SIGNIN_JS, 'text/javascript; charset=utf-8'); return; }
+      // Back from GitHub's own page. Only the browser that left holds the cookie, so nobody is signed in by a link.
+      if (method === 'GET' && path === '/connect/person') {
+        const id = jar[FLOW_COOKIE], trip = id ? trips.get(id) : undefined;
+        if (id) trips.delete(id);
+        const over = { 'set-cookie': clear(FLOW_COOKIE) };
+        if (!trip || trip.expiresAt <= now() || trip.state !== url.searchParams.get('state')) { send(res, 403, signInHtml('/', 'That sign-in is no longer open. Start again.'), undefined, over); return; }
+        if (url.searchParams.get('error')) { send(res, 403, signInHtml(trip.back, 'It was not approved on GitHub, so you are not signed in.'), undefined, over); return; }
+        try {
+          const one = ctx.oneClick?.();
+          if (!one) throw new Error('This server is no longer connected to that GitHub app. Use a code instead.');
+          const r = await admit(await one.token(url.searchParams.get('code') ?? '', trip.verifier), from);
+          redirect(res, trip.back, signedInCookies(r.session, jar[COOKIE_NAME]));
+        } catch (e) { refusedSignIn(from, e); send(res, 403, signInHtml(trip.back, (e as Error).message), undefined, over); }
         return;
       }
       if (method === 'POST' && path === '/signin/poll') {
-        if (!pollLimit.allow(from, now())) { send(res, 429, page('Sign in to the hub', '<p>Too many checks. Wait a minute.</p>')); return; }
-        const id = jar[FLOW_COOKIE];
+        const script = String(req.headers.accept ?? '') === 'application/json', id = jar[FLOW_COOKIE], back = (id ? flows.get(id)?.back : undefined) ?? '/';
+        if (!pollLimit.allow(from, now())) { if (script) json(res, 200, { waiting: 20 }); else send(res, 429, signInHtml(back, 'Too many checks. Wait a minute.')); return; }
         try {
           const r = await pollFlow(id);
-          if ('waiting' in r) { send(res, 200, flowHtml(flows.get(id!)!, `Not approved yet. Approve it on GitHub, then continue in ${r.waiting} seconds.`)); return; }
-          redirect(res, '/', { 'set-cookie': [sessionCookie(r.session), clear(FLOW_COOKIE)] });
+          if ('waiting' in r) {
+            if (script) json(res, 200, { waiting: r.waiting });
+            else send(res, 200, flowHtml(flows.get(id!)!, `Not approved yet. Approve it on GitHub, then continue in ${r.waiting} seconds.`), undefined, { 'content-security-policy': SIGNIN_CSP });
+            return;
+          }
+          const made = signedInCookies(r.session, jar[COOKIE_NAME]);
+          if (script) send(res, 200, JSON.stringify({ to: back }), 'application/json', made); else redirect(res, back, made);
         } catch (e) {
-          send(res, 403, page('Sign in to the hub', `<p>${esc((e as Error).message)}</p><form method="post" action="/signin"><button>Start again</button></form>`), undefined, { 'set-cookie': clear(FLOW_COOKIE) });
+          const over = { 'set-cookie': clear(FLOW_COOKIE) };
+          if (script) send(res, 200, JSON.stringify({ problem: `${(e as Error).message}. Reload this page to start again.` }), 'application/json', over);
+          else send(res, 403, signInHtml(back, (e as Error).message), undefined, over);
         }
         return;
       }
@@ -793,7 +877,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
       }
       if (method !== 'GET') { send(res, 405, 'Not allowed.', 'text/plain'); return; }
       if (path === '/') {
-        if (!who) { send(res, 200, page('Sign in to the hub', '<h1>Company hub</h1><p>Sign in with your GitHub account. Only active employees in the company\'s registry get in.</p><form method="post" action="/signin"><button>Sign in with GitHub</button></form>'), undefined, sessionId ? { 'set-cookie': clear(COOKIE_NAME) } : {}); return; }
+        if (!who) { send(res, 200, signInHtml(backTo(url.searchParams.get('back'))), undefined, sessionId ? { 'set-cookie': clear(COOKIE_NAME) } : {}); return; }
         if (!requestLimit.allow(who.employee.id, now())) { send(res, 429, 'Too many requests. Wait a minute.', 'text/plain'); return; }
         const v = viewFor(ctx.root, ctx.folder, who.employee.id, now());
         appendAudit(audit, { who: v.who, what: 'hub view', scope: v.reach === 'all' ? 'company' : v.reach.join(' ') || 'none', outcome: 'ok', from, detail: `${v.records.length} record(s)` });
@@ -810,7 +894,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
         const check = verifyAudit(audit);
         const rows = readAudit(audit).slice(-200).reverse().map((e) => `<tr><td>${esc(e.at)}</td><td>${esc(e.who)}</td><td>${esc(e.what)}</td><td>${esc(e.outcome)}</td><td>${esc(e.scope)}</td><td>${esc(e.from ?? '')}</td><td>${esc(e.detail ?? '')}</td></tr>`).join('');
         appendAudit(audit, { who: who.employee.id, what: 'audit read', scope: 'company', outcome: 'ok', from });
-        send(res, 200, page('Audit trail', `<h1>Audit trail</h1><p>${check.ok ? `Whole: ${check.entries} entries.` : `Broken: ${esc(check.problem)}.`} <a href="/">Back</a></p><table><tr><th>When</th><th>Who</th><th>What</th><th>Outcome</th><th>Scope</th><th>From</th><th>Detail</th></tr>${rows}</table>`));
+        send(res, 200, page('Audit trail', `<h1>Audit trail</h1><p>${check.ok ? `Whole: ${check.entries} entries.` : `Broken: ${esc(check.problem)}.`} <a href="/">Back</a></p><table><tr><th>When</th><th>Who</th><th>What</th><th>Outcome</th><th>Scope</th><th>From</th><th>Detail</th></tr>${rows}</table>`, 'wide'));
         return;
       }
       send(res, 404, 'Not found.', 'text/plain');

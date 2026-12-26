@@ -9,9 +9,9 @@ export interface Scope { active: string | null; previous: string | null }
 export const newScope = (): Scope => ({ active: null, previous: null });
 
 /** Verbs whose project may be left out entirely: anything else after them is already a name or an option. */
-const BARE = new Set(['start', 'debug', 'stop', 'restart', 'rebuild', 'test', 'lint', 'build', 'format', 'tasks', 'open', 'reload', 'scripts', 'commands']);
+const BARE = new Set(['start', 'debug', 'stop', 'restart', 'rebuild', 'test', 'lint', 'build', 'format', 'tasks', 'reload', 'scripts', 'commands']);
 /** Verbs whose first word is the project, followed by other words: it is added unless a known name is already there. */
-const LEADING = new Set(['logs', 'task', 'copy', 'browse']);
+const LEADING = new Set(['logs', 'task', 'copy', 'open']);
 
 export function applyScope(line: string, scope: Scope | undefined, status: Pick<StatusView, 'projects' | 'entries'>): string {
   const words = line.trim().split(/\s+/).filter(Boolean);

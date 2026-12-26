@@ -1,7 +1,10 @@
 // QA: choose cases, start them now or on a schedule, watch a run, and answer drafts and findings.
+import { Picks } from '../components/Picks.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarClock, Check, ClipboardCheck, FileCheck2, Play, Smartphone, Trash2 } from 'lucide-react';
-import { act, useApi, when } from '../api.ts';
+import { act, can, useApi, when } from '../api.ts';
+import { SayWhere, type AppPlace } from '../components/AppPlace.tsx';
+import { TestAccounts, type TestAccount } from '../components/TestAccounts.tsx';
 import { setQuery, useLocation } from '../router.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge, toneOf } from '../components/ui/badge.tsx';
@@ -9,20 +12,21 @@ import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog.tsx';
 import { Field, Input, NativeSelect } from '../components/ui/input.tsx';
-import { Tabs, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
+
 import { EmptyState, Loader, Notice, PageHeader, Section, perform } from '../components/app.tsx';
 import { FormAction } from '../components/forms.tsx';
 import { ListBar, Listed, Pager, useList } from '../components/list.tsx';
 import { CASE_STATES, QaRunView } from './QaRun.tsx';
-import { IssueFields } from './Inbox.tsx';
+import { MakeDialog, type Draft as Making } from '../components/Make.tsx';
+import type { MySettings } from '../components/choices.tsx';
 import { PullTests } from './QaPulls.tsx';
 import { RepositoryTests } from './Tests.tsx';
 
 interface QaCase { id: string; name: string; target: string; project?: string; source?: string; tags: string[]; steps: string[]; expect: string[]; checks: { kind: string; value: string }[]; script?: boolean; last?: { run: string; state: string } }
 interface RunLine { id: string; what: string; startedAt: number; state: string; trigger: string; summary: string; cases: { id: string; state: string }[] }
 interface Draft { id: string; from: string; at: number; notes: string[]; cases: QaCase[] }
-interface Finding { id: string; case: string; title: string; detail: string; severity: string; seen: number; lastSeen: number; item?: string; needsApproval?: boolean; issue?: { type?: string; title: string }; rework?: boolean; wouldWrite?: string[] }
-interface Data { problem?: string; projects: string[]; wrong: { file: string; errors: string[] }[]; cases: QaCase[]; runs: RunLine[]; drafts: Draft[]; findings: Finding[]; jobs: { id: string; at: string; what?: string; paused: boolean }[] }
+interface Finding { id: string; case: string; title: string; detail: string; severity: string; seen: number; lastSeen: number; item?: string; needsApproval?: boolean; draft?: Making; again?: string; rework?: boolean; wouldWrite?: string[] }
+interface Data { problem?: string; apps: AppPlace[]; accounts?: TestAccount[]; environments?: string[]; wrong: { file: string; errors: string[] }[]; cases: QaCase[]; runs: RunLine[]; drafts: Draft[]; findings: Finding[]; jobs: { id: string; at: string; what?: string; paused: boolean }[] }
 
 const TARGETS: Record<string, string> = { web: 'Web', android: 'Android', ios: 'iOS', api: 'API' };
 const groupOf = (c: QaCase): string => (!c.source ? 'Written by hand' : /^issue /.test(c.source) ? 'From issues' : /^module /.test(c.source) ? 'From the app' : 'From documents');
@@ -116,14 +120,14 @@ function Runs({ runs }: { runs: RunLine[] }) {
 }
 
 function FileDialog({ f, onClose, onDone }: { f: Finding; onClose: () => void; onDone: () => void }) {
-  const [kind, setKind] = useState(f.issue?.type ?? ''), [title, setTitle] = useState(f.issue?.title ?? '');
-  const file = async () => { if (await perform(() => act('inbox-approve', { id: f.item!, confirm: true, ...(f.issue ? { ...(kind ? { issueType: kind } : {}), issueTitle: title } : {}) }), onDone)) onClose(); };
+  const settings = useApi<MySettings>(f.draft ? 'my-settings' : null).data;
+  if (f.draft) return <MakeDialog id={f.item!} draft={f.draft} settings={settings} {...(f.again ? { again: f.again } : {})} onClose={onClose} onDone={onDone} />;
+  const file = async () => { if (await perform(() => act('inbox-approve', { id: f.item!, confirm: true }), onDone)) onClose(); };
   return (
     <Dialog open onOpenChange={(x) => { if (!x) onClose(); }}><DialogContent className="max-w-2xl">
-      <DialogHeader><DialogTitle>{f.issue ? 'Create this issue?' : f.rework ? 'Let an agent fix it?' : 'Update the script?'}</DialogTitle><DialogDescription>{f.wouldWrite?.[0]?.replace(/^would /, 'It would ')}</DialogDescription></DialogHeader>
-      {f.issue ? <IssueFields kind={kind} setKind={setKind} title={title} setTitle={setTitle} /> : null}
+      <DialogHeader><DialogTitle>{f.rework ? 'Let an agent fix it?' : 'Update the script?'}</DialogTitle><DialogDescription>{f.wouldWrite?.[0]}</DialogDescription></DialogHeader>
       <pre tabIndex={0} aria-label="What is written" className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 font-mono text-xs">{f.wouldWrite?.slice(2).join('\n')}</pre>
-      <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={Boolean(f.issue && !title.trim())} onClick={() => void file()}>{f.issue ? 'File it' : f.rework ? 'Start the agent' : 'Update it'}</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={() => void file()}>{f.rework ? 'Start the agent' : 'Update it'}</Button></DialogFooter>
     </DialogContent></Dialog>
   );
 }
@@ -133,10 +137,10 @@ function Findings({ list, onChanged }: { list: Finding[]; onChanged: () => void 
   const [file, setFile] = useState<Finding | null>(null);
   if (!list.length) return <Card><EmptyState icon={Check} title="Nothing is broken">A case that fails, and what a test noticed on the way, is listed here once with the issue it would file.</EmptyState></Card>;
   return (
-    <><Listed items={list} text={(f) => `${f.title} ${f.detail} ${f.case} ${f.severity}`} label="findings" size={10} filter={{ label: 'Kind', of: (f) => KIND[f.issue?.type ?? ''] ?? 'Other' }} loose>{(shown) => <ul className="grid gap-4" aria-label="Findings">{shown.map((f) => (
-      <li key={f.id}><Card className="grid gap-3 p-5"><div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Badge variant={toneOf(f.severity)} className="capitalize">{f.severity}</Badge>{f.issue?.type ? <Badge>{KIND[f.issue.type] ?? f.issue.type}</Badge> : null}<span>Seen {f.seen} {f.seen === 1 ? 'time' : 'times'}, last {when(f.lastSeen)}</span></div>
+    <><Listed items={list} text={(f) => `${f.title} ${f.detail} ${f.case} ${f.severity}`} label="findings" size={10} filter={{ label: 'Kind', of: (f) => KIND[f.draft?.type ?? ''] ?? 'Other' }} loose>{(shown) => <ul className="grid gap-4" aria-label="Findings">{shown.map((f) => (
+      <li key={f.id}><Card className="grid gap-3 p-5"><div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><Badge variant={toneOf(f.severity)} className="capitalize">{f.severity}</Badge>{f.draft?.type ? <Badge>{KIND[f.draft.type] ?? f.draft.type}</Badge> : null}<span>Seen {f.seen} {f.seen === 1 ? 'time' : 'times'}, last {when(f.lastSeen)}</span></div>
         <h2 className="font-medium leading-snug">{f.title}</h2><p className="break-words text-sm text-muted-foreground">{f.detail}</p>
-        {f.item ? <div className="flex flex-wrap gap-2">{f.needsApproval ? <Button size="sm" onClick={() => setFile(f)}><FileCheck2 />{f.issue ? 'File issue' : f.rework ? 'Let an agent fix it' : 'Review the change'}</Button> : null}<Button asChild size="sm" variant="outline"><a href="/app/inbox">Open in the Inbox</a></Button></div> : null}</Card></li>))}</ul>}</Listed>
+        {f.item ? <div className="flex flex-wrap gap-2">{f.needsApproval ? <Button size="sm" onClick={() => setFile(f)}><FileCheck2 />{f.draft ? 'Create GitHub issue' : f.rework ? 'Let an agent fix it' : 'Review the change'}</Button> : null}<Button asChild size="sm" variant="outline"><a href={`/app/inbox?item=${f.item}`}>Open in the Inbox</a></Button></div> : null}</Card></li>))}</ul>}</Listed>
       {file ? <FileDialog f={file} onClose={() => setFile(null)} onDone={onChanged} /> : null}</>
   );
 }
@@ -164,13 +168,14 @@ export function QaPage() {
   return (
     <>
       <PageHeader icon={ClipboardCheck} title="Tests" description="Test cases in plain words, carried out on your real app while you watch." actions={<>
-        <Tabs value={view} onValueChange={(v) => setQuery('view', v === 'cases' ? '' : v)}><TabsList className="h-auto min-h-9 flex-wrap"><TabsTrigger value="pulls">Pull requests</TabsTrigger><TabsTrigger value="cases">Cases</TabsTrigger><TabsTrigger value="runs">Runs</TabsTrigger><TabsTrigger value="findings">Findings{count(data.data?.findings.length)}</TabsTrigger><TabsTrigger value="drafts">Drafts{count(data.data?.drafts.length)}</TabsTrigger><TabsTrigger value="repository">Repository tests</TabsTrigger></TabsList></Tabs>
+        <Picks label="What to show" value={view} onChange={(v) => setQuery('view', v === 'cases' ? '' : v)} options={[{ value: 'pulls', label: 'Pull requests' }, { value: 'cases', label: 'Cases' }, { value: 'runs', label: 'Runs' }, { value: 'findings', label: <>Findings{count(data.data?.findings.length)}</> }, { value: 'drafts', label: <>Drafts{count(data.data?.drafts.length)}</> }, { value: 'repository', label: 'Repository tests' }]} />
         {view === 'repository' || view === 'pulls' ? null : <DraftCases onDone={reload} />}</>} />
       {view === 'repository' ? <RepositoryTests /> : view === 'pulls' ? <PullTests /> : <Loader loaded={data}>{(d) => (
         <div className="grid gap-4">
-          {d.problem ? <Notice>{d.problem}</Notice> : d.cases.length && !d.projects.length ? <Notice>No project says how its app is reached. Add its address to .onecrew/qa.json, such as {'{"version":1,"projects":{"web":{"url":"http://localhost:3000"}}}'}.</Notice> : null}
+          {d.problem ? <Notice>{d.problem}</Notice> : !d.apps.length ? <Notice><span className="mb-2 block">Tests need to know where your app answers.</span>{can('qa-app') ? <SayWhere apps={d.apps} onDone={reload} /> : null}</Notice>
+            : view === 'cases' ? <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">Tests open {d.apps.map((a) => a.url ?? `the app of ${a.name}`).join(', ')}{can('qa-app') ? <SayWhere apps={d.apps} onDone={reload} /> : null}</p> : null}
           {d.wrong.length ? <Notice>{d.wrong.map((w) => `${w.file}: ${w.errors.join('; ')}`).join('. ')}</Notice> : null}
-          {view === 'cases' ? <Cases d={d} onChanged={reload} /> : view === 'runs' ? <Runs runs={d.runs} /> : view === 'findings' ? <Findings list={d.findings} onChanged={reload} /> : <Drafts list={d.drafts} onChanged={reload} />}
+          {view === 'cases' ? <><Cases d={d} onChanged={reload} /><TestAccounts list={d.accounts ?? []} projects={d.apps.map((a) => a.name)} environments={d.environments ?? []} onDone={reload} /></> : view === 'runs' ? <Runs runs={d.runs} /> : view === 'findings' ? <Findings list={d.findings} onChanged={reload} /> : <Drafts list={d.drafts} onChanged={reload} />}
         </div>)}</Loader>}
     </>
   );

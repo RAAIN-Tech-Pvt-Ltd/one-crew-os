@@ -1,5 +1,5 @@
 /**
- * Whether this machine is a shared server (#267). The administrator says so by creating one folder, group-owned by the
+ * Whether this machine is a shared server. The administrator says so by creating one folder, group-owned by the
  * people who use onecrew here; a laptop never has it, so nothing on a laptop changes. Other accounts' homes are private,
  * so an account cannot find out on its own that others use onecrew too: the folder is how it knows.
  */

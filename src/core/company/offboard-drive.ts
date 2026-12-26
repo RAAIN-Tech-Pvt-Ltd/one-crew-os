@@ -1,5 +1,5 @@
 /**
- * The company Drive's part of offboarding (issue 216): every file and folder in the company's folder that was shared
+ * The company Drive's part of offboarding: every file and folder in the company's folder that was shared
  * with the person by name stops being shared with them, once the offboarding is approved. The files stay where they are
  * and everyone else's access is untouched. What OneCrew cannot end is said: files the person owns, groups, and what the
  * Drive shares with the whole company.

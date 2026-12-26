@@ -1,4 +1,4 @@
-/** Setup asks for a preset for every assistant chosen, not only for Claude Code (#375). */
+/** Setup asks for a preset for every assistant chosen, not only for Claude Code. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';

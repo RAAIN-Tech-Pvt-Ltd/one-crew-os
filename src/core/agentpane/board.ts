@@ -77,7 +77,7 @@ function changeLines(dir: string, run: string): { changes?: string[]; files?: st
 
 export type StatusOf = (dir: string) => string;
 
-const gitStatus: StatusOf = (dir) => execFileSync('git', ['status', '--porcelain', '--', '.'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
+const gitStatus: StatusOf = (dir) => execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain', '--', '.'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
 
 /** The path a `git status --porcelain` line names, from the top of the repository: a rename's new name, unquoted. */
 export function porcelainPath(line: string): string {
@@ -114,12 +114,17 @@ const gitDiff: DiffOf = (dir, path, untracked) => {
 export function sessionFileDiff(store: PaneStore, id: string, path: string, status: StatusOf = gitStatus, diffOf: DiffOf = gitDiff): { diff: string; truncated?: boolean } {
   const session = store.list().find((s) => s.id === id);
   if (!session) throw new Error(`no session ${id}`);
-  const dir = session.dir ?? store.root;
-  const line = status(dir).split('\n').filter(Boolean).find((l) => porcelainPath(l) === path);
-  if (!line) throw new Error(`${path} is not uncommitted in the folder of session ${id}`);
-  const diff = diffOf(dir, path, line.startsWith('??'));
-  return diff.length > MOST_DIFF ? { diff: diff.slice(0, MOST_DIFF), truncated: true } : { diff };
+  return folderFileDiff(session.dir ?? store.root, path, status, diffOf);
 }
+
+/** One uncommitted file of a folder against its last commit. */
+export function folderFileDiff(dir: string, path: string, status: StatusOf = gitStatus, diffOf: DiffOf = gitDiff): { diff: string; truncated?: boolean } {
+  const line = status(dir).split('\n').filter(Boolean).find((l) => porcelainPath(l) === path);
+  if (!line) throw new Error(`${path} is not uncommitted in the folder`);
+  const diff = diffOf(dir, path, line.startsWith('??'));
+  return cutDiff(diff);
+}
+export const cutDiff = (diff: string): { diff: string; truncated?: boolean } => (diff.length > MOST_DIFF ? { diff: diff.slice(0, MOST_DIFF), truncated: true } : { diff });
 
 /** How much of one file's diff the terminal shows; the rest is named, so nothing is cut without a word. */
 export const TERMINAL_DIFF_LINES = 400;

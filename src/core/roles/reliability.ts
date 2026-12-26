@@ -1,5 +1,5 @@
 /**
- * How reliable each role assistant is (issue 165), from what is already recorded: its runs, the workflow steps it took,
+ * How reliable each role assistant is, from what is already recorded: its runs, the workflow steps it took,
  * and how people answered what it put in the Inbox. Counts only. A run that never started, because the budget was
  * spent, says nothing about the role and is left out.
  */

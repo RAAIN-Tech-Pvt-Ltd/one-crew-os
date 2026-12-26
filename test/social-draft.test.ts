@@ -1,4 +1,4 @@
-/** Writing a post from the company's own documents, with a stand-in for the model (#383). */
+/** Writing a post from the company's own documents, with a stand-in for the model. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RoleStore } from '../src/core/roles/store.ts';

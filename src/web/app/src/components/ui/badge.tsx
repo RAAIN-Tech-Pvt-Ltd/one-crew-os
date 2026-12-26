@@ -5,7 +5,7 @@ import { cn } from '../../lib/utils.ts';
 export const badgeVariants = cva('inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap [&_svg]:size-3', {
   variants: {
     variant: {
-      default: 'border-transparent bg-primary/12 text-primary',
+      default: 'border-transparent bg-primary/10 text-[color-mix(in_oklch,var(--primary)_85%,var(--foreground))]',
       secondary: 'border-transparent bg-secondary text-secondary-foreground',
       outline: 'text-foreground',
       destructive: 'border-transparent bg-destructive/12 text-destructive',

@@ -1,4 +1,7 @@
-/** The web app's side of QA runs: cases, runs as they happen, their evidence, drafts and findings (issues 397 and 403). */
+/** The web app's side of QA runs: cases, runs as they happen, their evidence, drafts and findings. */
+import { accountStates, removeAccount, setAccount } from '../core/qa/accounts.ts';
+import type { SecretStore } from '../core/storage/types.ts';
+import { saveApp } from '../core/qa/app.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { discover, list, select, selected } from '../core/devices.ts';
@@ -14,7 +17,7 @@ import type { GitHubApi } from '../core/roles/github.ts';
 import { QA_ROLE } from '../core/qa/propose.ts';
 import { QaRuns, summary, type QaRun } from '../core/qa/runs.ts';
 import { scriptPath } from '../core/qa/script.ts';
-import { environmentsOf, flowOf, inEnvironment, qaSettings } from '../core/qa/settings.ts';
+import { environmentsOf, flowOf, inEnvironment, qaSettings, type QaSettings } from '../core/qa/settings.ts';
 import { startPull, startRework, startRun } from '../core/qa/start.ts';
 import { autopilot, setAutopilot } from '../core/qa/auto.ts';
 import { QA_WORKFLOW, writeWorkflow } from '../core/qa/ci.ts';
@@ -34,8 +37,11 @@ import type { Screen, Tape, WebAction } from './server.ts';
 
 const TYPES: Record<string, string> = { yml: 'text/plain; charset=utf-8', txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8', json: 'application/json' };
 
-export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.ProcessEnv; /** Replaced in tests. */ ask?: Ask; api?: GitHubApi; gh?: Gh; open?: (cmd: string, args: string[]) => void }): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: Record<string, (name: string) => { file: string; type: string } | undefined>; screens: Record<string, (q: URLSearchParams) => Screen>; tapes: Record<string, (q: URLSearchParams) => Tape> } {
-  const { root, home } = o, runs = new QaRuns(root, home), where = { root, ...(home ? { home } : {}) };
+/** Each project the tests know: where its app answers, and how a pull request's copy of it is started. */
+const appsOf = (s: QaSettings): object[] => Object.entries(s.projects).map(([name, x]) => ({ name, ...(x.url ? { url: x.url } : {}), ...x.pulls }));
+
+export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.ProcessEnv; /** Replaced in tests. */ secrets?: SecretStore; ask?: Ask; api?: GitHubApi; gh?: Gh; open?: (cmd: string, args: string[]) => void }): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: Record<string, (name: string) => { file: string; type: string } | undefined>; screens: Record<string, (q: URLSearchParams) => Screen>; tapes: Record<string, (q: URLSearchParams) => Tape> } {
+  const { root, home } = o, runs = new QaRuns(root, home), where = { root, ...(home ? { home } : {}) }, desk = { ...where, env: o.env ?? process.env, ...(o.secrets ? { secrets: o.secrets } : {}) };
   const text = (v: unknown, name: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${name} is missing`); return v.trim(); };
   const control = (word: 'pause' | 'go' | 'stop', said: string): WebAction => ({ run: async (b) => { runs.control(text(b.id, 'the run'), word); return { said }; } });
   /** Only cases that exist are started or scheduled, by their names and nothing that reads as an option. */
@@ -62,15 +68,15 @@ export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.Process
     endpoints: {
       qa: () => {
         const { cases, wrong } = readCases(root), all = runs.list();
-        let problem: string | undefined, projects: string[] = [], environments: string[] = [];
-        try { const s = qaSettings(root); projects = Object.keys(s.projects); environments = environmentsOf(s); } catch (e) { problem = (e as Error).message; }
+        let problem: string | undefined, apps: object[] = [], environments: string[] = [], accounts: object[] = [];
+        try { const s = qaSettings(root); apps = appsOf(s); environments = environmentsOf(s); accounts = accountStates(desk, s); } catch (e) { problem = (e as Error).message; }
         const open = inboxEntries(where).filter((i) => i.role === QA_ROLE.name);
         return {
-          ...(problem ? { problem } : {}), projects, environments, wrong,
+          ...(problem ? { problem } : {}), apps, environments, accounts, wrong,
           cases: cases.map((c) => { const last = all.find((r) => r.cases.some((x) => x.id === c.id)); return { id: c.id, name: c.name, target: c.target, project: c.project, source: c.source, tags: c.tags, steps: c.steps, expect: c.expect, checks: c.checks, script: existsSync(join(root, scriptPath(c))), ...(last ? { last: { run: last.id, state: last.cases.find((x) => x.id === c.id)!.state } } : {}) }; }),
           runs: all.map(line),
           drafts: readDrafts(root, home).drafts,
-          findings: new RoleStore(root, home).findings().filter((f) => f.role === QA_ROLE.name && !['done', 'dismissed'].includes(f.status)).map((f) => { const it = open.find((i) => i.findingId === f.id); return { id: f.id, case: f.subject.replace(/^case /, ''), title: f.title, detail: f.detail, severity: f.severity, seen: f.seen, lastSeen: f.lastSeen, ...(it ? { item: it.id, needsApproval: it.kind === 'review', ...(it.issue ? { issue: it.issue } : {}), ...(f.proposal?.output === 'agent-rework' ? { rework: true } : {}), wouldWrite: it.wouldWrite } : {}) }; }),
+          findings: new RoleStore(root, home).findings().filter((f) => f.role === QA_ROLE.name && !['done', 'dismissed'].includes(f.status)).map((f) => { const it = open.find((i) => i.findingId === f.id); return { id: f.id, case: f.subject.replace(/^case /, ''), title: f.title, detail: f.detail, severity: f.severity, seen: f.seen, lastSeen: f.lastSeen, ...(it ? { item: it.id, needsApproval: it.kind === 'review', ...(it.proposed && it.draft ? { draft: it.draft, ...(it.again ? { again: it.again } : {}) } : {}), ...(f.proposal?.output === 'agent-rework' ? { rework: true } : {}), wouldWrite: it.wouldWrite } : {}) }; }),
           jobs: (() => { try { return readSchedule(root).jobs.filter((j) => j.check === 'qa').map((j) => ({ id: j.id, at: j.at, what: j.pulls ? 'every open pull request' : j.fixes ? 'the issues new commits refer to' : `${j.cases}${j.on ? ` on ${j.on}` : ''}`, paused: j.paused === true })); } catch { return []; } })(),
         };
       },
@@ -80,8 +86,8 @@ export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.Process
         const repo = originRepo(root), known = pullRecords(root, home), job = autopilot(root), gh = o.gh ?? ghAsync;
         const { config } = readBoardConfig(root), base = { auto: job ? { at: job.at, paused: job.paused === true } : null, ticking: job ? await ticking(root, home) : false, workflow: existsSync(join(root, QA_WORKFLOW)), statuses: (config?.statuses ?? []).map((s) => ({ value: s.role ?? s.name, label: s.name })) };
         const tested = known.map((r) => ({ number: r.number, title: r.title, url: r.url, sha: r.sha, outcome: r.outcome, said: r.said, at: r.at, run: r.run, rounds: r.rounds }));
-        let settings: { environments: string[]; flow: Flow };
-        try { const s = qaSettings(root); settings = { environments: environmentsOf(s), flow: flowOf(s) }; } catch (e) { return { ...base, environments: [], flow: NO_FLOW, labels: [], problem: (e as Error).message, pulls: tested }; }
+        let settings: { apps: object[]; environments: string[]; flow: Flow };
+        try { const s = qaSettings(root); settings = { apps: appsOf(s), environments: environmentsOf(s), flow: flowOf(s) }; } catch (e) { return { ...base, apps: [], environments: [], flow: NO_FLOW, labels: [], problem: (e as Error).message, pulls: tested }; }
         if (!repo) return { ...base, ...settings, labels: [], problem: 'This repository has no GitHub remote, so it has no pull requests to test.', pulls: tested };
         try {
           const [open, labels] = await Promise.all([gh('GET', `repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=50`), gh('GET', `repos/${repo}/labels?per_page=100`)]) as [Record<string, any>[], { name?: string }[]];
@@ -106,6 +112,18 @@ export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.Process
       'qa-rework': { confirm: true, run: async (b) => ({ said: `${await startRework(root, pullNumber(b.number), { ...(home ? { home } : {}), ...(o.env ? { env: o.env } : {}) })}. It is tested again when it is done` }) },
       // It changes this computer's own scheduler, so it runs only on a clear yes.
       'schedule-install': { confirm: true, run: async () => { applyInstall(planHere(root, home ? { home } : {})); return { said: 'This computer looks for due jobs every 15 minutes now' }; } },
+      'qa-app': { run: async (b) => {
+        const word = (k: string): string => (typeof b[k] === 'string' ? (b[k] as string).trim() : '');
+        return { said: saveApp(root, { project: text(b.project, 'the project'), url: word('url'), install: word('install'), start: word('start'), preview: word('preview') }) };
+      } },
+      'qa-account-set': { run: async (b) => {
+        const word = (k: string): string => (typeof b[k] === 'string' ? (b[k] as string).trim() : ''), login = word('login');
+        const project = text(b.project, 'the project'), who = text(b.who, 'the account\'s name'), had = accountStates(desk).find((a) => a.project === project && a.who === who)?.fields.map((f) => f.field) ?? [];
+        // One box on the page for whatever they sign in with; an account that has a name for it keeps that name.
+        const as = ['email', 'username'].filter((f) => had.includes(f));
+        return { said: setAccount(desk, { project, on: word('on'), who }, { [as.length === 1 ? as[0]! : login.includes('@') ? 'email' : 'username']: login, password: word('password'), authenticator: word('authenticator') }) };
+      } },
+      'qa-account-remove': { confirm: true, run: async (b) => ({ said: removeAccount(desk, { project: text(b.project, 'the project'), who: text(b.who, 'the account'), ...(typeof b.on === 'string' ? { on: b.on } : {}) }) }) },
       'qa-auto': { run: async (b) => ({ said: setAutopilot(root, b.on === true) }) },
       'qa-flow': { run: async (b) => {
         const part = text(b.part, 'the part'), list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);

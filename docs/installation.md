@@ -81,7 +81,7 @@ onecrew --version
 The install adds four packages, for the shell tab and the terminal in your browser. Everything else runs without any, and
 the tools that build and test the product are left out (`--omit=dev`). `npm link` puts a `onecrew` command on your PATH. Run `onecrew setup` in your own repository afterwards.
 
-> Unverified: The automated suite, including the tests that run real projects through the daemon, passes on Windows 11 (the Codex and Gemini drift checks skip where those tools are absent). macOS has not been run yet; the CI workflow runs the suite on Windows, macOS and Linux for every pull request, and the [Status](https://onecrewos.com/docs/status.html) page shows the latest result for each.
+> Unverified: The automated suite, including the tests that run real projects through the daemon, passes on Windows 11 (the Codex and Gemini drift checks skip where those tools are absent). macOS has not been run yet. The [Status](https://onecrewos.com/docs/status.html) page shows the latest result for each system.
 
 ## Use it in this repository or another project
 
@@ -162,8 +162,8 @@ Every release is a tag in the public repository, and its release page carries th
 packages, the npm package, both install scripts and `SHA256SUMS`. Set `ONECREW_VERSION` and fetch the script of that same release:
 
 ```
-$env:ONECREW_VERSION = '0.1.3'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.3/install.ps1 | iex     # Windows
-curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.3/install.sh | ONECREW_VERSION=0.1.3 sh            # macOS, Linux
+$env:ONECREW_VERSION = '0.1.4'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.ps1 | iex     # Windows
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.sh | ONECREW_VERSION=0.1.4 sh            # macOS, Linux
 ```
 
 Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest

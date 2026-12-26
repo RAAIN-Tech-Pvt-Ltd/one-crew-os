@@ -21,7 +21,7 @@ FROM node:24-bookworm-slim
 ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git openssl openssh-client passwd procps ripgrep tini util-linux \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssl openssh-client passwd poppler-utils procps ripgrep tini util-linux \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
@@ -30,7 +30,7 @@ RUN apt-get update \
 RUN npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && rm -rf /root/.npm
 RUN npm install -g --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" && rm -rf /root/.npm
 WORKDIR /app
-COPY package.json brand.json brand-icon.png LICENSE ./
+COPY package.json brand.json brand-icon.png brand-icon-192.png brand-icon-512.png LICENSE ./
 COPY bin ./bin
 COPY src ./src
 COPY deploy/company/start.mjs ./start.mjs

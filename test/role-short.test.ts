@@ -16,7 +16,7 @@ import { buildPrompt } from '../src/core/roles/prompt.ts';
 import { companyBrief } from '../src/core/roles/short.ts';
 import { check, LIMITS, limitsIn, limitsView, mattersFor, recordRun, RoleStore, ROLLUP, type Finding, type Item, type RawFinding } from '../src/core/roles/store.ts';
 
-// What a role writes is short enough to read in a minute (ADR 0014, issue 272).
+// What a role writes is short enough to read in a minute.
 
 const temp = (): string => mkdtempSync(join(tmpdir(), 'role-short-'));
 const agent = { name: 'qa', outputs: ['inbox'] as never, autonomy: { inbox: 'act' } as never, runner: 'agent' };

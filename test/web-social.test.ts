@@ -1,4 +1,4 @@
-/** Social accounts on the Connections page: what the terminal does, from the browser (#388). */
+/** Social accounts on the Connections page: what the terminal does, from the browser. */
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

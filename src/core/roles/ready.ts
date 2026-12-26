@@ -8,7 +8,7 @@ import { LOCAL_SOURCES, readSettings, writeSettings, type Pack, type RoleSetting
 import { companyFile } from '../company/home.ts';
 
 /** Named in the pack format so a role may declare them, and not built: nothing reads or writes them yet. */
-export const UNBUILT: readonly string[] = ['dependency-alerts', 'calendar', 'drive', 'messages', 'drive-doc', 'message'];
+export const UNBUILT: readonly string[] = ['dependency-alerts', 'calendar', 'drive', 'messages'];
 export const SHEET = '.onecrew/company/spending.csv';
 const FROM_GITHUB: readonly string[] = ['ci', 'pull-requests', 'issues', 'releases'];
 

@@ -1,4 +1,4 @@
-// Records on a real PostgreSQL server (issue 220): runs when ONECREW_TEST_POSTGRES holds a connection string whose
+// Records on a real PostgreSQL server: runs when ONECREW_TEST_POSTGRES holds a connection string whose
 // person may create databases, and is skipped otherwise. The same moves are covered with a stand-in in records-move.test.ts.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';

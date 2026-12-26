@@ -1,5 +1,5 @@
 /**
- * Publishing (issue 389): what must be true whatever the platform. Only the approved version goes out, once, at its time,
+ * Publishing: what must be true whatever the platform. Only the approved version goes out, once, at its time,
  * within the company's own limits, and the record says where. What a platform needs of its own is in its adapter.
  */
 import { readFileSync } from 'node:fs';

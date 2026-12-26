@@ -40,7 +40,7 @@ export function preview(root: string, post: Post): string[] {
   const v = latest(post);
   if (!v) return [];
   return [
-    `would publish at ${clock(post.slot)} to ${v.variants.map((x) => x.account).join(', ')}: ${post.topic}`,
+    `Publishes at ${clock(post.slot)} to ${v.variants.map((x) => x.account).join(', ')}: ${post.topic}`,
     ...visibilityNotes(root, post).map((n) => `Note: ${n}`),
     ...v.variants.flatMap((x) => ['', x.account, ...(x.title ? [x.title] : []), x.text, ...x.media.map((m) => `[${m.type}${m.origin === 'generated' ? ', made by a generator' : ''}: ${m.alt}]`)]),
     '', `Version ${v.n}, ${v.hash.slice(0, 12)}. Written from: ${v.used.map((u) => u.ref).join(', ') || 'nothing it named'}${hasGenerated(v.variants) ? '. It holds made media' : ''}`,

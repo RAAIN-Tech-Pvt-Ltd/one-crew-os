@@ -56,7 +56,7 @@ test('what no assistant can use yet is said to be unbuilt, not connected', () =>
   assert.match(a.connect('drive', true), /not built in this version/);
   assert.match(a.connect('ci', true), /ci is connected/);
   const built = Object.fromEntries(connectionRows(w).map((c) => [c.name, c.built]));
-  assert.deepEqual([built.ci, built['github-issue'], built.drive, built.message, built['dependency-alerts']], [true, true, false, false, false]);
+  assert.deepEqual([built.ci, built['github-issue'], built.drive, built.message, built['dependency-alerts']], [true, true, false, true, false]);
 });
 
 test('an assistant that fails is said in the log, and waits for its next time', async () => {

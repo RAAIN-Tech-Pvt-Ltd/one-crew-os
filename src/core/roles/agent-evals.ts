@@ -1,5 +1,5 @@
 /**
- * How well the four agent role assistants find what they should (issue 248). The rule-based roles are scored without a
+ * How well the four agent role assistants find what they should. The rule-based roles are scored without a
  * model in `test/role-evals.test.ts`; these four need one. Each has a fixture: quoted evidence with problems planted in
  * it and look-alikes that are not problems. The eval builds the role's real prompt from that evidence, asks a model,
  * and scores the findings against what was planted. It spends tokens, so it runs on demand, never in the test suite.

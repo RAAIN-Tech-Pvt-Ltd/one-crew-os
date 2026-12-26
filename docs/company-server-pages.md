@@ -15,6 +15,8 @@ follows the menu from top to bottom.
 | Connections | their own, and the company's | their own | their own |
 | Tasks | yes | yes | if their teams have the company repository |
 | Pull requests, Tests, Releases | every repository | reads their teams' repositories | their teams' repositories |
+| Documents | what the rules open to them; an owner opens all | what the rules open to them | what the rules open to them |
+| Access | everything; an administrator reads it, and changes only what an owner lets them manage | reads everything | what they can open themselves, and why |
 | Projects, Checks, Scheduled jobs, Runs | their own | their own | their own |
 | Settings | reads and changes | reads | reads |
 | Models | yes | no | no |
@@ -34,11 +36,15 @@ What needs you: findings from assistants, and decisions that wait for an answer.
 
 | Button | What it does |
 | --- | --- |
-| **Approve and write** | does what **What approving writes** shows, such as filing a GitHub issue, once |
-| **Acknowledge** | you have seen it. Nothing is written, and it moves from **Open** to **Acknowledged** |
-| **Ignore** | drops it without a reason; it comes back only if it gets worse |
-| **Send back** | returns it to the assistant with your reason |
-| **Reject** | closes it with your reason; it comes back only if it gets worse |
+| **Create GitHub issue**, **Open a pull request**, **Save to Google Drive**, **Send it to me** or **Send the message** | makes what the item proposes. You choose where it goes and change the title and text first; the result has a link |
+| **Create or send** | the item proposes nothing: choose what to make of it yourself |
+| **Answer it** | the assistant asked something, and reads your answer |
+| **Mark as done** | you have seen it. Nothing is created or sent, and it moves from **Open** to **Done** |
+| **Ask for a change** | sends it back to the assistant with what to change. Leave **Run now** ticked to have it back sooner |
+| **Not useful** | removes it; it comes back only if it gets worse. A reason teaches the assistant |
+
+Issues and documents are created as you, with the GitHub account you connected. When something cannot be made, the item
+stays open and says why.
 
 ## People
 
@@ -146,7 +152,7 @@ They answer everyone's chat and work for the assistants.
 3. An assistant can use another one: **Customize** on its card.
 
 Codex needs a server on Linux that is started as root, because it runs under an account of its own that can open nothing else
-there. Gemini and other agents work on your own computer and are not offered on the server.
+there. Gemini and other agents work on your own computer and are not offered on the server yet.
 
 ## Tasks
 
@@ -247,6 +253,11 @@ The rules of the company, for everyone and every computer. An owner or administr
 The same list is on the Settings page of each computer, and in a terminal as `onecrew company settings`. A setting that is
 only yours, such as the theme or what starts by itself, stays on your computer and is changed there.
 
+## Access and Documents
+
+**Settings**, **Access** shows who can open what in the company, and why. **Work**, **Documents** holds the company documents you may
+open: read, search, edit and download them there. [Decide who can open what](access.md) explains both.
+
 ## Server
 
 | Tab | What it is for | Guide |
@@ -279,9 +290,18 @@ loses nothing. It is also where you choose the repositories that hold company kn
 ## The chat
 
 Press the speech bubble at the top right and ask, for example, "Who is responsible for each product?". It answers from the
-company's records, its repositories and its [Google Drive](google-drive.md#what-the-chat-reads-in-your-drive), and only from what
-your teams, your role and the Drive's sharing let you read. Drag its edge to resize
-it, or make it fill the page. If the server has no AI account, your own computer answers while onecrew runs on it.
+company's records, its repositories, their GitHub issues, pull requests, project boards, releases and checks, and its
+[Google Drive](google-drive.md#what-the-chat-reads-in-your-drive), and only from what
+your teams, your role and the Drive's sharing let you read. [Which files it reads](connections.md#which-files-in-google-drive).
+
+- You see what it is reading and the answer as it is written. **Stop** ends it.
+- The numbers in an answer open the source they name: the file or issue on GitHub, the file in Drive, or the page here. A file
+  with no address of its own opens in a window.
+- **+** begins a new conversation, and the clock lists your earlier ones. The bin deletes one.
+- The pencil changes your last question, and the arrows ask it again.
+- One person can ask 60 questions an hour.
+
+Drag its edge to resize it, or make it fill the page. If the server has no AI account, your own computer answers while onecrew runs on it.
 
 It knows your position, authority, teams and repositories. **Your instructions** at the top sets how it answers you, and **Ask**
 puts the question to one of your assistants. Whoever answers, the sources stay those you may read.

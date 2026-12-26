@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { LOCK_FILE, PACKS, saveOptions } from './options.ts';
 import type { PackId, StandardsOptions } from './options.ts';
 import { renderTemplates } from './templates.ts';
@@ -130,7 +130,7 @@ export function detectExisting(root: string, o: StandardsOptions, projects: { na
     const notes: string[] = [];
     let conflict = false;
     if (pack === 'agent-hooks') {
-      const settings = readJson<{ hooks?: Record<string, unknown[]> }>(join(root, '.claude', 'settings.json'), {});
+      const settings = readRecord<{ hooks?: Record<string, unknown[]> }>(join(root, '.claude', 'settings.json'), {});
       const events = Object.keys(settings.hooks ?? {});
       if (events.length) notes.push(`.claude/settings.json already has hooks for ${events.join(', ')}`);
       const hookFiles = isDir(join(root, '.claude', 'hooks')) ? readdirSync(join(root, '.claude', 'hooks')).filter((f) => !f.startsWith('__')) : [];
@@ -168,7 +168,7 @@ export function detectExisting(root: string, o: StandardsOptions, projects: { na
 }
 
 function previousInstall(root: string): Detection['previous'] {
-  const lock = readJson<LockFile | null>(join(root, LOCK_FILE), null);
+  const lock = readRecord<LockFile | null>(join(root, LOCK_FILE), null);
   if (!lock) return null;
   const files = Object.entries(lock.files).map(([path, f]) => {
     const text = readText(join(root, path));
@@ -199,7 +199,7 @@ export function installStandards(root: string, o: StandardsOptions, opts: Instal
   const report: Report = { written: [], updated: [], adopted: [], left: [], backedUp: [], merged: [], notes: [] };
   const now = opts.now ?? new Date();
   const lockPath = join(root, LOCK_FILE);
-  const lock: LockFile = readJson<LockFile | null>(lockPath, null) ?? { version: 1, installedAt: now.getTime(), updatedAt: now.getTime(), files: {}, merged: [] };
+  const lock: LockFile = readRecord<LockFile | null>(lockPath, null) ?? { version: 1, installedAt: now.getTime(), updatedAt: now.getTime(), files: {}, merged: [] };
   const templates = renderTemplates(o, opts.projects ?? []);
   const stamp = now.toISOString().replace(/[:.]/g, '-');
 
@@ -354,7 +354,7 @@ export interface StatusRow {
 
 /** Each file onecrew tracks: unchanged, changed by you, missing, or unchanged but the kit has a newer version. */
 export function standardsStatus(root: string, o: StandardsOptions, projects: { name: string; dir: string }[] = []): { rows: StatusRow[]; lock: LockFile | null } {
-  const lock = readJson<LockFile | null>(join(root, LOCK_FILE), null);
+  const lock = readRecord<LockFile | null>(join(root, LOCK_FILE), null);
   if (!lock) return { rows: [], lock: null };
   const current = new Map(renderTemplates(o, projects).map((t) => [t.path, t]));
   const rows: StatusRow[] = Object.entries(lock.files).map(([path, f]) => {
@@ -373,7 +373,7 @@ export function standardsStatus(root: string, o: StandardsOptions, projects: { n
  */
 export function refreshStandards(root: string, o: StandardsOptions, projects: { name: string; dir: string }[] = []): { updated: string[]; written: string[]; kept: string[] } {
   const lockPath = join(root, LOCK_FILE);
-  const lock = readJson<LockFile | null>(lockPath, null);
+  const lock = readRecord<LockFile | null>(lockPath, null);
   const out = { updated: [] as string[], written: [] as string[], kept: [] as string[] };
   if (!lock) return out;
   const templates = new Map(renderTemplates(o, projects).map((t) => [t.path, t]));

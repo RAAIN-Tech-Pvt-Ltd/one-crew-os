@@ -1,4 +1,4 @@
-// One scope switcher in the terminal and the web (#254): it picks a unit of the company tree, and pages and lists
+// One scope switcher in the terminal and the web: it picks a unit of the company tree, and pages and lists
 // show only what that scope covers, saying why when this workspace is outside it.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { switchCommand } from '../src/core/company/scopes-cli.ts';
 import { addUnit, currentScope, scopeChoices, scopeView } from '../src/core/company/scopes.ts';
 import { whereBadge } from '../src/core/places.ts';
 import { headerRow } from '../src/ui/header.ts';
-import { navHtml, rolePagesApi } from '../src/web/pages.ts';
+import { rolePagesApi } from '../src/web/pages.ts';
 
 const dir = (p: string): string => mkdtempSync(join(tmpdir(), p));
 const company = (): { root: string; home: string } => {
@@ -58,7 +58,6 @@ test('the web pages read the scope, switch it, and empty the inbox outside it', 
   assert.match(inbox.note!, /does not include this workspace/);
   const runs = await api.endpoints.roleruns!(new URLSearchParams()) as { runs: unknown[]; spend: unknown[] };
   assert.deepEqual([runs.runs, runs.spend], [[], []]);
-  assert.match(navHtml('/inbox'), /id="scope"/, 'the navigation has a place for the switcher');
 });
 
 test('the header names the scope when one is set', () => {

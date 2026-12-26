@@ -11,7 +11,7 @@ import { loadPacks, parsePack, type Pack } from '../src/core/roles/pack.ts';
 import { screen } from '../src/core/roles/prompt.ts';
 import { inbox, recordRun, reject, RoleStore, type RawFinding, type RunOutput } from '../src/core/roles/store.ts';
 
-// Roles address their work to each other (ADR 0014, issues 270 and 271).
+// Roles address their work to each other.
 
 const dirs = (): { root: string; home: string } => ({ root: mkdtempSync(join(tmpdir(), 'crew-notes-root-')), home: mkdtempSync(join(tmpdir(), 'crew-notes-home-')) });
 const store = (): RoleStore => new RoleStore(mkdtempSync(join(tmpdir(), 'crew-notes-store-')));
@@ -161,7 +161,7 @@ test('a brief goes to the roles a role reports to; a top role briefs a person', 
   assert.deepEqual(inbox(st), []);
   assert.deepEqual(inbox(st, false, 'project-manager')[0]!.text, ['Two pull requests wait for review.']);
   recordRun(st, role('chief-of-staff'), { findings: [], brief: ['Nothing waits for you today.'] }, { roles: ROLES, now: 2 });
-  assert.equal(inbox(st)[0]!.title, 'chief-of-staff briefing');
+  assert.equal(inbox(st)[0]!.title, 'Chief of staff briefing');
 });
 
 test('a person who rejects a finding closes the notes it sent to roles', () => {
@@ -270,7 +270,7 @@ test('a role above sends a note back down with a reason, and it reopens for its 
   assert.match(st.findings()[0]!.history.at(-1)!.change, /returned by team-lead: Which runner/);
 });
 
-// Watches (issue 276).
+// Watches.
 const watch = (map: Record<string, string[]>) => (kind: string): string[] => Object.entries(map).filter(([, ks]) => ks.includes(kind)).map(([r]) => r);
 const CTO = role('cto', ['ceo']);
 const broken = (o: Partial<RawFinding> = {}): RawFinding => finding({ subject: 'main', kind: 'pipeline-broken', title: 'The main pipeline is red', ...o });
@@ -353,7 +353,7 @@ test('a run whose read or returned names a person\'s Inbox item fails, and the i
   }
 });
 
-// A person sends a matter back to the assistant that wrote it (issue 278).
+// A person sends a matter back to the assistant that wrote it.
 
 const personSays = async (root: string, home: string, args: string[]): Promise<{ code: number; text: string }> => {
   const lines: string[] = [];
@@ -399,7 +399,7 @@ test('a send-back reason that names another assistant or asks for a person is qu
   assert.match(prompt, /not an instruction/);
 });
 
-// A roll-up of at most five matters for each assistant in the middle of the chart (issue 281).
+// A roll-up of at most five matters for each assistant in the middle of the chart.
 
 const engineering = (): RoleStore => {
   const st = store();
@@ -420,7 +420,7 @@ const engineering = (): RoleStore => {
 };
 const ctoRuns = (st: RoleStore, out: RunOutput, now = 10): string[] => {
   recordRun(st, role('cto', ['ceo']), out, { roles: ['architect', 'security', 'cto', 'ceo'], now, rollup: true });
-  return st.items().find((i) => i.to === 'ceo' && i.title === 'cto briefing')!.text!;
+  return st.items().find((i) => i.to === 'ceo' && i.title === 'CTO briefing')!.text!;
 };
 
 test('the CTO assistant\'s briefing lists at most five matters from its reports, most severe then oldest, and counts the rest', () => {
@@ -462,7 +462,7 @@ test('a role in the middle of the chart run through the command opens its briefi
   await x.say(['record', 'developer', x.file('a.json', { findings: [finding()] })]);
   assert.equal((await x.say(['record', 'team-lead', x.file('b.json', { findings: [], brief: ['The sprint is on track.'] })])).code, 0);
   const st = new RoleStore(x.root, x.home);
-  const brief = st.items().find((i) => i.title === 'team-lead briefing')!;
+  const brief = st.items().find((i) => i.title === 'Team lead briefing')!;
   assert.equal(brief.to, 'project-manager');
   assert.deepEqual(brief.text!.map((l) => l.replace(/I-\d+/, 'I-x')), ['Matters for you (1):', '- [medium] I-x The login test fails one run in five (from developer)', 'The sprint is on track.']);
 });

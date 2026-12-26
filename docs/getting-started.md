@@ -8,7 +8,7 @@ and GitHub, the hand-off between work sessions, and the business files and brand
 Follow the steps in order; each one says what to type, what you will see, and what to do if it does not look like
 that. It takes about ten minutes.
 
-> Note: This is the terminal release, with a local web interface (`onecrew ui`) beside it. There is no desktop app, mobile app, editor extension or SDK. Both interfaces use the same engine. See [Status](https://onecrewos.com/docs/status.html).
+> Note: This guide uses the terminal. The same engine has pages in your browser: run `onecrew ui`. For a whole company, see [the company server](company-server.md). What is ready: [Status](https://onecrewos.com/docs/status.html).
 
 ## Before you start
 
@@ -57,7 +57,7 @@ npm link
 onecrew --version
 ```
 
-You should see `onecrew 0.1.3` (or a later version). If `onecrew` is not found, open a new terminal and try again;
+You should see `onecrew 0.1.4` (or a later version). If `onecrew` is not found, open a new terminal and try again;
 `npm link` changes your PATH for terminals opened after it. Keep this folder: onecrew runs from it, and
 [Updating](updating.md) pulls new versions into it.
 
@@ -116,7 +116,7 @@ of its own, they are kept; see [Existing setups](existing-setups.md).
 | --- | --- |
 | no project is listed | it still works for business files and assets; check you are in the right folder, then see [Projects and scripts](projects-and-scripts.md) |
 | a question is unclear | accept the default: every answer can be changed later, and each step names the command that changes it |
-| you want no questions | `onecrew setup --yes` takes every default and leaves the standards kit out |
+| you want no questions | `onecrew setup --yes` takes the defaults for one repository and adds no rules; `onecrew setup --all --yes` takes the default of every step |
 
 ## Step 5: Open the workspace terminal
 

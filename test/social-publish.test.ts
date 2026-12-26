@@ -1,4 +1,4 @@
-/** Publishing to LinkedIn and X: the approved version, once, with where it went (#389). */
+/** Publishing to LinkedIn and X: the approved version, once, with where it went. */
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

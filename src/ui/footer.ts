@@ -1,5 +1,5 @@
 /**
- * The line under each screen: what to type next here, in a few words, changing with what the screen shows (issue 36).
+ * The line under each screen: what to type next here, in a few words, changing with what the screen shows.
  * Pure, so each case is tested without drawing a deck.
  */
 import type { StatusView } from '../core/protocol.ts';

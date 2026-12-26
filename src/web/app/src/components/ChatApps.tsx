@@ -5,7 +5,7 @@ import { Download, ExternalLink, Link2, MessagesSquare, Phone, Send, UserPlus, U
 import { toast } from 'sonner';
 import { act, can, useApi } from '../api.ts';
 import { Loader, Notice, perform } from './app.tsx';
-import { Away, CopyLine, Service } from './CompanyConnections.tsx';
+import { Away, CopyLine, Covers, Service } from './CompanyConnections.tsx';
 import { FormAction, type FormField } from './forms.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
@@ -107,7 +107,7 @@ export function ChatApps({ part, first }: { part: 'apps' | 'people'; /** A row b
   return (
     <Loader loaded={data}>{(d) => part === 'apps' ? <Card>
         <CardHeader><CardTitle>Chat apps</CardTitle><CardDescription>Where OneCrew OS writes to your people. Each window says what to copy, and tries it before it is kept.</CardDescription></CardHeader>
-        <CardContent className="grid gap-3 pt-3">
+        <CardContent className="grid gap-3 pt-3"><Covers id="chat-apps" />
           <ul className="divide-y rounded-lg border">{first}{d.apps.map((a) => <AppRow key={a.app} a={a} d={d} reload={data.reload} />)}</ul>
           {d.apps.some((a) => a.app === 'teams' && a.connected) && d.teamsApp ? <Notice tone="info">Teams: download the Teams app above, then in Teams open Apps, Manage your apps, Upload an app. It reaches the people it is installed for.</Notice> : null}
           {d.origin ? null : <Notice tone="info">On this computer messages go out. Answers come back through a company server.</Notice>}

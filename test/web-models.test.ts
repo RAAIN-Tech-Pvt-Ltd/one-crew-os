@@ -1,4 +1,4 @@
-/** The Models page (#380) reads and changes what `onecrew models` and `onecrew usage` read and change. */
+/** The Models page reads and changes what `onecrew models` and `onecrew usage` read and change. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

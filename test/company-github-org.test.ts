@@ -8,7 +8,7 @@ import { fetchSnapshot, signedInEmployee } from '../src/core/company/github-org.
 import { addEmployee, resolve, snapshot } from '../src/core/company/people.ts';
 import type { GitHubApi } from '../src/core/roles/github.ts';
 
-// Reading the organization from GitHub, and `--as me` from the GitHub sign-in (issue 215).
+// Reading the organization from GitHub, and `--as me` from the GitHub sign-in.
 
 /** A GitHub that answers the reads the registry makes, with 150 members in one team to prove paging; it refuses writes. */
 function org(user: { id: number; login: string } | null = { id: 101, login: 'dana' }): GitHubApi & { calls: string[] } {

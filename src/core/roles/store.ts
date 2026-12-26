@@ -1,15 +1,17 @@
 /**
- * Findings and the Inbox (ADR 0009). A role's run returns findings; each has a fingerprint (role, subject, kind), so a
+ * Findings and the Inbox. A role's run returns findings; each has a fingerprint (role, subject, kind), so a
  * repeat updates the open finding instead of adding one. Every new or changed finding puts one item in the Inbox: a
  * notify item for a briefing or a plain finding, a question when the role needs an answer, a review item when it
  * proposes an action. Approving a review item hands it to its output exactly once; rejecting it dismisses the finding,
  * and a dismissed finding stays dismissed unless it comes back more severe. The state is this computer's, beside the
  * workspace's other state, so evidence from private sources never lands in the repository.
  */
+import { roleName } from './names.ts';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { writeJsonAtomic } from '../state.ts';
+import { withLock } from '../lock.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { workspacePaths } from '../paths.ts';
 import { ROLE_NAME, type Output, type Pack } from './pack.ts';
 
@@ -42,7 +44,7 @@ export interface Finding {
   proposal?: Proposal;
   /** Where an approved proposal went: the issue it filed, for later runs to comment on. */
   output?: { kind: Output; ref: string; url?: string };
-  /** The roles it was sent to as a note (ADR 0014). */
+  /** The roles it was sent to as a note. */
   to?: string[];
   /** The finding of another role this one answers. */
   re?: string;
@@ -68,10 +70,13 @@ export interface Item {
   createdAt: number;
   updatedAt: number;
   reason?: string;
+  /** What was made of it, or why that did not work. */
   result?: string;
+  /** Where what was made of it is. */
+  url?: string;
   /** The role a note is for. An item without one is for a person: that is the Inbox. */
   to?: string;
-  /** Who answered it, and the authority profile they answered with when the role has owners (ADR 0014). */
+  /** Who answered it, and the authority profile they answered with when the role has owners. */
   by?: string;
   authority?: string;
 }
@@ -92,13 +97,13 @@ interface State { findings: Finding[]; items: Item[]; next: { F: number; I: numb
 export interface RawFinding { subject: string; kind: string; title: string; detail?: string; evidence: Evidence[]; severity: Severity; confidence?: number; proposal?: Proposal; to?: string[]; cc?: string[]; re?: string; escalate?: boolean }
 export interface RunOutput { findings: RawFinding[]; brief?: string[]; questions?: string[]; read?: string[]; /** Notes sent back to the role that wrote them, with the reason. */ returned?: { note: string; reason: string }[] }
 
-/** How short an agent role's output is kept, so a role writes a note, not a report (ADR 0014). */
+/** How short an agent role's output is kept, so a role writes a note, not a report. */
 export const LIMITS = { title: 120, detail: 500, brief: 5, line: 200, questions: 3 } as const;
 
 /**
- * Every number ADR 0014 keeps a role assistant to: the length limits, how many decisions each roll-up lists and how many
+ * Every number a role assistant is kept to: the length limits, how many decisions each roll-up lists and how many
  * company record lines the chief of staff report keeps. These are the defaults; `limits` in `.onecrew/roles.json`
- * changes any of them for the company (issue 284).
+ * changes any of them for the company.
  */
 export const DEFAULT_LIMITS = { ...LIMITS, decisions: 5, digest: 4 } as const;
 export type Limits = { -readonly [K in keyof typeof DEFAULT_LIMITS]: number };
@@ -198,13 +203,14 @@ export class RoleStore {
   constructor(root: string, home?: string) { this.dir = join(workspacePaths(root, home).dir, 'roles'); }
   private get file(): string { return join(this.dir, 'state.json'); }
   load(): State {
-    if (!existsSync(this.file)) return { findings: [], items: [], next: { F: 1, I: 1 } };
-    const s = JSON.parse(readFileSync(this.file, 'utf8')) as State;
+    const s = readRecord<State>(this.file, { findings: [], items: [], next: { F: 1, I: 1 } });
     // An approval this program stopped in the middle of. It may have been sent or not, so a person looks, rather than nobody seeing it again.
     for (const i of s.items) if (i.status === 'approving' && Date.now() - i.updatedAt > SENDING_MS) Object.assign(i, { status: 'failed', result: 'OneCrew OS stopped while this was being sent. Look whether it is there before you approve it again' });
     return s;
   }
   save(s: State): void { writeJsonAtomic(this.file, s); }
+  /** Runs a read, a change and a save while no other command or the background service can change the Inbox. */
+  alone<T>(fn: () => T): T { return withLock(`${this.file}.lock`, fn); }
   log(entry: RunLog): void { mkdirSync(this.dir, { recursive: true }); appendFileSync(join(this.dir, 'runs.jsonl'), `${JSON.stringify(entry)}\n`); }
   runs(): RunLog[] {
     const f = join(this.dir, 'runs.jsonl');
@@ -215,17 +221,21 @@ export class RoleStore {
   items(): Item[] { return this.load().items; }
   /** The one item that asks for a post's or a message's approval, opened again when the post has a new version. */
   putReview(of: 'post' | 'message', id: string, o: { role: string; title: string; text: string[] }, now: number): Item {
-    const s = this.load();
-    let it = s.items.find((i) => i[of] === id);
-    if (it) { delete it.reason; delete it.result; delete it.by; delete it.authority; Object.assign(it, { title: o.title, text: o.text, status: 'open', updatedAt: now }); }
-    else { it = { id: `I-${pad(s.next.I++)}`, kind: 'review', role: o.role, title: o.title, severity: 'medium', [of]: id, text: o.text, status: 'open', createdAt: now, updatedAt: now }; s.items.push(it); }
-    this.save(s);
-    return it;
+    return this.alone(() => {
+      const s = this.load();
+      let it = s.items.find((i) => i[of] === id);
+      if (it) { delete it.reason; delete it.result; delete it.by; delete it.authority; Object.assign(it, { title: o.title, text: o.text, status: 'open', updatedAt: now }); }
+      else { it = { id: `I-${pad(s.next.I++)}`, kind: 'review', role: o.role, title: o.title, severity: 'medium', [of]: id, text: o.text, status: 'open', createdAt: now, updatedAt: now }; s.items.push(it); }
+      this.save(s);
+      return it;
+    });
   }
   settleReview(id: string, o: Pick<Item, 'status' | 'result' | 'reason' | 'by' | 'authority'>, now: number): void {
-    const s = this.load();
-    const it = s.items.find((i) => i.id === id);
-    if (it) { Object.assign(it, o, { updatedAt: now }); this.save(s); }
+    this.alone(() => {
+      const s = this.load();
+      const it = s.items.find((i) => i.id === id);
+      if (it) { Object.assign(it, o, { updatedAt: now }); this.save(s); }
+    });
   }
 }
 
@@ -248,19 +258,19 @@ export interface RecordOptions {
   roles?: readonly string[];
   /** Where a note to each role really goes, such as up the chart past a role that is off (`notes.ts`). */
   route?: (names: readonly string[]) => string[];
-  /** The roles that watch a kind of finding: each gets the finding as a copy, whoever raised it (ADR 0014). */
+  /** The roles that watch a kind of finding: each gets the finding as a copy, whoever raised it. */
   watchers?: (kind: string) => readonly string[];
   /** The limits in force (`limitsIn`); the defaults when left out. */
   limits?: Limits;
-  /** Whether the role's briefing opens with the matters its reports raised (issue 281): for a role others report to. */
+  /** Whether the role's briefing opens with the matters its reports raised: for a role others report to. */
   rollup?: boolean;
 }
 
-/** The most matters a roll-up lists, and the longest title it shows (issue 281). */
+/** The most matters a roll-up lists, and the longest title it shows. */
 export const ROLLUP = { matters: 5, title: 120 } as const;
 
 /**
- * The matters other roles raised for `role`, as its briefing opens with them (issue 281). Worked out from the open notes
+ * The matters other roles raised for `role`, as its briefing opens with them. Worked out from the open notes
  * to the role and their findings, never from what a model wrote: one line for each subject and kind however many roles
  * raised it, most severe first, then oldest, at most five, and a count of the rest. Each line names the Inbox item a
  * person answers, which is checked against its role's owners like any other answer.
@@ -297,105 +307,109 @@ export function mattersFor(items: readonly Item[], findings: readonly Finding[],
  * as one note, and to the Inbox, a person's, when it is significant or addressed to nobody.
  */
 export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' | 'autonomy'> & Partial<Pick<Pack, 'runner' | 'reportsTo'>>, output: unknown, o: RecordOptions = {}): { log: RunLog; changed: Finding[] } {
-  const now = o.now ?? Date.now();
-  const base = { at: now, role: pack.name, trigger: o.trigger ?? 'manual', spent: o.spent ?? 0 };
-  const errors = check(output, pack, o.roles, o.limits);
-  const s = store.load();
-  if (!errors.length) {
-    const ours = (key: string, id: string): void => {
-      const it = s.items.find((i) => i.id === id);
-      if (!it || it.to !== pack.name) errors.push(`'${key}': ${id} is not a note to ${pack.name}`);
+  return store.alone(() => {
+    const now = o.now ?? Date.now();
+    const base = { at: now, role: pack.name, trigger: o.trigger ?? 'manual', spent: o.spent ?? 0 };
+    const errors = check(output, pack, o.roles, o.limits);
+    const s = store.load();
+    if (!errors.length) {
+      const ours = (key: string, id: string): void => {
+        const it = s.items.find((i) => i.id === id);
+        if (!it || it.to !== pack.name) errors.push(`'${key}': ${id} is not a note to ${pack.name}`);
+      };
+      for (const id of (output as RunOutput).read ?? []) ours('read', id);
+      for (const r of (output as RunOutput).returned ?? []) ours('returned', r.note);
+    }
+    if (errors.length) {
+      const refused = errors.some((e) => e.includes('cannot change its own'));
+      const log: RunLog = { ...base, outcome: refused ? 'refused' : 'failed', reason: errors.join('; '), findings: 0 };
+      store.log(log);
+      return { log, changed: [] };
+    }
+    const out = output as RunOutput;
+    const route = o.route ?? ((n: readonly string[]): string[] => [...n]);
+    const changed: Finding[] = [];
+    const openItem = (f: Finding, to?: string): Item | undefined => s.items.find((i) => i.findingId === f.id && i.to === to && (i.status === 'open' || i.status === 'failed'));
+    const upsert = (f: Finding, kind: ItemKind, to?: string): void => {
+      const it = openItem(f, to);
+      if (it) Object.assign(it, { kind, title: f.title, severity: f.severity, updatedAt: now, status: 'open' });
+      else s.items.push({ id: `I-${pad(s.next.I++)}`, kind, role: f.role, title: f.title, severity: f.severity, findingId: f.id, status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
     };
-    for (const id of (output as RunOutput).read ?? []) ours('read', id);
-    for (const r of (output as RunOutput).returned ?? []) ours('returned', r.note);
-  }
-  if (errors.length) {
-    const refused = errors.some((e) => e.includes('cannot change its own'));
-    const log: RunLog = { ...base, outcome: refused ? 'refused' : 'failed', reason: errors.join('; '), findings: 0 };
+    const put = (f: Finding, change: string, r: RawFinding, addressed: readonly string[]): void => {
+      const to = f.to ?? [];
+      const corroborated = s.findings.some((x) => x.role !== f.role && x.subject.trim().toLowerCase() === f.subject.trim().toLowerCase() && x.kind.trim().toLowerCase() === f.kind.trim().toLowerCase() && x.status !== 'dismissed' && x.status !== 'done');
+      // Once a person has it, it stays with them; a note never takes it back.
+      // A watcher's copy does not count as a recipient here: a matter nobody was asked to act on still reaches a person.
+      if (f.level !== 'roles' || significant(r, addressed, corroborated)) { f.level = 'person'; upsert(f, f.proposal ? 'review' : 'notify'); }
+      else f.level = 'roles';
+      for (const t of to) upsert(f, 'notify', t);
+      f.history.push({ at: now, change: to.length ? `${change}; to ${to.join(', ')}${f.level === 'person' ? ' and a person' : ''}` : change });
+      changed.push(f);
+    };
+    for (const r of out.findings) {
+      const fp = fingerprint(pack.name, r.subject, r.kind);
+      const addressed = [...new Set(route([...(r.to ?? pack.reportsTo ?? []), ...(r.cc ?? [])]))].filter((x) => x !== pack.name);
+      const to = [...new Set([...addressed, ...route(o.watchers?.(r.kind) ?? [])])].filter((x) => x !== pack.name);
+      const fields = { title: r.title.trim(), detail: (r.detail ?? '').trim(), evidence: r.evidence, severity: r.severity, confidence: r.confidence ?? 0.5, ...(r.proposal ? { proposal: r.proposal } : {}), ...(to.length ? { to } : {}), ...(r.re ? { re: r.re } : {}) };
+      const old = s.findings.find((f) => f.fingerprint === fp);
+      if (!old) {
+        const f: Finding = { id: `F-${pad(s.next.F++)}`, fingerprint: fp, role: pack.name, subject: r.subject, kind: r.kind, ...fields, status: 'new', firstSeen: now, lastSeen: now, seen: 1, history: [], level: 'roles' };
+        s.findings.push(f);
+        put(f, 'found', r, addressed);
+        continue;
+      }
+      old.lastSeen = now;
+      old.seen++;
+      const rose = rank(r.severity) > rank(old.severity);
+      if (old.status === 'dismissed' && !rose) continue;
+      if (old.status === 'done' && old.output) {
+        // Already filed: the next approval comments on that issue instead of filing again.
+        Object.assign(old, fields, { status: 'updated' });
+        put(old, rose ? `seen again, more severe (${r.severity})` : 'seen again after it was handled', r, addressed);
+        continue;
+      }
+      const what = rose ? `more severe: ${old.severity} to ${r.severity}` : old.status === 'dismissed' ? '' : old.status === 'done' ? 'came back after it was gone' : r.title.trim() !== old.title || (r.detail ?? '').trim() !== old.detail ? 'details changed' : r.proposal && r.proposal.repo !== old.proposal?.repo ? 'can be approved now' : '';
+      Object.assign(old, fields);
+      if (old.status === 'dismissed') old.status = 'updated';
+      if (what) { if (old.status !== 'accepted') old.status = 'updated'; put(old, what, r, addressed); }
+    }
+    const role = pack.name;
+    const note = (title: string, text: string[], kind: ItemKind, to?: string): void => {
+      const it = s.items.find((i) => i.role === role && i.kind === kind && !i.findingId && i.title === title && i.to === to && i.status === 'open');
+      if (it) Object.assign(it, { text, updatedAt: now });
+      else s.items.push({ id: `I-${pad(s.next.I++)}`, kind, role, title, severity: 'info', text, status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
+    };
+    // A role that reports to others briefs them, not a person; a role at the top of the chart briefs a person.
+    const briefTo = route(pack.reportsTo ?? []).filter((x) => x !== role);
+    const brief = [...(o.rollup ? mattersFor(s.items, s.findings, role, o.limits?.decisions ?? ROLLUP.matters) : []), ...(out.brief ?? [])];
+    if (brief.length) { if (briefTo.length) for (const t of briefTo) note(`${roleName(role)} briefing`, brief, 'notify', t); else note(`${roleName(role)} briefing`, brief, 'notify'); }
+    for (const q of out.questions ?? []) note(q, [q], 'question');
+    for (const id of out.read ?? []) { const it = s.items.find((i) => i.id === id)!; if (it.status === 'open') Object.assign(it, { status: 'read', updatedAt: now }); }
+    // Accept or return: a role above sends a note back down with its reason, and the sender reads it next run.
+    for (const r of out.returned ?? []) {
+      const it = s.items.find((i) => i.id === r.note)!;
+      Object.assign(it, { status: 'read', reason: `returned: ${r.reason.trim()}`, updatedAt: now });
+      s.items.push({ id: `I-${pad(s.next.I++)}`, kind: 'notify', role, to: it.role, title: `Returned by ${role}: ${it.title}`, severity: it.severity, text: [r.reason.trim()], ...(it.findingId ? { findingId: it.findingId } : {}), status: 'open', createdAt: now, updatedAt: now });
+      const f = s.findings.find((x) => x.id === it.findingId);
+      if (f) f.history.push({ at: now, change: `returned by ${role}: ${r.reason.trim()}` });
+    }
+    store.save(s);
+    const log: RunLog = { ...base, outcome: 'ok', findings: out.findings.length };
     store.log(log);
-    return { log, changed: [] };
-  }
-  const out = output as RunOutput;
-  const route = o.route ?? ((n: readonly string[]): string[] => [...n]);
-  const changed: Finding[] = [];
-  const openItem = (f: Finding, to?: string): Item | undefined => s.items.find((i) => i.findingId === f.id && i.to === to && (i.status === 'open' || i.status === 'failed'));
-  const upsert = (f: Finding, kind: ItemKind, to?: string): void => {
-    const it = openItem(f, to);
-    if (it) Object.assign(it, { kind, title: f.title, severity: f.severity, updatedAt: now, status: 'open' });
-    else s.items.push({ id: `I-${pad(s.next.I++)}`, kind, role: f.role, title: f.title, severity: f.severity, findingId: f.id, status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
-  };
-  const put = (f: Finding, change: string, r: RawFinding, addressed: readonly string[]): void => {
-    const to = f.to ?? [];
-    const corroborated = s.findings.some((x) => x.role !== f.role && x.subject.trim().toLowerCase() === f.subject.trim().toLowerCase() && x.kind.trim().toLowerCase() === f.kind.trim().toLowerCase() && x.status !== 'dismissed' && x.status !== 'done');
-    // Once a person has it, it stays with them; a note never takes it back.
-    // A watcher's copy does not count as a recipient here: a matter nobody was asked to act on still reaches a person.
-    if (f.level !== 'roles' || significant(r, addressed, corroborated)) { f.level = 'person'; upsert(f, f.proposal ? 'review' : 'notify'); }
-    else f.level = 'roles';
-    for (const t of to) upsert(f, 'notify', t);
-    f.history.push({ at: now, change: to.length ? `${change}; to ${to.join(', ')}${f.level === 'person' ? ' and a person' : ''}` : change });
-    changed.push(f);
-  };
-  for (const r of out.findings) {
-    const fp = fingerprint(pack.name, r.subject, r.kind);
-    const addressed = [...new Set(route([...(r.to ?? pack.reportsTo ?? []), ...(r.cc ?? [])]))].filter((x) => x !== pack.name);
-    const to = [...new Set([...addressed, ...route(o.watchers?.(r.kind) ?? [])])].filter((x) => x !== pack.name);
-    const fields = { title: r.title.trim(), detail: (r.detail ?? '').trim(), evidence: r.evidence, severity: r.severity, confidence: r.confidence ?? 0.5, ...(r.proposal ? { proposal: r.proposal } : {}), ...(to.length ? { to } : {}), ...(r.re ? { re: r.re } : {}) };
-    const old = s.findings.find((f) => f.fingerprint === fp);
-    if (!old) {
-      const f: Finding = { id: `F-${pad(s.next.F++)}`, fingerprint: fp, role: pack.name, subject: r.subject, kind: r.kind, ...fields, status: 'new', firstSeen: now, lastSeen: now, seen: 1, history: [], level: 'roles' };
-      s.findings.push(f);
-      put(f, 'found', r, addressed);
-      continue;
-    }
-    old.lastSeen = now;
-    old.seen++;
-    const rose = rank(r.severity) > rank(old.severity);
-    if (old.status === 'dismissed' && !rose) continue;
-    if (old.status === 'done' && old.output) {
-      // Already filed: the next approval comments on that issue instead of filing again.
-      Object.assign(old, fields, { status: 'updated' });
-      put(old, rose ? `seen again, more severe (${r.severity})` : 'seen again after it was handled', r, addressed);
-      continue;
-    }
-    const what = rose ? `more severe: ${old.severity} to ${r.severity}` : old.status === 'dismissed' ? '' : old.status === 'done' ? 'came back after it was gone' : r.title.trim() !== old.title || (r.detail ?? '').trim() !== old.detail ? 'details changed' : r.proposal && r.proposal.repo !== old.proposal?.repo ? 'can be approved now' : '';
-    Object.assign(old, fields);
-    if (old.status === 'dismissed') old.status = 'updated';
-    if (what) { if (old.status !== 'accepted') old.status = 'updated'; put(old, what, r, addressed); }
-  }
-  const role = pack.name;
-  const note = (title: string, text: string[], kind: ItemKind, to?: string): void => {
-    const it = s.items.find((i) => i.role === role && i.kind === kind && !i.findingId && i.title === title && i.to === to && i.status === 'open');
-    if (it) Object.assign(it, { text, updatedAt: now });
-    else s.items.push({ id: `I-${pad(s.next.I++)}`, kind, role, title, severity: 'info', text, status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
-  };
-  // A role that reports to others briefs them, not a person; a role at the top of the chart briefs a person.
-  const briefTo = route(pack.reportsTo ?? []).filter((x) => x !== role);
-  const brief = [...(o.rollup ? mattersFor(s.items, s.findings, role, o.limits?.decisions ?? ROLLUP.matters) : []), ...(out.brief ?? [])];
-  if (brief.length) { if (briefTo.length) for (const t of briefTo) note(`${role} briefing`, brief, 'notify', t); else note(`${role} briefing`, brief, 'notify'); }
-  for (const q of out.questions ?? []) note(q, [q], 'question');
-  for (const id of out.read ?? []) { const it = s.items.find((i) => i.id === id)!; if (it.status === 'open') Object.assign(it, { status: 'read', updatedAt: now }); }
-  // Accept or return (ADR 0014): a role above sends a note back down with its reason, and the sender reads it next run.
-  for (const r of out.returned ?? []) {
-    const it = s.items.find((i) => i.id === r.note)!;
-    Object.assign(it, { status: 'read', reason: `returned: ${r.reason.trim()}`, updatedAt: now });
-    s.items.push({ id: `I-${pad(s.next.I++)}`, kind: 'notify', role, to: it.role, title: `Returned by ${role}: ${it.title}`, severity: it.severity, text: [r.reason.trim()], ...(it.findingId ? { findingId: it.findingId } : {}), status: 'open', createdAt: now, updatedAt: now });
-    const f = s.findings.find((x) => x.id === it.findingId);
-    if (f) f.history.push({ at: now, change: `returned by ${role}: ${r.reason.trim()}` });
-  }
-  store.save(s);
-  const log: RunLog = { ...base, outcome: 'ok', findings: out.findings.length };
-  store.log(log);
-  return { log, changed };
+    return { log, changed };
+  });
 }
 
 /** Puts a note from the engine itself in the Inbox, such as a role held back by its budget; the same open note is updated, not repeated. */
 export function addNote(store: RoleStore, role: string, title: string, text: string[], now = Date.now()): Item {
-  const s = store.load();
-  let it = s.items.find((i) => i.role === role && i.kind === 'notify' && !i.findingId && !i.to && i.title === title && i.status === 'open');
-  if (it) Object.assign(it, { text, updatedAt: now });
-  else { it = { id: `I-${pad(s.next.I++)}`, kind: 'notify', role, title, severity: 'medium', text, status: 'open', createdAt: now, updatedAt: now }; s.items.push(it); }
-  store.save(s);
-  return it;
+  return store.alone(() => {
+    const s = store.load();
+    let it = s.items.find((i) => i.role === role && i.kind === 'notify' && !i.findingId && !i.to && i.title === title && i.status === 'open');
+    if (it) Object.assign(it, { text, updatedAt: now });
+    else { it = { id: `I-${pad(s.next.I++)}`, kind: 'notify', role, title, severity: 'medium', text, status: 'open', createdAt: now, updatedAt: now }; s.items.push(it); }
+    store.save(s);
+    return it;
+  });
 }
 
 /**
@@ -406,98 +420,111 @@ export function inbox(store: RoleStore, all = false, role?: string): Item[] {
   return store.items().filter((i) => i.to === role && (all || i.status === 'open' || i.status === 'failed')).sort((a, b) => rank(b.severity) - rank(a.severity) || b.updatedAt - a.updatedAt);
 }
 
-/** Hands an approved proposal to its output. Returns what the output did; throws with the reason when it cannot. */
-export type Deliver = (finding: Finding) => Promise<{ ref: string; url?: string; note: string }>;
+/** Hands an approved item to where it goes. Returns what was made there; throws with the reason when it cannot. */
+export type Deliver = (finding: Finding, item: Item) => Promise<{ ref: string; url?: string; note: string }>;
 
 /**
- * Approving a review item. The item is marked before the output is called, so a second approval of the same item (or
- * a crash half way) never writes twice; a failed delivery can be approved again.
+ * Making something of an item: what its assistant proposed, or with `as` what the person chose. The item is marked
+ * before the output is called, so a second approval of the same item (or a crash half way) never writes twice; a failed
+ * delivery can be approved again.
  */
-export async function approve(store: RoleStore, id: string, deliver: Deliver, now = Date.now(), who?: Answerer): Promise<Item> {
-  const s = store.load();
-  const it = s.items.find((i) => i.id === id);
-  if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.kind !== 'review') throw new Error(`${id} is a ${it.kind} item: there is nothing to approve (acknowledge it with inbox done ${id})`);
-  if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}: it is not sent again`);
-  const f = s.findings.find((x) => x.id === it.findingId);
-  if (!f?.proposal) throw new Error(`${id} has no proposal to send`);
-  Object.assign(it, { status: 'approving', updatedAt: now, ...answeredBy(who) });
-  store.save(s);
+export async function approve(store: RoleStore, id: string, deliver: Deliver, now = Date.now(), who?: Answerer, as?: { output: Output; of: (it: Item, f?: Finding) => Finding }): Promise<Item> {
+  const { item, f, output } = store.alone(() => {
+    const s = store.load();
+    const it = s.items.find((i) => i.id === id);
+    if (!it) throw new Error(`no Inbox item ${id}`);
+    if (it.kind !== 'review' && !as) throw new Error(`${id} is a ${it.kind} item and proposes nothing: say what to make of it, or mark it as done (inbox done ${id})`);
+    if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}: it is not sent again`);
+    const had = s.findings.find((x) => x.id === it.findingId), found = as ? as.of(it, had) : had, to = as?.output ?? had?.proposal?.output;
+    if (!found || !to) throw new Error(`${id} has no proposal to send`);
+    Object.assign(it, { status: 'approving', updatedAt: now, ...answeredBy(who) });
+    store.save(s);
+    return { item: it, f: found, output: to };
+  });
   try {
-    const r = await deliver(f);
-    const after = store.load();
-    const i2 = after.items.find((x) => x.id === id)!;
-    const f2 = after.findings.find((x) => x.id === f.id)!;
-    Object.assign(i2, { status: 'done', result: r.note, updatedAt: now });
-    Object.assign(f2, { status: 'done', output: { kind: f.proposal.output, ref: r.ref, ...(r.url ? { url: r.url } : {}) } });
-    f2.history.push({ at: now, change: `approved: ${r.note}` });
-    store.save(after);
-    return i2;
+    const r = await deliver(f, item);
+    return store.alone(() => {
+      const after = store.load();
+      const i2 = after.items.find((x) => x.id === id)!;
+      const f2 = after.findings.find((x) => x.id === f.id);
+      Object.assign(i2, { status: 'done', result: r.note, ...(r.url ? { url: r.url } : {}), updatedAt: now });
+      if (f2) {
+        Object.assign(f2, { status: 'done', output: { kind: output, ref: r.ref, ...(r.url ? { url: r.url } : {}) } });
+        f2.history.push({ at: now, change: `approved: ${r.note}` });
+      }
+      store.save(after);
+      return i2;
+    });
   } catch (e) {
-    const after = store.load();
-    const i2 = after.items.find((x) => x.id === id)!;
-    Object.assign(i2, { status: 'failed', result: (e as Error).message, updatedAt: now });
-    store.save(after);
+    store.alone(() => {
+      const after = store.load();
+      Object.assign(after.items.find((x) => x.id === id)!, { status: 'failed', result: (e as Error).message, updatedAt: now });
+      store.save(after);
+    });
     throw e;
   }
 }
 
 /** Rejecting an item: the reason is kept and the finding is dismissed, so the same fingerprint does not come back as new. */
 export function reject(store: RoleStore, id: string, reason: string, now = Date.now(), who?: Answerer): Item {
-  if (!reason.trim()) throw new Error('say why: the reason teaches the role what not to bring back');
-  const s = store.load();
-  const it = s.items.find((i) => i.id === id);
-  if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
-  Object.assign(it, { status: 'rejected', reason, updatedAt: now, ...answeredBy(who) });
-  const f = s.findings.find((x) => x.id === it.findingId);
-  if (f) {
-    f.status = 'dismissed';
-    f.history.push({ at: now, change: `dismissed: ${reason}` });
-    // Dropped by a person: the roles it went to stop working on it too.
-    for (const n of s.items) if (n.findingId === f.id && n.id !== it.id && n.to && n.status === 'open') Object.assign(n, { status: 'read', updatedAt: now });
-  }
-  store.save(s);
-  return it;
+  return store.alone(() => {
+    const s = store.load();
+    const it = s.items.find((i) => i.id === id);
+    if (!it) throw new Error(`no Inbox item ${id}`);
+    if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
+    Object.assign(it, { status: 'rejected', ...(reason.trim() ? { reason: reason.trim() } : {}), updatedAt: now, ...answeredBy(who) });
+    const f = s.findings.find((x) => x.id === it.findingId);
+    if (f) {
+      f.status = 'dismissed';
+      f.history.push({ at: now, change: reason.trim() ? `dismissed: ${reason.trim()}` : 'dismissed' });
+      // Dropped by a person: the roles it went to stop working on it too.
+      for (const n of s.items) if (n.findingId === f.id && n.id !== it.id && n.to && n.status === 'open') Object.assign(n, { status: 'read', updatedAt: now });
+    }
+    store.save(s);
+    return it;
+  });
 }
 
-/** The longest reason a person may send a note back with (issue 278). */
+/** The longest reason a person may send a note back with. */
 export const SEND_BACK_REASON = 200;
 
 /**
- * Sending a person's Inbox item back to the assistant that wrote it, with what is wrong or missing (ADR 0014, issue
- * 278). The item leaves the person's Inbox; the assistant gets a note with the reason, quoted as untrusted text in its
+ * Sending a person's Inbox item back to the assistant that wrote it, with what is wrong or missing. The item leaves the person's Inbox; the assistant gets a note with the reason, quoted as untrusted text in its
  * next prompt, and its finding comes back to the person when the assistant finds it again. Nothing else is told.
  */
 export function sendBack(store: RoleStore, id: string, reason: string, now = Date.now(), who?: Answerer): Item {
-  const why = reason.trim();
-  if (!why) throw new Error('say what is wrong or missing: the reason is what the assistant fixes');
-  if (why.length > SEND_BACK_REASON) throw new Error(`refused: 'reason' is ${why.length} characters; keep it to ${SEND_BACK_REASON}`);
-  const s = store.load();
-  const it = s.items.find((i) => i.id === id);
-  if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.to) throw new Error(`${id} is a note to ${it.to}, not a matter for a person: only a person's Inbox item is sent back`);
-  if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
-  const by = who?.by ?? 'a person';
-  Object.assign(it, { status: 'read', reason: `sent back: ${why}`, updatedAt: now, ...answeredBy(who) });
-  s.items.push({ id: `I-${pad(s.next.I++)}`, kind: 'notify', role: 'person', to: it.role, title: `Sent back by ${by}: ${it.title}`, severity: it.severity, text: [why], ...(it.findingId ? { findingId: it.findingId } : {}), status: 'open', createdAt: now, updatedAt: now, ...answeredBy(who) });
-  const f = s.findings.find((x) => x.id === it.findingId);
-  if (f) f.history.push({ at: now, change: `sent back by ${by}: ${why}` });
-  store.save(s);
-  return it;
+  return store.alone(() => {
+    const why = reason.trim();
+    if (!why) throw new Error('say what is wrong or missing: the reason is what the assistant fixes');
+    if (why.length > SEND_BACK_REASON) throw new Error(`refused: 'reason' is ${why.length} characters; keep it to ${SEND_BACK_REASON}`);
+    const s = store.load();
+    const it = s.items.find((i) => i.id === id);
+    if (!it) throw new Error(`no Inbox item ${id}`);
+    if (it.to) throw new Error(`${id} is a note to ${it.to}, not a matter for a person: only a person's Inbox item is sent back`);
+    if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
+    const by = who?.by ?? 'a person';
+    Object.assign(it, { status: 'read', reason: `sent back: ${why}`, updatedAt: now, ...answeredBy(who) });
+    s.items.push({ id: `I-${pad(s.next.I++)}`, kind: 'notify', role: 'person', to: it.role, title: `Sent back by ${by}: ${it.title}`, severity: it.severity, text: [why], ...(it.findingId ? { findingId: it.findingId } : {}), status: 'open', createdAt: now, updatedAt: now, ...answeredBy(who) });
+    const f = s.findings.find((x) => x.id === it.findingId);
+    if (f) f.history.push({ at: now, change: `sent back by ${by}: ${why}` });
+    store.save(s);
+    return it;
+  });
 }
 
 /** Acknowledging an item: the person has seen it and nothing is written. It leaves the open ones and stays in the record. */
 export function markRead(store: RoleStore, id: string, now = Date.now(), who?: Answerer): Item {
-  const s = store.load();
-  const it = s.items.find((i) => i.id === id);
-  if (!it) throw new Error(`no Inbox item ${id}`);
-  if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
-  Object.assign(it, { status: 'read', updatedAt: now, ...answeredBy(who) });
-  const f = s.findings.find((x) => x.id === it.findingId);
-  if (f && f.status !== 'done') f.status = 'accepted';
-  store.save(s);
-  return it;
+  return store.alone(() => {
+    const s = store.load();
+    const it = s.items.find((i) => i.id === id);
+    if (!it) throw new Error(`no Inbox item ${id}`);
+    if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
+    Object.assign(it, { status: 'read', updatedAt: now, ...answeredBy(who) });
+    const f = s.findings.find((x) => x.id === it.findingId);
+    if (f && f.status !== 'done') f.status = 'accepted';
+    store.save(s);
+    return it;
+  });
 }
 
 /** What a runner sends back: its findings, Inbox items and run log, for `onecrew role import` on the person's computer. */
@@ -515,44 +542,46 @@ export function exportState(store: RoleStore, runner: string): Exported {
  * worse. Runs already in the log are skipped.
  */
 export function mergeRemote(store: RoleStore, data: unknown, now = Date.now()): { findings: number; items: number; runs: number } {
-  const d = data as Partial<Exported>;
-  if (!d || d.kind !== 'onecrew-roles' || !Array.isArray(d.findings) || !Array.isArray(d.items) || !Array.isArray(d.runs)) throw new Error('this is not an export of onecrew roles (onecrew role export)');
-  const s = store.load();
-  const counted = { findings: 0, items: 0, runs: 0 };
-  const via = `from the runner ${String(d.runner ?? 'unknown')}`;
-  for (const r of d.findings) {
-    const remoteOpen = d.items.filter((i) => i.findingId === r.id && (i.status === 'open' || i.status === 'failed'));
-    let local = s.findings.find((f) => f.fingerprint === r.fingerprint);
-    if (!local) {
-      local = { ...r, id: `F-${pad(s.next.F++)}`, history: [...r.history, { at: now, change: `imported ${via}` }] };
-      delete local.output;
-      s.findings.push(local);
-      counted.findings++;
-    } else if (r.lastSeen > local.lastSeen) {
-      const rose = rank(r.severity) > rank(local.severity);
-      if (local.status === 'dismissed' && !rose) { local.lastSeen = r.lastSeen; continue; }
-      Object.assign(local, { title: r.title, detail: r.detail, evidence: r.evidence, severity: r.severity, confidence: r.confidence, lastSeen: r.lastSeen, seen: Math.max(local.seen, r.seen), ...(r.proposal ? { proposal: r.proposal } : {}) });
-      if (local.status === 'dismissed' || local.status === 'done') local.status = 'updated';
-      local.history.push({ at: now, change: `seen again ${via}` });
-      counted.findings++;
-    } else continue;
-    if (r.to) local.to = r.to;
-    if (r.level === 'person' || local.level === undefined) local.level = r.level ?? 'person';
-    // One open item per reader: a person's, and one per role the note went to.
-    for (const it of remoteOpen) {
-      if (s.items.some((i) => i.findingId === local!.id && i.to === it.to && (i.status === 'open' || i.status === 'failed'))) continue;
-      s.items.push({ id: `I-${pad(s.next.I++)}`, kind: it.kind, role: it.role, title: it.title, severity: it.severity, findingId: local.id, status: 'open', createdAt: now, updatedAt: now, ...(it.to ? { to: it.to } : {}) });
+  return store.alone(() => {
+    const d = data as Partial<Exported>;
+    if (!d || d.kind !== 'onecrew-roles' || !Array.isArray(d.findings) || !Array.isArray(d.items) || !Array.isArray(d.runs)) throw new Error('this is not an export of onecrew roles (onecrew role export)');
+    const s = store.load();
+    const counted = { findings: 0, items: 0, runs: 0 };
+    const via = `from the runner ${String(d.runner ?? 'unknown')}`;
+    for (const r of d.findings) {
+      const remoteOpen = d.items.filter((i) => i.findingId === r.id && (i.status === 'open' || i.status === 'failed'));
+      let local = s.findings.find((f) => f.fingerprint === r.fingerprint);
+      if (!local) {
+        local = { ...r, id: `F-${pad(s.next.F++)}`, history: [...r.history, { at: now, change: `imported ${via}` }] };
+        delete local.output;
+        s.findings.push(local);
+        counted.findings++;
+      } else if (r.lastSeen > local.lastSeen) {
+        const rose = rank(r.severity) > rank(local.severity);
+        if (local.status === 'dismissed' && !rose) { local.lastSeen = r.lastSeen; continue; }
+        Object.assign(local, { title: r.title, detail: r.detail, evidence: r.evidence, severity: r.severity, confidence: r.confidence, lastSeen: r.lastSeen, seen: Math.max(local.seen, r.seen), ...(r.proposal ? { proposal: r.proposal } : {}) });
+        if (local.status === 'dismissed' || local.status === 'done') local.status = 'updated';
+        local.history.push({ at: now, change: `seen again ${via}` });
+        counted.findings++;
+      } else continue;
+      if (r.to) local.to = r.to;
+      if (r.level === 'person' || local.level === undefined) local.level = r.level ?? 'person';
+      // One open item per reader: a person's, and one per role the note went to.
+      for (const it of remoteOpen) {
+        if (s.items.some((i) => i.findingId === local!.id && i.to === it.to && (i.status === 'open' || i.status === 'failed'))) continue;
+        s.items.push({ id: `I-${pad(s.next.I++)}`, kind: it.kind, role: it.role, title: it.title, severity: it.severity, findingId: local.id, status: 'open', createdAt: now, updatedAt: now, ...(it.to ? { to: it.to } : {}) });
+        counted.items++;
+      }
+    }
+    // Briefings and questions: one per role, title and time.
+    for (const it of d.items.filter((i) => !i.findingId && i.status === 'open')) {
+      if (s.items.some((x) => !x.findingId && x.role === it.role && x.title === it.title && x.createdAt === it.createdAt)) continue;
+      s.items.push({ ...it, id: `I-${pad(s.next.I++)}` });
       counted.items++;
     }
-  }
-  // Briefings and questions: one per role, title and time.
-  for (const it of d.items.filter((i) => !i.findingId && i.status === 'open')) {
-    if (s.items.some((x) => !x.findingId && x.role === it.role && x.title === it.title && x.createdAt === it.createdAt)) continue;
-    s.items.push({ ...it, id: `I-${pad(s.next.I++)}` });
-    counted.items++;
-  }
-  store.save(s);
-  const seen = new Set(store.runs().map((r) => `${r.at}|${r.role}|${r.trigger}`));
-  for (const r of d.runs) if (!seen.has(`${r.at}|${r.role}|${r.trigger}`)) { store.log(r); counted.runs++; }
-  return counted;
+    store.save(s);
+    const seen = new Set(store.runs().map((r) => `${r.at}|${r.role}|${r.trigger}`));
+    for (const r of d.runs) if (!seen.has(`${r.at}|${r.role}|${r.trigger}`)) { store.log(r); counted.runs++; }
+    return counted;
+  });
 }

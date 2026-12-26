@@ -33,7 +33,7 @@ Setup recommends one for each part: nothing exists, generate; everything exists,
 - onecrew **never overwrites a file it did not write**, and never one you edited since it wrote it. Those are reported as "kept as yours".
 - Existing hooks in `.claude/settings.json` are kept. onecrew adds its own beside them and only ever replaces entries it added earlier.
 - If the pre-commit framework, husky, or a custom `core.hooksPath` manages your git hooks, onecrew writes its hooks to `.githooks/` but does **not** activate them. It tells you the one line to call from your tool instead.
-- Your `.todo/` folder is safe: onecrew writes `queue.json`, `journal.jsonl`, `next.md`, `handoff.md` and `items/`, and never your `README.md` or other files there. If you would rather keep it separate, choose another folder in setup.
+- Your `.todo/` folder is safe: onecrew writes `queue.json`, `journal.jsonl`, `next.md`, `handoff.md`, `items/` and a `.gitattributes`, and never your `README.md` or other files there. If you would rather keep it separate, choose another folder in setup.
 
 ## Reinstalling over an earlier onecrew install
 

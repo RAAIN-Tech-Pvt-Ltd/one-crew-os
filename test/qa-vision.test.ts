@@ -1,4 +1,4 @@
-/** Screens that are drawn have no elements to list; they are tested from their pictures, and the record says so (#404). */
+/** Screens that are drawn have no elements to list; they are tested from their pictures, and the record says so. */
 import assert from 'node:assert/strict';
 import { inflateSync } from 'node:zlib';
 import { after, test } from 'node:test';

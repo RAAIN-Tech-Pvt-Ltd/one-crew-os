@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import { snapshot } from '../company/people.ts';
 import { build } from '../knowledge/index.ts';
 import { originRepo, type Corpus } from '../knowledge/scope.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { git } from './company-git.ts';
 
 export interface HostRepo { repo: string; at?: number; problem?: string }
 const file = (home: string): string => join(home, 'host', 'repos.json');
 const folder = (home: string, repo: string): string => join(home, 'host', 'repos', repo.toLowerCase().replace('/', '__'));
 
-export const hostRepos = (home: string): HostRepo[] => readJson<HostRepo[]>(file(home), []);
+export const hostRepos = (home: string): HostRepo[] => readRecord<HostRepo[]>(file(home), []);
 const save = (home: string, all: HostRepo[]): void => writeJsonAtomic(file(home), all, 0o600);
 export const repoCopies = (home: string): Corpus[] => hostRepos(home).map((r) => ({ root: folder(home, r.repo), label: r.repo, repo: r.repo })).filter((c) => existsSync(join(c.root, '.git')));
 
@@ -44,7 +44,7 @@ export function removeHostRepo(home: string, repo: string): void {
 /** Repositories an owner took off this server: they are not copied again by themselves. */
 const outFile = (home: string): string => join(home, 'host', 'repos-left-out.json');
 function leftOut(home: string, repo: string, out: boolean): void {
-  const rest = readJson<string[]>(outFile(home), []).filter((r) => r !== repo.toLowerCase());
+  const rest = readRecord<string[]>(outFile(home), []).filter((r) => r !== repo.toLowerCase());
   writeJsonAtomic(outFile(home), out ? [...rest, repo.toLowerCase()] : rest, 0o600);
 }
 
@@ -54,7 +54,7 @@ const room = (home: string): boolean => { const d = statfsSync(home); return d.b
 
 /** The company's repositories that have no copy yet: all the server's GitHub sign-in may read, but for those an owner took off. */
 export function missingRepos(root: string, home: string): string[] {
-  const out = new Set([...readJson<string[]>(outFile(home), []), ...repoCopies(home).map((c) => c.repo!.toLowerCase()), originRepo(root)?.toLowerCase()]);
+  const out = new Set([...readRecord<string[]>(outFile(home), []), ...repoCopies(home).map((c) => c.repo!.toLowerCase()), originRepo(root)?.toLowerCase()]);
   return (snapshot(root)?.repos ?? []).filter((r) => r.kb <= LARGEST_KB && !out.has(r.repo.toLowerCase())).map((r) => r.repo);
 }
 

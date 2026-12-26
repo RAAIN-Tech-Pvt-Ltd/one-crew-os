@@ -1,5 +1,5 @@
 /**
- * Pictures of approved posts, for platforms that fetch a picture from a public address instead of taking it (issue 390).
+ * Pictures of approved posts, for platforms that fetch a picture from a public address instead of taking it.
  * The address holds a random token, answers for at most an hour, and is closed as soon as the platform has the picture.
  * Only what is in the picture itself is served: no name, no post and no company.
  */

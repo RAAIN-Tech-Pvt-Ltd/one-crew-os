@@ -1,5 +1,5 @@
 /**
- * The first look at feedback in the public repository, by rule and without a model (issue 115): what carries a secret,
+ * The first look at feedback in the public repository, by rule and without a model: what carries a secret,
  * what looks like spam, and what says the same as an open issue. It only labels and comments. Closing an issue, or
  * deciding that two really are one, stays with a person.
  */

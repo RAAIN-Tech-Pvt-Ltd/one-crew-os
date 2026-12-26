@@ -1,4 +1,4 @@
-/** Web cases on a real browser: right verdicts, evidence that can be checked, and no way off the app (#396). */
+/** Web cases on a real browser: right verdicts, evidence that can be checked, and no way off the app. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';

@@ -1,5 +1,5 @@
 /**
- * How many people a post reached (issue 393): what each platform counts for a post, read once a day for 30 days and kept
+ * How many people a post reached: what each platform counts for a post, read once a day for 30 days and kept
  * with the post, so that a plan's next posts can follow what worked. The counts are the platform's own and mean what it
  * says they mean; a platform that gives none leaves them out, never as zero.
  */

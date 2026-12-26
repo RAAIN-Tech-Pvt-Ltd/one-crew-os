@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { delimiter, extname, join } from 'node:path';
-import { changedFiles, findSecrets, git, runChecks } from '../standards/checks.ts';
+import { changedFiles, findSecrets, git, paths, runChecks } from '../standards/checks.ts';
 import type { RunReport } from '../standards/checks.ts';
 import { PACKS, defaultOptions } from '../standards/options.ts';
 import type { StandardsOptions } from '../standards/options.ts';
@@ -13,7 +13,7 @@ import { onecrewHooks, missingHooks, standardsStatus } from '../standards/instal
 import { renderTemplates } from '../standards/templates.ts';
 import { checkDiscovery } from '../standards/discovery.ts';
 import { clean } from '../work/model.ts';
-import { lastChecks, recordCheck, repoFacts, sessionBrief, storeFor, writeHandoff } from '../work/brief.ts';
+import { lastChecks, recordCheck, repoFacts, sessionBrief, storeFor, theirs, writeHandoff } from '../work/brief.ts';
 import { isQuiet } from '../work/store.ts';
 import type { Report, Row } from './report.ts';
 import { tryRun } from './report.ts';
@@ -24,12 +24,14 @@ export interface ToolCtx {
   session: string;
   agent: string;
   now?: number;
+  /** The projects the kit's files were written for, as the installer names them. */
+  projects?: { name: string; dir: string }[];
 }
 
 const opts = (c: ToolCtx): StandardsOptions => c.o ?? defaultOptions('project');
 
 function tracked(root: string): string[] {
-  const out = git(root, ['ls-files']).split(/\r?\n/).filter(Boolean);
+  const out = paths(root, ['ls-files']);
   if (out.length) return out;
   const files: string[] = [];
   const walk = (dir: string) => {
@@ -78,7 +80,8 @@ export async function pause(c: ToolCtx, input: PauseInput): Promise<Report> {
   rows.push({ level: 'info', label: 'measured', detail: `branch ${h.facts.branch} at ${h.facts.head}; ${h.facts.dirty.length} uncommitted; last checks ${h.facts.lastChecks}` });
   if (!input.summary) rows.push({ level: 'warn', label: 'no summary', detail: 'the next session gets the measured facts only', fix: 'onecrew pause --summary "<what you did and found>"' });
   if (!(input.next?.length)) rows.push({ level: 'warn', label: 'no next step', detail: 'say what to do next', fix: 'onecrew pause --next "<next step>"' });
-  if (h.facts.dirty.length) rows.push({ level: 'warn', label: `${h.facts.dirty.length} uncommitted file(s)`, detail: h.facts.dirty.slice(0, 5).join(', '), fix: 'commit or say in the summary why they are left' });
+  const left = theirs(h.facts.dirty, o.workDir);
+  if (left.length) rows.push({ level: 'warn', label: `${left.length} uncommitted file(s)`, detail: left.slice(0, 5).join(', '), fix: 'commit or say in the summary why they are left' });
   const q = store.exists() ? store.load() : null;
   const mine = q ? Object.values(q.items).find((i) => i.claim?.session === c.session) : undefined;
   rows.push(mine
@@ -100,7 +103,7 @@ function briefArrives(root: string, o: StandardsOptions): Row {
   const found = script
     ? existsSync(join(root, script))
     : (process.env.PATH ?? process.env.Path ?? '').split(delimiter).some((dir) => dir && names.some((n) => existsSync(join(dir, n))));
-  if (!found) return { level: 'warn', label: 'a new session would not receive its brief', detail: `'${o.onecrewCommand}' cannot be found here, so the session-start hook does nothing`, fix: 'install onecrew so the command is on PATH (npm link in its folder), then open a new terminal' };
+  if (!found) return { level: 'warn', label: 'a new session would not receive its brief', detail: `'${o.onecrewCommand}' cannot be found here, so the session-start hook does nothing`, fix: 'put the command on your PATH (npm link in the OneCrew OS folder), then open a new terminal' };
   try {
     const brief = sessionBrief(root, o, { maxChars: 3500, forHook: true });
     return brief.includes('session brief')
@@ -115,7 +118,7 @@ export function governance(c: ToolCtx): Report {
   const rows: Row[] = [];
   if (!c.o) return { title: 'governance', rows: [{ level: 'skip', label: 'standards kit', detail: 'not installed', fix: 'onecrew setup, or onecrew standards install' }] };
   const o = c.o;
-  const { rows: files, lock } = standardsStatus(c.root, o);
+  const { rows: files, lock } = standardsStatus(c.root, o, c.projects);
   if (!lock) rows.push({ level: 'fail', label: 'lock file', detail: 'missing', fix: 'onecrew standards install' });
   const missing = files.filter((f) => f.state === 'missing');
   const modified = files.filter((f) => f.state === 'modified');

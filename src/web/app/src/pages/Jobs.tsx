@@ -1,18 +1,20 @@
 // What works by itself: the jobs on a schedule, and every run of a coding agent with what it did.
+import { Unticked } from '../components/Unticked.tsx';
+import { cadence, onDay, sentence } from '../words.ts';
 import { useEffect, useState } from 'react';
 import { Activity, CalendarClock, CircleCheck, CircleX, Clock, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { act, useApi, when } from '../api.ts';
 import { Badge, type Tone } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardHeader, CardTitle } from '../components/ui/card.tsx';
-import { EmptyState, Loader, Notice, PageHeader, perform } from '../components/app.tsx';
+import { EmptyState, Loader, PageHeader, perform } from '../components/app.tsx';
 import { FormAction, type Values } from '../components/forms.tsx';
 import { agentFields, placeFields, ResultPlaces, type AgentAccount, type Models, type MySettings } from '../components/choices.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
 import { Listed } from '../components/list.tsx';
 import { navigate, setQuery, useLocation } from '../router.ts';
 
-interface Job { id: string; kind: string; what: string; where: string; delivers: string; state: string; status: string; next: string; paused: boolean }
+interface Job { id: string; kind: string; what: string; where: string; delivers: string; state: string; status: string; next: string; at: string; nextAt?: number; paused: boolean; /** In the last 30 days. */ spent?: { runs: number; usd: number } }
 interface JobRun { job: string; at: number; ms: number; outcome: string; said: string[] }
 interface Data { repository: boolean; ticking: boolean; jobs: Job[]; runs: JobRun[]; checks: { value: string; label: string }[]; modes: { value: string; label: string }[]; accounts?: AgentAccount[]; models?: Models }
 
@@ -46,11 +48,11 @@ export function JobsPage() {
       <PageHeader icon={CalendarClock} title="Scheduled jobs" description="What runs by itself: a coding agent's task, a check, or the tests of your pull requests." {...(data.data?.jobs.length ? { actions: <AddJob d={data.data} s={s} onDone={reload} /> } : {})} />
       <Loader loaded={data}>{(d) => (
         <div className="grid gap-6">
-          {!d.ticking ? <Notice><span className="mb-2 block">This computer does not run scheduled jobs yet, so nothing starts by itself.</span><FormAction action="schedule-install" confirm label="Let this computer run them" size="sm" icon={Play} title="Run scheduled jobs on this computer?" submit="Turn it on" description="It adds an entry to this computer's own scheduler that looks for due jobs every 15 minutes, also when OneCrew is closed. onecrew schedule uninstall removes it." fields={[]} onDone={reload} /></Notice> : null}
+          {!d.ticking ? <Unticked onDone={reload} /> : null}
           <PageTabs label="Jobs and what they did" tabs={[
             { id: 'jobs', label: 'Jobs', content: () => <Card className="overflow-hidden">{d.jobs.length ? <Listed items={d.jobs} text={(j) => `${j.id} ${j.what} ${j.where} ${j.status}`} label="jobs" filter={{ label: 'State', of: (j) => jobState(j.state).text }}>{(shown) => <ul aria-label="Jobs" className="divide-y">{shown.map((j) => (
             <li key={j.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
-              <div className="min-w-0 flex-1"><p className="break-words font-medium">{j.id}</p><p className="break-words text-sm text-muted-foreground">{j.what}, {j.delivers}, on {j.where}</p><p className="text-xs text-muted-foreground">{j.status} · next: {j.next}</p></div>
+              <div className="min-w-0 flex-1"><p className="break-words font-medium">{j.id}</p><p className="break-words text-sm text-muted-foreground">{sentence(j.what)}. {cadence(j.at)}{j.delivers ? `, ${j.delivers}` : ''}. Runs on {j.where}.</p><p className="text-xs text-muted-foreground">{sentence(j.status)}{j.nextAt ? ` · next ${onDay(j.nextAt)}` : ''}{j.spent ? ` · ${j.spent.runs} ${j.spent.runs === 1 ? 'run' : 'runs'} in 30 days${j.spent.usd ? `, $${j.spent.usd.toFixed(2)}` : ''}` : ''}</p></div>
               <Badge variant={jobState(j.paused ? 'paused' : j.state).tone}>{jobState(j.paused ? 'paused' : j.state).text}</Badge>
               <div className="flex flex-wrap gap-1.5">
                 {j.state !== 'running' ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('schedule-run', { id: j.id }), reload)}><Play />Run now</Button> : null}

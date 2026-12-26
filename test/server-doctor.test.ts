@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { workspacePaths } from '../src/core/paths.ts';
 import { githubLogin, personReport, secretFiles, serverAccounts, serverDoctorCommand } from '../src/core/server-doctor.ts';
 
-// Two people on one server (#267): Ann has signed in to gh and Claude Code and has a workspace; Ben has signed in to
+// Two people on one server: Ann has signed in to gh and Claude Code and has a workspace; Ben has signed in to
 // Codex only, has no gh login, and his data root is open to others. Each home is a folder in a scratch directory, and
 // who owns what is stood in for, so the test does not need two real accounts.
 const TOKEN = ['gho', 'NeverReadIntoTheReport0000000000000'].join('_');

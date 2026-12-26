@@ -12,7 +12,7 @@ Everything in onecrew is free: for one person or a company, on as many machines 
 | **Session continuity** | the work map, issue import, next, resume, pause and handoffs |
 | **Verified delivery** | gates, a guard against weakened tests, a tamper-evident evidence ledger, a second agent's review, and approval bound to the exact change |
 | **Testing** | your own tests by tier, only the ones a change reaches, flaky test history, a coverage floor |
-| **Coding agents** | Claude Code, Codex, Gemini and others on your own accounts, several at once in separate worktrees, or the same task side by side |
+| **Coding agents** | Claude Code, Codex, Gemini and others on your own accounts, several at once in separate worktrees, or the same task side by side. A company server runs Claude Code and Codex |
 | **Cost** | usage by agent, model and project, with spending limits that stop a run |
 | **Git and GitHub** | all of it |
 | **Company OS** | people, access, decisions, hours, leave, roles that work in the background, the hub and the Drive |
@@ -20,9 +20,9 @@ Everything in onecrew is free: for one person or a company, on as many machines 
 | **Company chat** | questions about the company, its records and its code, answered from what the person asking may read |
 | **Release pipeline** | a version from development to test, staging and production, with checks, bugs filed, and a go or no-go at each step |
 | **Founder tools** | finance model, data room readiness, investor and launch packs, playbooks, business files and brand assets |
-| **Reports** | what was done and proven, as a page or a PDF, or a link that expires |
+| **Reports** | what was done and proven, as a page or a PDF |
 | **Integrations** | Linear and Jira issues in; evidence out to pull requests and Slack |
-| **Sync** | your work state and settings on every machine, encrypted |
+| **Sync** | your settings, accounts without their secrets, usage and history on your other computers, encrypted, through a folder they all reach. The work map travels with git |
 | **Toolbox** | audit, review, dependencies, health, scheduled checks and your own tools |
 
 

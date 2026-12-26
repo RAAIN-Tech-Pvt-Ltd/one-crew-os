@@ -12,7 +12,8 @@ import { TRUSTED_LICENSE_KEYS, TRUSTED_MODULE_KEYS, modulesHome } from './keys.t
 import { LicenseManager } from './license-store.ts';
 import { loadModules } from './loader.ts';
 import { addPackage, describePackage, inspectPackage, keygen, outsideHome, outsideKeyring, publishers, readPublisher, removePackage, signPackage, trust, untrust } from './outside.ts';
-import { PlatformClient, installPackage, platformUrl } from './platform-client.ts';
+import { PlatformClient, installPackage } from './platform-client.ts';
+import { platformUrl } from './platform-address.ts';
 import type { Keyring } from './sign.ts';
 
 export const MODULE_VERBS = new Set(['login', 'license', 'modules']);

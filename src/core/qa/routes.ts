@@ -1,5 +1,5 @@
 /**
- * The pages and screens a part of an application has, read from its own files (issue 394): file-based routers, routers
+ * The pages and screens a part of an application has, read from its own files: file-based routers, routers
  * written in code, a sitemap, and the navigation of an Android or iOS app. It reads declarations and runs nothing, so a
  * route built at run time is not found.
  */

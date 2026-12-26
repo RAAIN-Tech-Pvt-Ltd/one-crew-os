@@ -1,5 +1,5 @@
 /**
- * Role and automation changes made away from the computer (#261, route A, stage 4). On the phone a person switches a role
+ * Role and automation changes made away from the computer (route A, stage 4). On the phone a person switches a role
  * on or off, pauses or resumes a scheduled job, or moves it to another time. The hub keeps the change as pending, with
  * what the phone saw, for that person alone. The person's computer fetches it when it next reports and makes it through
  * the same calls `onecrew role on|off` and `onecrew schedule pause|resume|edit --at` make, only if the role or job still
@@ -11,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { roleRows, switchRole, type Where } from '../roles/service.ts';
 import { readSchedule, writeSchedule } from '../schedule/run.ts';
 import { parseCadence, type Job } from '../schedule/schedule.ts';
@@ -47,7 +47,7 @@ export const jobSeen = (j: { at: string; paused?: boolean }): string => `${j.at}
 
 interface Store { version: 1; changes: Change[] }
 const fileFor = (home: string, employee: string): string => join(home, 'hub', 'changes', `${employee}.json`);
-const read = (home: string, employee: string): Store => ({ version: 1, changes: readJson<Partial<Store>>(fileFor(home, employee), {}).changes ?? [] });
+const read = (home: string, employee: string): Store => ({ version: 1, changes: readRecord<Partial<Store>>(fileFor(home, employee), {}).changes ?? [] });
 const write = (home: string, employee: string, s: Store): void => { s.changes = s.changes.slice(-KEEP); writeJsonAtomic(fileFor(home, employee), s, 0o600); };
 
 /**

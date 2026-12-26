@@ -16,6 +16,7 @@ import { hiringApprovals, setHiringApprovals } from './decisions.ts';
 import { hasRegistry, deciding } from './people.ts';
 import { setSignInRequired, SIGN_IN_OWNERS, signInRequired } from './signin-rule.ts';
 import { companyRecord } from './home.ts';
+import { CONFIRM, sessionRule, setSessionRule, STAY } from '../hub/session-rule.ts';
 import { agentWorkKept, keepAgentWork } from '../runs/team.ts';
 
 export interface CompanySetting {
@@ -47,6 +48,8 @@ export function companySettings(root: string): CompanySetting[] {
     { key: 'objectives', group: 'Company', label: 'What the company works toward', about: 'One objective to a line. The CPO and CEO assistants measure the work against them.', kind: 'lines', value: (s.objectives ?? []).join('\n'), placeholder: 'Ten paying customers by March' },
     { key: 'sign-in', group: 'People', label: 'Who somebody is', about: 'Whether a command that names a person needs that person\'s GitHub sign-in.', kind: 'choice', value: signInRequired(root) ? 'required' : 'optional', options: [{ value: 'required', label: 'Proven by their GitHub sign-in' }, { value: 'optional', label: 'Taken from what is typed' }] },
     { key: 'hiring', group: 'People', label: 'Adding a person needs', about: 'Each one is recorded either way.', kind: 'choice', value: String(hiringApprovals(root)), options: [{ value: '1', label: 'Any one company owner' }, { value: '2', label: 'Two people: one proposes, another approves' }] },
+    { key: 'stay-signed-in', group: 'People', label: 'Staying signed in to the server', about: 'After this a person signs in with GitHub again. Someone who leaves is signed out at once, whatever is chosen.', kind: 'choice', value: sessionRule(root).stay, options: Object.entries(STAY).map(([value, o]) => ({ value, label: o.label })) },
+    { key: 'terminal-sign-in', group: 'People', label: 'Opening the server\'s terminal', about: 'It can run anything on the server, so owners and system administrators confirm who they are when the sign-in is older.', kind: 'choice', value: sessionRule(root).terminal, options: Object.entries(CONFIRM).map(([value, o]) => ({ value, label: o.label })) },
     { key: 'agent-work', group: 'People', label: 'Record of agent work', about: 'One line for each finished run of a coding agent, in the company\'s records: who, which agent and repository, how long, how the checks went, the cost and the commits. Never what was said.', kind: 'choice', value: agentWorkKept(root) ? 'kept' : 'off', options: [{ value: 'off', label: 'Not kept' }, { value: 'kept', label: 'Kept for the company' }] },
     { key: 'repositories', group: 'Assistants', label: 'Repositories they read', about: 'owner/name, one to a line. The first is where they propose issues.', kind: 'lines', value: (s.repositories ?? []).join('\n'), placeholder: 'your-org/your-app' },
     ...(s.finance ? [{ key: 'month-budget', group: 'Assistants' as const, label: 'The company\'s monthly budget', about: `The CFO assistant compares ${s.finance.file} with it.`, kind: 'amount' as const, value: String(s.finance.monthBudget) }] : []),
@@ -74,6 +77,8 @@ export function setCompanySetting(root: string, key: string, value: string, as: 
   if (key === 'objectives') setObjectives(root, linesOf(value));
   if (key === 'sign-in') setSignInRequired(root, value === 'required', 'me', api);
   if (key === 'hiring') { if (!as) throw new Error('refused: say who you are with --as <your id>'); setHiringApprovals(root, value === '1' ? 1 : 2, as); }
+  if (key === 'stay-signed-in') setSessionRule(root, { stay: value });
+  if (key === 'terminal-sign-in') setSessionRule(root, { terminal: value });
   if (key === 'agent-work') keepAgentWork(root, value === 'kept', as);
   if (key === 'repositories') setRepositories(root, linesOf(value));
   if (key === 'month-budget') { const n = Number(value); if (!(n > 0)) throw new Error('the monthly budget is an amount above 0'); roles({ finance: { ...readSettings(root).finance!, monthBudget: n } }); }

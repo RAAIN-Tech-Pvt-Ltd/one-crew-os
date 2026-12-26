@@ -1,5 +1,5 @@
 /**
- * Whether a service answers (ADR 0007). It is asked, never inferred from its process: one nobody asked is `unknown`.
+ * Whether a service answers. It is asked, never inferred from its process: one nobody asked is `unknown`.
  * A service with an address is asked over HTTP; one with a port alone, such as a database, is only connected to.
  */
 import { connect } from 'node:net';

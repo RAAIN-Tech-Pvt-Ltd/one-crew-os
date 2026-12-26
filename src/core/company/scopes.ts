@@ -1,5 +1,5 @@
 /**
- * The scope tree: company, departments, products and projects (ADR 0012). Stored in the company repository at
+ * The scope tree: company, departments, products and projects. Stored in the company repository at
  * `.onecrew/company/scopes.json`. With no file there is one implicit project, the workspace, so a single-repository setup
  * sees no levels it does not use. Policy inherits downward and a narrower level may only tighten it: a lower spend limit,
  * or an `allow` switched off. Import (scopes-import.ts) proposes what the company
@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { readJson, readRecord, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { workspacePaths } from '../paths.ts';
 import { companyRecord } from './home.ts';
 
@@ -17,7 +17,7 @@ export type Kind = (typeof KINDS)[number];
 /** `company`, or `<kind>:<id>`. */
 export type Scope = string;
 /**
- * The most a person may hold on the repositories in a scope, whatever GitHub grants (ADR 0013, decision 3). Keyed by `*`
+ * The most a person may hold on the repositories in a scope, whatever GitHub grants. Keyed by `*`
  * (everyone), an authority profile, or `outside` (people whose department is not the scope's department). `none` means
  * no access at all. The lowest that applies wins.
  */
@@ -245,7 +245,7 @@ const currentFile = (root: string, home?: string): string => join(workspacePaths
 
 /** The scope this person is looking at here; this workspace's own project until they switch. Per person and computer. */
 export function currentScope(root: string, home?: string): string {
-  const saved = readJson<{ scope?: string } | null>(currentFile(root, home), null)?.scope;
+  const saved = readRecord<{ scope?: string } | null>(currentFile(root, home), null)?.scope;
   if (saved && scopeChoices(root).includes(saved)) return saved;
   return workspaceScopes(root)[0]!;
 }
@@ -260,7 +260,7 @@ export function setCurrentScope(root: string, scope: string, home?: string): str
 
 /**
  * Whether this workspace's own records belong to the current scope, and if not, the sentence that says why the views
- * are empty. Records of other workspaces reach a wider scope only through the hub (#256, read by hub/wide.ts).
+ * are empty. Records of other workspaces reach a wider scope only through the hub (read by hub/wide.ts).
  */
 export function scopeView(root: string, home?: string): { scope: string; here: boolean; note?: string } {
   const scope = currentScope(root, home);

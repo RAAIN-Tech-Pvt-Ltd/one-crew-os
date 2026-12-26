@@ -1,5 +1,5 @@
 /**
- * Answering from a channel (issue 260): a reply on a GitHub issue that a message opened answers its Inbox item, as
+ * Answering from a channel: a reply on a GitHub issue that a message opened answers its Inbox item, as
  * `onecrew inbox` would. Who replied is the GitHub account's numeric id, which GitHub vouches for; it counts only when
  * the company's employee registry maps that id to an active employee, and the role's owner check then applies as in the
  * terminal. With no registry nobody can be verified, so no reply is taken. Each reply gets one answer on the issue saying

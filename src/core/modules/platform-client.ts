@@ -10,23 +10,6 @@ import { MANIFEST, SIGNATURE, verifyPackage } from './loader.ts';
 import type { ModuleManifest } from './contract.ts';
 import type { Keyring } from './sign.ts';
 
-/** Set by a release build. Empty means no platform is configured; ONECREW_PLATFORM_URL overrides it. */
-export const PLATFORM_URL = '';
-
-export function platformUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const raw = env.ONECREW_PLATFORM_URL || PLATFORM_URL;
-  if (!raw) return null;
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new Error(`ONECREW_PLATFORM_URL is not a URL: ${raw}`);
-  }
-  const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) throw new Error('the platform must be reached over https');
-  return u.origin;
-}
-
 export interface DeviceLoginStart {
   device_code: string;
   user_code: string;
@@ -74,7 +57,12 @@ export class PlatformClient implements LicenseSource {
     const deadline = Date.now() + start.expires_in * 1000;
     while (Date.now() < deadline) {
       await sleep(interval);
-      const r = await this.call('/v1/device/token', { body: { device_code: start.device_code } });
+      // The person may already be approving it in the browser: a lost connection or a busy platform is no reason to stop asking.
+      const r = await this.call('/v1/device/token', { body: { device_code: start.device_code } }).catch(() => null);
+      if (!r || r.status === 429 || r.status >= 500) {
+        interval = Math.min(interval + 5000, 30_000);
+        continue;
+      }
       if (r.status === 200) return r.body as { token: string; secret: string };
       const err = r.body?.error;
       if (err === 'authorization_pending') continue;

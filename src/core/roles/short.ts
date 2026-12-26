@@ -1,5 +1,5 @@
 /**
- * Keeping what a role writes short (ADR 0014, issue 272). An agent's output is held to `LIMITS` by `check`; the
+ * Keeping what a role writes short. An agent's output is held to `LIMITS` by `check`; the
  * engine's own readers are written to the same limits here. Nothing is cut silently: a shortened list says how many
  * lines it left out and where the whole text is.
  */

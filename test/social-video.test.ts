@@ -1,4 +1,4 @@
-/** Publishing videos to YouTube and TikTok: an upload goes on from where it broke, and a private post is said to be one (#391). */
+/** Publishing videos to YouTube and TikTok: an upload goes on from where it broke, and a private post is said to be one. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';

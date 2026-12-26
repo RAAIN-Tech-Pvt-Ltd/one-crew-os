@@ -1,4 +1,4 @@
-/** The macOS Keychain, for real: this runs only on a Mac, in CI (#220). */
+/** The macOS Keychain, for real: this runs only on a Mac, in CI. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';

@@ -1,5 +1,5 @@
 /**
- * Who may open what in the company Drive through OneCrew (issue 171). Two things must both agree: the layout's rule for
+ * Who may open what in the company Drive through OneCrew. Two things must both agree: the layout's rule for
  * the folder (from the person's department and authority in the employee registry), and the Drive's own sharing of the
  * file, read fresh at every check. A file the Drive shares only with certain people stays closed to everyone else, even
  * inside a folder the layout opens. Nothing is cached between checks, so a change on the Drive side counts at once.

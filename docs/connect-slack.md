@@ -27,7 +27,7 @@ Then, in Slack, invite the app to each private channel it should reach: type `/i
 | see people's names | knowing who wrote a message |
 | send messages | messages from onecrew |
 
-It cannot read direct messages between people. In onecrew a person sees only the channels they are in on Slack.
+It cannot read direct messages between people, and the chat does not search Slack yet. In onecrew a person sees only the channels they are in on Slack.
 
 ## Say who each person is
 

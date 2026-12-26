@@ -1,6 +1,6 @@
 /**
  * One worked example for each command that takes something after its name, shown on the Help screen under the
- * command (issue 36). A command with nothing after its name is its own example. "web" stands for any project.
+ * command. A command with nothing after its name is its own example. "web" stands for any project.
  * test/help-examples.test.ts checks that every such command has one and that each starts with its own name.
  */
 export const EXAMPLES: Readonly<Record<string, string>> = {
@@ -28,7 +28,6 @@ export const EXAMPLES: Readonly<Record<string, string>> = {
   sh: 'sh npm install',
   shell: 'shell web',
   copy: 'copy web 20',
-  browse: 'browse web /admin',
   rename: 'rename web shop',
   folder: 'folder web',
   editor: 'editor web code',

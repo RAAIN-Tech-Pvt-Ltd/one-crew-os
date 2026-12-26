@@ -1,5 +1,5 @@
 /**
- * The deck as a terminal sees it (#34): the real program in a real pseudo-terminal, its output read by a terminal
+ * The deck as a terminal sees it: the real program in a real pseudo-terminal, its output read by a terminal
  * emulator, and what a terminal sends for a click, the wheel, a drag and a resize typed back byte by byte. What a person
  * still has to look at in each terminal is in .docs/terminal-matrix.md.
  */
@@ -61,6 +61,9 @@ test('a click, the wheel, a drag, a resize and leaving work through a real termi
     await until('the wheel moves the page', () => rows().join('\n') !== top);
     assert.doesNotMatch(rows().join('\n'), /\[<|65;60;15/, 'a mouse report is never typed into the input');
 
+    // The page moves once for each turn of the wheel, so the word to drag over is chosen when it stands still.
+    let seen = '', since = Date.now();
+    await until('the page stands still', () => { const now = rows().join('\n'); if (now !== seen) { seen = now; since = Date.now(); } return Date.now() - since > 500; });
     const before = raw.length, y = rows().findIndex((r, i) => i > 4 && /\w{4,} \w{3,}/.test(r.slice(30))) + 1;
     const line = rows()[y - 1]!, from = 30 + line.slice(30).search(/\w{4,}/) + 1, wanted = line.slice(from - 1, from + 7).trimEnd();
     pty.write(sgr(0, from, y)); pty.write(sgr(32, from + 4, y)); pty.write(sgr(32, from + 7, y)); pty.write(sgr(0, from + 7, y, true));

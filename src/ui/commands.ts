@@ -11,7 +11,7 @@ import { CONFIG_KEYS } from '../core/workspace.ts';
 import { services } from './project-side.ts';
 import { discoverServices } from '../core/services/discover.ts';
 import { linesOf, splitTarget } from '../core/services/streams.ts';
-import { shutdownDaemon, type Client } from '../core/daemon/client.ts';
+import { Client } from '../core/daemon/client.ts';
 import type { ServiceControl } from '../core/repo/commands.ts';
 import type { EntryView, StatusView } from '../core/protocol.ts';
 import type { WebInfo } from '../web/server.ts';
@@ -30,6 +30,7 @@ import { runCompany } from '../core/company/cli.ts';
 import { siteCommand } from '../core/site/cli.ts';
 import { hubCommand } from '../core/hub/cli.ts';
 import { chatCommand } from '../core/chat/cli.ts';
+import { ghAsync } from '../core/host/github-work.ts';
 import { hostCommand } from '../core/host/cli.ts';
 import { rulesCommand } from '../core/agentpane/rules-cli.ts';
 import { deliverCommand } from '../core/delivery/cli.ts';
@@ -44,6 +45,7 @@ import { lookCommand } from '../core/look.ts';
 import { kickstartCommand } from '../core/kickstart/kickstart.ts';
 import { moduleInstalled } from '../core/modules/cli.ts';
 import { ENGINE_VERBS, monitor, runEngine } from './engine.ts';
+import { mistyped } from '../core/help.ts';
 import { helpRequest } from './command-help.ts';
 import { suggest } from './editor.ts';
 import { card, colorOf, gitLine, jobLines, render, reposLines, table } from './format.ts';
@@ -92,7 +94,7 @@ export interface Ctx {
 export const COMMANDS = [
   'status', 'deck', 'dash', 'up', 'start', 'debug', 'run', 'scripts', 'commands', 'stop', 'restart', 'rebuild', 'test', 'lint', 'build', 'format', 'task', 'tasks',
   'check', 'reload', 'send', 'logs', 'mute', 'unmute', 'open', 'cleanup', 'wait', 'projects', 'repos', 'config', 'daemon',
-  'down', 'uninstall', 'use', 'cd', 'sh', 'rename', 'copy', 'browse', 'free', 'ports', 'folder', 'editor', 'terminal', 'shell', 'theme', 'plan', 'usage', 'sync', 'capacity', 'capabilities', 'account', 'biz', 'docs', 'look', 'trust', 'structure', 'advise', 'kickstart', 'company', 'rules', 'deliver', 'message', 'social', 'qa', 'site', 'hub', 'host', 'chat', 'scope', 'role', 'inbox', 'assets', 'help', 'quit', 'exit', 'monitor', 'clear', 'cls', 'jobs', 'devices', 'board', 'search', 'index', 'ask', 'history', 'clockin', 'clockout', 'timesheet', 'hr', 'me', '/', 'ui', 'setup', 'init', 'architect', 'changes', 'dev', 'feedback', 'perf', 'reliability', 'risk', 'runplan', 'starter', 'storage', 'verification', 'watch', 'runs', ...REPO_VERBS, ...ENGINE_VERBS,
+  'down', 'uninstall', 'use', 'cd', 'sh', 'rename', 'copy', 'free', 'ports', 'folder', 'editor', 'terminal', 'shell', 'theme', 'plan', 'usage', 'sync', 'capacity', 'capabilities', 'account', 'biz', 'docs', 'look', 'trust', 'structure', 'advise', 'kickstart', 'company', 'rules', 'deliver', 'message', 'social', 'qa', 'site', 'hub', 'host', 'chat', 'scope', 'role', 'inbox', 'assets', 'help', 'quit', 'exit', 'monitor', 'clear', 'cls', 'jobs', 'devices', 'board', 'search', 'index', 'ask', 'history', 'clockin', 'clockout', 'timesheet', 'hr', 'me', '/', 'ui', 'setup', 'init', 'architect', 'changes', 'dev', 'feedback', 'perf', 'reliability', 'risk', 'runplan', 'starter', 'storage', 'verification', 'watch', 'runs', ...REPO_VERBS, ...ENGINE_VERBS,
 ];
 
 /** Starts and stops projects as the person would, for a command that needs some running. */
@@ -119,12 +121,28 @@ export function insideText(text: string): string {
   return text.replace(/(?<!(?:in a (?:terminal|shell): |"))\bonecrew (?=([a-z][a-z-]*))/g, (all: string, verb: string) => (WORDS.has(verb) ? '' : all));
 }
 
+/** Opens an address that the project declared or printed: what is typed after its name only picks one of them. */
+async function openAddress(ctx: Ctx, name: string, wanted: string | undefined, on: boolean): Promise<void> {
+  const declared = await ctx.client.call<{ label: string; url: string }[]>('links', { project: name }).catch(() => []);
+  const printed = services(declared.map((l) => `${l.label} ${l.url}`), await ctx.client.call<string[]>('logs', { name, n: 2000 }).catch(() => []));
+  const found = wanted ? printed.find((s) => s.url === wanted || s.url.includes(wanted)) : printed[0];
+  if (!on && !found) return ctx.out(`${name} is not running. Start it, then open it in your browser: start ${name}, then open ${name}`);
+  if (!found) return ctx.out(printed.length ? `${name} has no address '${wanted}'; it has: ${printed.map((s) => s.url).join('  ')}` : `${name} has declared or printed no local address yet`);
+  const { openBrowser } = await import('./engine.ts');
+  (ctx.browse ?? openBrowser)(found.url);
+  ctx.out(`opening ${found.url} in your browser${on ? '' : `; ${name} is not running from here`}`);
+}
+
+/** Ends the background service. In a shell it is gone when this returns; the screen leaves by itself, so it does not wait. */
+const endService = <T>(ctx: Ctx, how: { stopServices?: boolean; endSession?: boolean; keepWeb?: boolean }): Promise<T> => (ctx.interactive ? ctx.client.call<T>('shutdown', how) : ctx.client.shutdown<T>(how));
+
 export async function execute(typed: string, ctx: Ctx): Promise<void> {
   let line = bare(typed);
   // Asking what a command does never runs it.
   const help = helpRequest(tokenize(line.trim()), HELP, false);
   if (help && 'lines' in help) return ctx.out(help.lines.join('\n'));
   if (help) line = help.args.join(' ');
+  else { const slip = mistyped(tokenize(line.trim()), HELP); if (slip) throw new Error(slip); }
   if (ctx.scope?.active && /^\S+/.test(line)) line = applyScope(line, ctx.scope, await status(ctx.client));
   const words = line.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return;
@@ -230,18 +248,6 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
       if (!lines.length) return say(`(no output recorded for ${name})`);
       const by = await (ctx.copy ?? copyText)(lines.join('\n'));
       return say(`copied ${lines.length} line(s) of ${name} to the clipboard (${by})`);
-    }
-    case 'browse': {
-      const [name, wanted] = rest;
-      if (!name) return say('usage: browse <project> [address]   (on a project tab: browse)');
-      const declared = await c.call<{ label: string; url: string }[]>('links', { project: name }).catch(() => []);
-      const printed = services(declared.map((l) => `${l.label} ${l.url}`), await c.call<string[]>('logs', { name, n: 2000 }));
-      // Only an address the project declared or printed is opened: what is typed after it picks one of them.
-      const found = wanted ? printed.find((s) => s.url === wanted || s.url.includes(wanted)) : printed[0];
-      if (!found) return say(printed.length ? `${name} has no address '${wanted}'; it has: ${printed.map((s) => s.url).join('  ')}` : `${name} has declared or printed no local address yet`);
-      const { openBrowser } = await import('./engine.ts');
-      (ctx.browse ?? openBrowser)(found.url);
-      return say(`opening ${found.url} in your browser`);
     }
     case 'use': case 'cd': {
       if (!ctx.scope) return say(`${verb} works in the console and the deck: run onecrew, then ${verb} <project>`);
@@ -408,8 +414,9 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
     case 'open': {
       const s = await status(c);
       const p = s.projects.find((x) => x.name === rest[0]);
-      if (!p) return say('usage: open <project>   (its own launcher, attached to this terminal)');
-      if (p.kind !== 'dev-run') return say(`open is only for dev-run projects; use: start ${p.name}`);
+      if (!p) return say('usage: open <project> [address]   (a running project in your browser, or its own launcher when it has one)');
+      // A project with its own launcher opens in it; any other opens where it answers.
+      if (p.kind !== 'dev-run') return openAddress(ctx, p.name, rest[1], entry(s, p.name)?.state === 'running');
       if (!ctx.runAttached) return say(`'open ${p.name}' needs the terminal itself, and there is none here. Run it in a terminal: onecrew open ${p.name}`);
       const runner = process.platform === 'win32' ? `${p.dir}\\dev-run.ps1` : `${p.dir}/dev-run.sh`;
       const cmd = buildCommand(runner, { kind: 'open' }, rest.slice(1));
@@ -435,18 +442,19 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
         return say(`daemon pid ${s.daemon.pid}, version ${s.daemon.version}, up since ${new Date(s.daemon.startedAt).toLocaleString()}; ${running(s).length} running`);
       }
       if (sub === 'stop' || sub === 'restart') {
-        const r = await shutdownDaemon<{ leftRunning: string[] }>(c, { stopServices: false });
-        say(`daemon stopped${r.leftRunning.length ? `; still running (a new daemon will adopt them): ${r.leftRunning.join(', ')}` : ''}.`);
-        if (sub === 'restart') say('it starts again with the next command.');
+        const r = await endService<{ leftRunning: string[] }>(ctx, { stopServices: false, keepWeb: sub === 'restart' });
+        const on = r.leftRunning.length ? ` ${r.leftRunning.join(', ')} kept running.` : '';
+        if (sub === 'restart' && !ctx.interactive) { (await Client.open(c.root)).close(); say(`The background service restarted.${on}`); }
+        else say(`The background service stopped.${on} It starts again with the next command.`);
         ctx.quit?.();
         return;
       }
       return say('usage: daemon status|stop|restart');
     }
     case 'down': {
-      const r = await shutdownDaemon<{ stopped: { name: string; result: string }[] }>(c, { stopServices: true, endSession: true });
+      const r = await endService<{ stopped: { name: string; result: string }[] }>(ctx, { stopServices: true, endSession: true });
       report(ctx, r.stopped);
-      say('everything stopped; daemon stopped.');
+      say('Everything stopped, the background service included.');
       ctx.quit?.();
       return;
     }
@@ -459,7 +467,7 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
     case 'social': { await socialCommand(tokenize(line.trim()).slice(1), c.root, { out: say }); return; }
     case 'deliver': { await deliverCommand(tokenize(line.trim()).slice(1), c.root, say); return; }
     case 'site': { siteCommand(tokenize(line.trim()).slice(1), c.root, say); return; }
-    case 'chat': { await chatCommand(tokenize(line.trim()).slice(1), c.root, say); return; }
+    case 'chat': { await chatCommand(tokenize(line.trim()).slice(1), c.root, say, { gh: ghAsync }); return; }
     case 'host': {
       const words = tokenize(line.trim()).slice(1);
       if (words[0] === 'serve') { say('The company server runs on its own, not inside this screen: onecrew host serve in a terminal on the server.'); return; }
@@ -542,7 +550,8 @@ function split(s: StatusView, words: string[], useDefault: boolean, allowJobs = 
     if (!known.has(w)) break;
     targets.push(w);
   }
-  const options = words.slice(i);
+  // `start web -- --help`: what follows a lone -- is the project's.
+  const options = words.slice(words[i] === '--' ? i + 1 : i);
   const stray = options[0];
   if (stray && !stray.startsWith('-')) {
     const near = suggest(stray, [...known]);
@@ -685,7 +694,7 @@ async function attemptStart(ctx: Ctx, s: StatusView, name: string, options: stri
  * `ports`: the local ports and addresses each project named in its own output and links, the place a developer looks
  * for "where is it running". Nothing is guessed and nothing is asked of the system; `free <port>` says what holds one.
  */
-/** The line about this account's port range on a shared server (#267), or null when none is set. */
+/** The line about this account's port range on a shared server, or null when none is set. */
 function ownRange(): string | null {
   try {
     const r = rangeFrom(process.env[RANGE_ENV], currentPerson()?.uid ?? null);
@@ -717,7 +726,7 @@ async function portsCmd(ctx: Ctx, words: string[]): Promise<void> {
   if (silent.length) ctx.out(paint(`no port named yet: ${silent.join(', ')}`, 'darkgray'));
   const range = ownRange();
   if (range) ctx.out(range);
-  ctx.out(paint('what holds a port: free <port>, which asks before it stops anything   ·   open an address: browse <project>', 'darkgray'));
+  ctx.out(paint('what holds a port: free <port>, which asks before it stops anything   ·   open one in your browser: open <project>', 'darkgray'));
 }
 
 /**
@@ -800,6 +809,13 @@ export function commandList(): { command: string; description: string; group: st
   return out;
 }
 
+/** What is wrong with a typed word that no command answers to, so a slip is said before a workspace opens for it. */
+export function notACommand(verb: string): string | undefined {
+  const v = verb.toLowerCase();
+  const known = COMMANDS.includes(v) || ENGINE_VERBS.has(v) || REPO_VERBS.has(v) || ['?', 'q', 'list'].includes(v) || v.startsWith('!') || moduleInstalled(v);
+  return known ? undefined : unknownCommand(v);
+}
+
 /** What to say to a word that is no command here: one that only the screen has, a likely meant one, or neither. */
 function unknownCommand(verb: string): string {
   if (!COMMANDS.includes(verb) && commandList().some((x) => x.command.split(' ')[0] === verb)) return `${verb} works on the screen: open it with onecrew, then type ${verb}`;
@@ -859,7 +875,7 @@ async function configCmd(ctx: Ctx, rest: string[]): Promise<void> {
   const [action = 'list', key, ...value] = rest;
   if (action === 'models') return execute(['models', ...rest.slice(1)].join(' '), ctx);
   if (!['list', 'get', 'set', 'unset'].includes(action)) return ctx.out('usage: config list | get <key> | set <key> <value> | unset <key>');
-  const json = rest.includes('--json');
+  const json = Boolean(ctx.json) || rest.includes('--json');
   const r = await ctx.client.call('config', { action, key: key === '--json' ? undefined : key, value: value.filter((v) => v !== '--json').join(' ') });
   if (json || action !== 'list') return ctx.out(JSON.stringify(r, null, 2));
   // Every setting there is, set or not, so the list says what can be changed and not only what has been.
@@ -1122,12 +1138,13 @@ async function assetsCmd(ctx: Ctx): Promise<void> {
 export const KEYS = `Places (click, key or command): the same seven, in the same order, in the terminal and in the browser
   Inbox                         Alt+1, tab inbox: what waits for you, the next work, what to try
   Agents                        Alt+2, tab agents: Sessions with your coding agents, Context, History, and each account
-  Work                          Alt+3, tab work: Tasks (Handoff, All items), Scheduled jobs (Jobs, Templates), Runs (Agent runs, Usage)
+  Work                          Alt+3, tab work: Tasks (Handoff, All items), Documents, Scheduled jobs (Jobs, Templates),
+                                Runs (Agent runs, Usage)
   Projects                      Alt+4, tab projects: every project; tab <project> opens one with its output, services and actions
   Code                          Alt+5, tab code: Changes (History, Branches, Review), Pull requests (Board), Tests (Test runs, Test health),
                                 Checks (Audit, Governance, Findings), Releases
   Company                       Alt+6, tab company: People, Decisions, Assistants (Roles), Reports (History), Spending, Posts
-  Settings                      Alt+7, tab settings: General, Connections, Models, Server, Setup
+  Settings                      Alt+7, tab settings: General, Access, Connections, Models, Server, Setup
   a part of a place             tab <place> <part>, such as tab code releases; a place opens on the part it was left on
   one project's changes         tab git <project>
 The input
@@ -1174,7 +1191,7 @@ Projects (run, watch and test the projects of this workspace; Projects tab)
   mute <name>  stop printing its output live
   unmute <name>  print it again
   send <project> <text>  type into a running project (one character goes as typed)
-  open <project>  its own launcher, attached to this terminal
+  open <project> [address]  a running project in your browser, or its own launcher when it has one
   free [project] [port]  stop what holds a project's port, after asking
   ports [project] [--json]  the local ports and addresses each project names in its output and links
   cleanup [--yes]  find and stop processes left behind
@@ -1185,7 +1202,6 @@ Projects (run, watch and test the projects of this workspace; Projects tab)
   sh <command>  the same as !
   shell [project]  an interactive shell in its own tab; Ctrl+] goes back
   copy <name> [lines]  put a project's last output lines on the clipboard
-  browse <project> [address]  open an address the project answers on in your browser
   rename <project> <new name>  call a project by your own name, everywhere
   folder [project]  open its folder in the file manager
   editor [project] [code|cursor|zed|subl|idea|studio|rider|devenv|xcode]  open it in an editor
@@ -1291,8 +1307,8 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   social accounts [connect <account>|check|disconnect]  the company's social accounts, signed in through its own apps; tokens stay in this computer's secret store
   site check|scaffold|sitemap|leads|ai-visits  a website's visibility to search and AI readers, form attribution and AI visits, all local: onecrew site for the details
   hub report|signin|view|serve|audit  workspace summaries for the company hub, with no code or secrets, what each person may see of them, and the hub's TLS listener: onecrew hub for the details
-  host serve|init|status|connect|show|do|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
-  chat <question>  ask about the company, its records, documents and code; answered from what you may read, with the places used: chat history, chat clear, chat agent
+  host serve|init|status|restore|connect|show|do|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
+  chat <question>  ask about the company: its records, documents, code, and GitHub issues, pull requests and boards; answered from what you may read, with links to the places used. --new begins a new conversation; chat history, chat clear, chat agent
   chat <question> --as <assistant>  the same, answered by one of your assistants with its own instructions
   chat instructions ["<words>"|none] [--assistant <name>|--jobs]  how the chat, an assistant or the agents of your jobs work with you, in your own words
   scope [<scope>|..]  the company, department, product or project you are looking at; the Inbox, work map, runs and spend follow it
@@ -1398,11 +1414,11 @@ Structure (what each folder is)
 
 Roles and the Inbox (roles that work in the background; nothing is written until you approve it)
   inbox [--all]  what the roles found, most severe first, then newest
-  inbox show <id>  the item, its evidence and what approving would write
-  inbox approve <id> [--yes]  without --yes shows what would be written; with --yes writes it once
-  inbox reject <id> --reason "<why>"  dismiss it; it comes back only if it gets worse
-  inbox done <id>  acknowledge it: seen, nothing is written, and it leaves the open items
-  inbox ignore <id>  drop it without a reason; it comes back only if it gets worse
+  inbox show <id>  the item, its evidence and what approving creates or sends
+  inbox approve <id> [--yes] [--to issue|document|drive|chat]  shows what it creates or sends and where; with --yes does it once
+  inbox reject <id> [--reason "<why>"]  not useful: remove it; it comes back only if it gets worse
+  inbox return <id> --reason "<what to change>"  send it back to the assistant that wrote it
+  inbox done <id>  mark it as done: nothing is created or sent, and it leaves the open items
   inbox send <id> <place>,...  send a report on: github:<owner/name>, drive:<folder> or a chat app
   role [list]  every role, when it runs, whether it is on and what it still needs
   role show <name>  what it reads, may produce and spend
@@ -1447,11 +1463,18 @@ Company OS (people, access, decisions, repositories, Drive; start with company s
   company repos discover --org <org>  list the organization's repositories; nothing is connected
   company repos list|inspect <repo>|of <department:x|project:x>  the inventory, one repository's likely role, a unit's repositories
   company repos connect <repo> --to department:<x>|project:<x> [--role source|documentation|restricted] --as <id> [--yes]  show the link, then write it only with --yes; documentation marks company knowledge
+  company repos access [<owner/name>] [--team <slug>|--person <login>|--everyone --level none|read|write|maintain|admin --as <id> [--yes]]  who can open a repository on GitHub, what to close, and changing it
   company signin status|require --as me|optional --as me  whether people must prove who they are with their GitHub sign-in
   company hiring status|one --as <id>|two --as <id>  how many people a hire needs: any one company owner, or two
   company records [move --yes]  where the company's records are kept, and moving what is still in this product to the company repository
   company settings [set <key> "<value>"... --as <id>]  the company's name, its rules for people and what its assistants work from, the same as General in the browser
   company scope list|add|repo|policy|show|check|import|answer  departments, products and projects, and the most each may reach
+  company documents [list [<folder>]] [--as <id>]  the company documents you may open
+  company documents pull [<folder>] [--to <folder>]  download the ones you may open, and no others
+  company documents move <from> <to> [--yes]  show what moving a folder changes, then do it with --yes
+  company access [show]  who may open which company documents, and by whose rule
+  company access give <folder|all> <who> <view|edit|manage> [--until <date>]  open a folder or file to everyone, a role:, a department:, a team: or a person:
+  company access end <rule>|apart <folder> on|off  end a rule, or keep a folder closed to the rules above it
   company authority  who approves each kind of decision here
   company objective add "<title>" --rank <n>|list|rank|owner|due|done|drop  what the company works toward
   company drive status|layout [--as <id>]  which Drive is connected, its folders and who may open each

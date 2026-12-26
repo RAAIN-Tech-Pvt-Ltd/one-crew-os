@@ -2,7 +2,7 @@
  * The company-operations roles as read-only reports. Each takes the repository root, reads the decision register, the
  * employee registry, the repository registry and the work map, and returns lines of text. None of them writes: no
  * decision, approval or access record is touched, and a proposal in a report is a sentence for a person to act on. This is
- * deliberately not the role-template system of issue 165 (who runs a role, with which tools); a role template can run
+ * deliberately not the role templates (who runs a role, with which tools); a role template can run
  * one of these as its work.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

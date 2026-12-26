@@ -1,4 +1,4 @@
-// A storage plan change moves the records a feature reads (issue 219): each record is copied to the new provider and
+// A storage plan change moves the records a feature reads: each record is copied to the new provider and
 // checked, a clash or a missing address saves nothing, and the old copy is left as it was.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync } from 'node:fs';

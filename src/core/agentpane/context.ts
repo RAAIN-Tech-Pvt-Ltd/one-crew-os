@@ -57,7 +57,7 @@ function decisions(root: string): string {
 
 function changes(root: string): string {
   try {
-    const out = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 5000 }).trimEnd();
+    const out = execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 5000 }).trimEnd();
     const lines = out ? out.split('\n') : [];
     return lines.length ? [...lines.slice(0, 30), ...(lines.length > 30 ? [`and ${lines.length - 30} more`] : [])].join('\n') : '';
   } catch { return ''; }

@@ -1,5 +1,5 @@
 /**
- * `onecrew me`: one person's view, assembled from what they can actually reach (issue 172). Each part appears only when
+ * `onecrew me`: one person's view, assembled from what they can actually reach. Each part appears only when
  * the person's verified identity, team grants or authority profile gives it to them: their own time and leave, the
  * timesheets, leave and decisions waiting for their decision, the repositories their teams grant, and the people they
  * look after. The job title is shown, and decides nothing.

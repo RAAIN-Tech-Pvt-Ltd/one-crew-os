@@ -1,4 +1,4 @@
-/** Publishing to Facebook Pages and Instagram: limits hold a post, and a picture's address closes after use (#390). */
+/** Publishing to Facebook Pages and Instagram: limits hold a post, and a picture's address closes after use. */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

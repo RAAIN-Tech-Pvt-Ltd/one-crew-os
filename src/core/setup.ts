@@ -301,7 +301,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     if (!probes.signIns.size) await Promise.all(ACCOUNT_AGENTS.map(async (p) => { probes.signIns.set(p.id, at(p.id) ? await probes.signedIn(p.id, at(p.id)).catch(() => false) : false); }));
     const stands = (p: (typeof ACCOUNT_AGENTS)[number]): string => (!at(p.id) ? 'not installed yet' : probes.signIns.get(p.id) ? 'installed, signed in' : 'installed');
     const best = [ACCOUNT_AGENTS.findIndex((p) => probes.signIns.get(p.id)), ACCOUNT_AGENTS.findIndex((p) => at(p.id))].find((i) => i >= 0) ?? ACCOUNT_AGENTS.length;
-    const pick = Number(await choose('Which one do you use here?', 'agent', [...ACCOUNT_AGENTS.map((p) => `${p.name.padEnd(16)} ${stands(p)}`), 'None for now'], best + 1));
+    const pick = Number(await choose('Which one do you use here?', 'agent', [...ACCOUNT_AGENTS.map((p) => `${p.name.padEnd(Math.max(...ACCOUNT_AGENTS.map((x) => x.name.length)) + 1)} ${stands(p)}`), 'None for now'], best + 1));
     const agent = ACCOUNT_AGENTS[pick - 1];
     const signedIn = !!agent && !!probes.signIns.get(agent.id);
     const extra: Partial<Config> = {
@@ -317,7 +317,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       'Yes: secrets and lock files are not edited by an agent, work carries over to the next session, and nothing is called done unchecked',
       'No rules for now',
       ...(existing ? ['Keep what I have now'] : []),
-    ], existing ? 3 : 1));
+    ], existing ? 3 : o.yes ? 2 : 1));
     if (rules === 1 || (rules === 3 && existing)) {
       const options = existing ?? applyPreset(defaultOptions(basename(root) || 'project', 'minimal'), 'minimal');
       const reads = agent?.instructions === 'CLAUDE.md' ? 'claude' : agent?.instructions === 'GEMINI.md' ? 'gemini' : 'codex';
@@ -471,7 +471,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   };
 
   // 3 ---------------------------------------------------------------------------------------------------------------
-  step(3, 'Extra folders', 'Optional folders for things that are not code. Not sure? Press Enter.');
+  step(3, 'Extra folders', 'Optional folders for things that are not code. Not sure? Keep what is suggested.');
   const opts: InitOptions = {
     root, cwd: o.cwd, paths: { ...(o.preset?.paths ?? {}) }, names: { ...(o.preset?.names ?? {}) }, skip: [...(o.preset?.skip ?? [])],
     singleRepo: Boolean(o.preset?.singleRepo), create: o.preset?.create ?? false,
@@ -568,7 +568,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       }
       choices.push({ label: `Make a new one: ${osName}`, act: 'create' }, { label: 'Use a different folder', act: 'other' }, { label: 'I do not want one', act: 'none' });
       const def = at ? 1 : o.yes ? choices.length : choices.findIndex((c) => c.act === 'create') + 1;
-      const act = choices[Number(await choose(at ? `We found one: ${at}` : 'You do not have one yet.', 'company:os', choices.map((c) => c.label), def)) - 1]?.act ?? 'none';
+      const act = choices[Number(await choose(at ? `A private repository for plans, prices and decisions. We found one: ${at}` : 'A private repository for plans, prices and decisions. You do not have one yet.', 'company:os', choices.map((c) => c.label), def)) - 1]?.act ?? 'none';
       if (act === 'none') opts.skip.push(role);
       else if (act === 'other') {
         const p = await ask('  Type the folder (Enter = I do not want one): ', 'company:os:path', '', { label: 'Where is the company repository on this computer?', kind: 'text', skip: { value: '', label: 'I do not want one' } });
@@ -618,7 +618,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     let companyWide: string | undefined;
     if (company && !opts.singleRepo && !found) {
       const wide = `${company.slug}-${COMPANION_SUFFIXES[role][0]}`;
-      const scope = await choose(`Is this for all of ${company.name}, or only for ${product}?`, `company:scope:${role}`, [`All of ${company.name}: ${wide}`, `Only ${product}: ${basename(asDefault)}`], role === 'visuals' ? 1 : 2);
+      const scope = await choose(`Is the folder for ${holds} for all of ${company.name}, or only for ${product}?`, `company:scope:${role}`, [`All of ${company.name}: ${wide}`, `Only ${product}: ${basename(asDefault)}`], role === 'visuals' ? 1 : 2);
       if (scope === '1') { companyWide = wide; asDefault = defaultCompanionPath(root, role, false, wide); }
     }
     // Somewhere else on this computer cannot be searched for, so it is asked before offering to make one.
@@ -629,7 +629,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
         say(`  there is no folder at ${resolve(o.cwd, at)}.`);
       }
     }
-    const pick = await choose(found ? `We found one: ${found}` : 'You do not have one yet.', `companion:${role}`, [
+    const pick = await choose(found ? `A folder for ${holds}. We found one: ${found}` : `A folder for ${holds}. You do not have one yet.`, `companion:${role}`, [
       found ? 'Use it' : `Make one: ${basename(asDefault)}`,
       'Use a different folder',
       'Make a new one and name it yourself',
@@ -721,7 +721,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   }
 
   // 6 ---------------------------------------------------------------------------------------------------------------
-  step(6, 'Testing and the live screen', 'Two small choices. Pressing Enter is fine for both.');
+  step(6, 'Testing and the live screen', 'Two small choices. What is suggested is fine for both.');
   if (keeping(6)) {
     if (config.checkCommand) opts.checkCommand = config.checkCommand;
     extra.autoDash = config.autoDash ?? true;
@@ -901,7 +901,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
 
   // 10 --------------------------------------------------------------------------------------------------------------
   step(10, 'Company OS', 'Your people, your GitHub team, shared documents and Google Drive.\nSkip it if you work alone; run it any time with onecrew company setup.');
-  // Where company records live (#219). Deciding later is the default, so nothing is written unless a person picks.
+  // Where company records live. Deciding later is the default, so nothing is written unless a person picks.
   const savedPlan = readPlan(root);
   let storage: StorageMode | undefined;
   if (savedPlan) say(`\n  Company records: kept by the plan for ${savedPlan.mode === 'team' ? 'a team' : 'one person'}. Change it with onecrew storage plan.`);
@@ -980,7 +980,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     if (!canRead) say(`  ${c.role}: ${c.path} is not readable from this account. It is recorded as the owner configured it; a tool that needs it says so rather than pretend.`);
   }
 
-  say('\nSaved. A few optional extras follow; press Enter to skip any of them.');
+  say(o.yes ? '\nSaved.' : '\nSaved. A few optional extras follow; press Enter to skip any of them.');
   const later = async (q: string, key: string, fallback = ''): Promise<string> => {
     for (;;) {
       const a = (await io.ask(q, key)).trim();
@@ -1043,7 +1043,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       }
     }
   }
-  // Visibility for search and AI readers on the website (#163). A site that already has it is checked, not set up again;
+  // Visibility for search and AI readers on the website. A site that already has it is checked, not set up again;
   // only what is missing is offered, and nothing that exists is replaced.
   const web = result.companions.find((c) => c.role === 'website')?.path;
   if (web && existsSync(web) && !o.yes) {
@@ -1081,7 +1081,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
       }
     }
   }
-  // The project board (#268): offered when the repository is on GitHub and has no mapping yet. It maps each state onto a
+  // The project board: offered when the repository is on GitHub and has no mapping yet. It maps each state onto a
   // status the project already has, or makes a new project from a template. Written only on a yes.
   let boardSaved = false;
   if (!o.yes && /github\.com/.test(gitRemote(root)) && !existsSync(join(root, BOARD_FILE))) {
@@ -1140,7 +1140,7 @@ const kitProjects = (root: string, found: readonly { name: string; dir: string }
 
 const gitRemote = (root: string): string => { try { return execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
 
-const ONECREW_WORK_FILES = new Set(['tasks.md', 'queue.json', 'journal.jsonl', 'next.md', 'next.onecrew.md', 'handoff.md', 'handoff.onecrew.md', 'handoff.json', 'items', '.lock']);
+const ONECREW_WORK_FILES = new Set(['tasks.md', 'queue.json', 'journal.jsonl', 'next.md', 'next.onecrew.md', 'handoff.md', 'handoff.onecrew.md', 'handoff.json', 'items', '.lock', '.gitattributes']);
 
 type Ask = (q: string, key: string, fallback?: string, form?: SetupForm) => Promise<string>;
 type YesNo = (q: string, key: string, def: boolean) => Promise<boolean>;
@@ -1178,12 +1178,12 @@ async function standardsStep(ask: Ask, yesNo: YesNo, choose: Choose, say: (t: st
   }
   options.agents = await askAgents(ask, say, options.agents);
   say('\n  AI tools often sign their work ("Generated with ...").\n  Yes: a commit message that carries such a signature is refused until it is removed.\n  No: signatures are left alone.');
-  options.forbidAgentSignatures = await yesNo('  Block those signatures?', 'signatures', options.forbidAgentSignatures);
+  options.forbidAgentSignatures = await yesNo('  Refuse commit messages that an AI tool signed?', 'signatures', options.forbidAgentSignatures);
   const suggested = checkSteps(root);
   if (!options.steps.fast.length && !options.steps.full.length && (suggested.fast.length || suggested.full.length)) {
     say(`\n  Your project folder has these checks: ${[...new Set([...suggested.fast, ...suggested.full].map((s) => s.id))].join(', ')}`);
     say('  Yes: they run whenever the AI\'s work is checked, together with the rules.\n  No: only the rules are checked.');
-    if (await yesNo('  Also run them each time the AI\'s work is checked against the rules?', 'steps', true)) options.steps = suggested;
+    if (await yesNo('  Run your project\'s own checks each time the AI\'s work is checked?', 'steps', true)) options.steps = suggested;
   }
   const detection = detectExisting(root, options, projects);
   const actions: Partial<Record<PackId, Action>> = {};

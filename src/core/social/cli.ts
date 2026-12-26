@@ -12,6 +12,7 @@ import { SocialStore } from './store.ts';
 import { syncJob, tick, tickedText, writePost, type Deps } from './tick.ts';
 import { parseFlags, type Flags } from '../flags.ts';
 import { dataHome } from '../paths.ts';
+import { secretLine } from '../storage/secret-line.ts';
 import { secretStore } from '../storage/vault.ts';
 import { latest, PLATFORMS, type Account, type MediaWanted, type Plan, type Post, type Source } from './types.ts';
 
@@ -270,23 +271,6 @@ async function accountsCommand([what = 'list', id = '']: string[], f: Flags, d: 
   throw new Error(`accounts ${what} is not one of connect, finish, check, disconnect`);
 }
 
-/** Reads a secret from a pipe, or from the terminal without showing it. */
-async function secretLine(): Promise<string> {
-  const input = process.stdin;
-  let text = '';
-  if (!input.isTTY) { for await (const part of input) text += String(part); return text.trim(); }
-  process.stdout.write('Type or paste it, then press Enter (it is not shown): ');
-  input.setRawMode(true);
-  try {
-    for await (const part of input) {
-      const s = String(part), end = s.search(/[\r\n\u0003\u0004]/);
-      if (end >= 0) { if (s[end] === '\u0003') throw new Error('nothing was kept'); text += s.slice(0, end); break; }
-      // Backspace takes the last character back.
-      for (const c of s) text = c === '\u007f' || c === '\b' ? text.slice(0, -1) : text + c;
-    }
-  } finally { input.setRawMode(false); process.stdout.write('\n'); }
-  return text.trim();
-}
 async function appCommand([what, platform = '', clientId = '']: string[], f: Flags, d: Deps, root: string, io: SocialIO): Promise<number> {
   if (what === undefined || what === 'list') {
     for (const p of PLATFORMS) {

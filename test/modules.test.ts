@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Item } from '../src/core/work/model.ts';
+import { queueText, readQueueFile } from '../src/core/work/queue-file.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -31,6 +33,9 @@ async function serve(handler: (req: IncomingMessage, text: string, res: ServerRe
   return { url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(() => r())) };
 }
 
+/** A work map file with these items; what a test leaves out is as `work add` writes it. */
+const mapOf = (q: { order: string[]; items: Record<string, object> }): string => queueText({ version: 2, rev: 1, updatedAt: 1, nextId: q.order.length + 1, order: q.order, items: Object.fromEntries(Object.entries(q.items).map(([k, v]) => [k, { source: 'manual', labels: [], createdAt: 1, updatedAt: 1, ...v } as unknown as Item])) });
+
 test('every built-in module lists its commands with no sign-in, license or download', async () => {
   const dir = repo({ 'README.md': 'x\n' });
   for (const { id } of BUILTIN_MODULES.filter((m) => m.id !== 'sync')) {
@@ -40,7 +45,7 @@ test('every built-in module lists its commands with no sign-in, license or downl
   }
   const list = json<{ id: string; origin: string; status: string }[]>((await run(dir, 'modules', '--json')).text);
   assert.deepEqual(list.map((m) => [m.id, m.origin, m.status]), BUILTIN_MODULES.map((m) => [m.id, 'built-in', 'loaded']));
-  assert.match((await run(dir, 'sync', 'push')).text, /run onecrew login/, 'only the hosted part asks for an account');
+  assert.match((await run(dir, 'sync', 'push')).text, /needs a onecrew account, and accounts are not open yet/, 'only the hosted part asks for an account');
 });
 
 test('verify: integrity guard, gates, hash-chained ledger and an approval bound to the exact diff', async () => {
@@ -82,7 +87,7 @@ test('verify: integrity guard, gates, hash-chained ledger and an approval bound 
   writeFileSync(file, lines.join('\n') + '\n');
   r = await run(dir, 'verify', 'ledger', '--verify');
   assert.equal(r.code, 1, r.text);
-  assert.match(r.text, /BROKEN at line 2: entry was edited/);
+  assert.match(r.text, /BROKEN at line 2: it was edited/);
 });
 
 
@@ -100,6 +105,16 @@ test('reports: a page made with no account and no network, that names onecrew on
   assert.match(plain, /March for Acme[\s\S]*init[\s\S]*hash chain intact/);
   assert.doesNotMatch(plain.replace(/onecrew-module-repo-\w+/g, ''), /one\s?crew/i, 'the report is the person’s own');
   assert.match(await build('--credit'), /with OneCrew OS/);
+});
+
+test('reports: today is the day on this computer, so work done now is in it in every time zone', async () => {
+  // One of these two is on another day than UTC at any hour.
+  for (const TZ of ['Etc/GMT-14', 'Etc/GMT+12']) {
+    const dir = repo({ 'README.md': 'x\n' });
+    const r = await s.runWith({ cwd: dir, env: { TZ } }, 'reports', 'build', '--out', 'out.html');
+    assert.equal(r.code, 0, r.text);
+    assert.doesNotMatch(readFileSync(join(dir, 'out.html'), 'utf8'), /No commits in this period/, TZ);
+  }
 });
 
 test('budget: scopes, month forecast, report and anomalies, and the in-session hook guard', async () => {
@@ -160,7 +175,7 @@ test('budget: scopes, month forecast, report and anomalies, and the in-session h
 test('fleet: ready items run in parallel worktrees on their own branches; nothing is merged', async () => {
   const item = (id: string, status: string, dependsOn: string[] = []) => ({ id, title: `do ${id}`, status, priority: 1, dependsOn });
   const queue = { order: ['W-1', 'W-2', 'W-3', 'W-4'], items: { 'W-1': item('W-1', 'todo'), 'W-2': item('W-2', 'todo', ['W-1']), 'W-3': item('W-3', 'todo'), 'W-4': item('W-4', 'done') } };
-  const dir = repo({ 'README.md': 'x\n', '.todo/queue.json': JSON.stringify(queue) });
+  const dir = repo({ 'README.md': 'x\n', '.todo/queue.json': mapOf(queue) });
   // A stand-in agent written in Node, so the same test runs under cmd.exe and sh.
   const script = join(mkdtempSync(join(tmpdir(), 'crew-agent-')), 'agent.mjs');
   writeFileSync(script, `import { execFileSync } from 'node:child_process';
@@ -248,7 +263,7 @@ test('integrations: Linear and Jira into the work map once, evidence to GitHub a
     assert.match((await run(dir, 'integrations', 'linear', 'import')).text, /0 added to the work map, 2 already imported/);
     r = await run(dir, 'integrations', 'jira', 'import', '--jql', 'project = OPS');
     assert.match(r.text, /Jira: 1 added/);
-    const q = JSON.parse(readFileSync(join(dir, '.todo/queue.json'), 'utf8')) as { items: Record<string, { title: string; priority: number; labels: string[] }> };
+    const q = readQueueFile(join(dir, '.todo/queue.json'))!;
     const items = Object.values(q.items).map((i) => [i.title, i.priority, i.labels[0]]);
     assert.deepEqual(items, [['[LIN-1] Fix login', 0, 'linear'], ['[LIN-2] Docs', 2, 'linear'], ['[OPS-7] Rotate keys', 1, 'jira']]);
     r = await run(dir, 'integrations', 'github', 'comment', '--pr', '5');
@@ -273,7 +288,7 @@ test('integrations: Linear and Jira into the work map once, evidence to GitHub a
 
 test('fleet run and reports read the work map from the folder the repository names', async () => {
   const queue = { order: ['W-1', 'W-2'], items: { 'W-1': { id: 'W-1', title: 'named folder', status: 'todo', priority: 1, dependsOn: [] }, 'W-2': { id: 'W-2', title: 'finished in the named folder', status: 'done', doneAt: Date.now(), priority: 1, dependsOn: [] } } };
-  const dir = repo({ 'README.md': 'x\n', '.work/queue.json': JSON.stringify(queue), '.onecrew/standards.json': JSON.stringify({ version: 1, project: 'named', workDir: '.work' }) });
+  const dir = repo({ 'README.md': 'x\n', '.work/queue.json': mapOf(queue), '.onecrew/standards.json': JSON.stringify({ version: 1, project: 'named', workDir: '.work' }) });
   assert.match((await run(dir, 'fleet', 'run', '--agent', 'node -e 0', '--parallel', '1')).text, /1 item, 1 at a time/);
   await run(dir, 'fleet', 'clean');
   assert.equal((await run(dir, 'reports', 'build', '--out', 'out.html')).code, 0);
@@ -284,7 +299,7 @@ test('fleet fix: a finding becomes a branch only when it follows the rules, and 
   const item = (id: string, title: string) => ({ id, title, status: 'todo', priority: 1, dependsOn: [], labels: ['schedule'] });
   const queue = { order: ['W-1'], items: { 'W-1': item('W-1', 'Scheduled lint: found problems') } };
   const standards = { workDir: '.work', baseBranch: 'main', protectedPaths: [{ glob: '**/*.lock', why: 'a resolved lockfile' }] };
-  const dir = repo({ 'app.txt': 'broken\n', '.work/queue.json': JSON.stringify(queue), '.work/items/W-1.md': '# W-1\nFAIL app.txt says broken\n', '.onecrew/standards.json': JSON.stringify(standards) });
+  const dir = repo({ 'app.txt': 'broken\n', '.work/queue.json': mapOf(queue), '.work/items/W-1.md': '# W-1\nFAIL app.txt says broken\n', '.onecrew/standards.json': JSON.stringify(standards) });
   const script = join(mkdtempSync(join(tmpdir(), 'crew-fix-')), 'agent.mjs');
   // The stand-in does what AGENT_MODE says, as a good or a careless agent would.
   writeFileSync(script, `import { execFileSync } from 'node:child_process';
@@ -344,7 +359,7 @@ commit();
   assert.equal(git(dir, 'rev-parse', 'main'), start);
 
   // Without the standards kit and without --check, nothing can prove a fix, so none is accepted.
-  const bare = repo({ 'app.txt': 'broken\n', '.todo/queue.json': JSON.stringify(queue) });
+  const bare = repo({ 'app.txt': 'broken\n', '.todo/queue.json': mapOf(queue) });
   process.env.AGENT_MODE = 'good';
   const unproven = await run(bare, 'fleet', 'fix', '--agent', `node "${script}"`);
   assert.equal(unproven.code, 1);
@@ -354,7 +369,7 @@ commit();
 
 test('fleet compare: agents do the same item side by side, are checked the same way, and nothing is merged', async () => {
   const queue = { order: ['W-1'], items: { 'W-1': { id: 'W-1', title: 'Say hello', status: 'todo', priority: 1, dependsOn: [] } } };
-  const dir = repo({ 'app.txt': 'start', '.todo/queue.json': JSON.stringify(queue) });
+  const dir = repo({ 'app.txt': 'start', '.todo/queue.json': mapOf(queue) });
   const script = join(mkdtempSync(join(tmpdir(), 'crew-compare-')), 'agent.mjs');
   // Claude commits a good change, Codex leaves a wrong one uncommitted, Gemini does nothing.
   writeFileSync(script, `import { execFileSync } from 'node:child_process';

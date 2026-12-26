@@ -7,7 +7,7 @@ import { BUILT_IN } from '../src/core/roles/builtin.ts';
 import { loadPacks, type Pack } from '../src/core/roles/pack.ts';
 import { routingRegressions, runScenario, TARGET, type RoutingScore, type Scenario } from '../src/core/roles/routing-evals.ts';
 
-// Where findings go, measured on three teams (ADR 0014, issue 277).
+// Where findings go, measured on three teams.
 
 const fixture = (name: string): string => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
 const SCENARIOS = JSON.parse(fixture('role-routing-scenarios.json')) as Scenario[];

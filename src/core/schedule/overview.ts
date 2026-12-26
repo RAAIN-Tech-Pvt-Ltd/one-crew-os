@@ -3,7 +3,7 @@
  * stands, the latest runs, and the templates. Pure over the files; the deck draws it and the commands change it.
  */
 import type { LicenseCheck } from '../modules/license.ts';
-import { repoRoot } from '../repo/api.ts';
+import { roleName } from '../roles/names.ts';
 import { readWaiting } from './agent-job.ts';
 import { heldBack } from './board.ts';
 import { clockText, inQuiet, quietEnds } from './quiet.ts';
@@ -11,7 +11,7 @@ import { onPlatform, platformCap } from './caps.ts';
 import { history, readSchedule, stateDir, type RunRecord } from './run.ts';
 import { unread } from './notify.ts';
 import { open, readDryRun } from './dryrun.ts';
-import { nextSlot, parseCadence, type Job } from './schedule.ts';
+import { CHECKS, nextSlot, parseCadence, type Job } from './schedule.ts';
 import { describeSources } from './sources.ts';
 import { listTemplates, type Found } from './templates.ts';
 
@@ -30,6 +30,9 @@ export interface JobLine {
   /** One line on where it stands now. */
   status: string;
   next: string;
+  /** When it runs, as the schedule says it, and the next time in milliseconds. */
+  at: string;
+  nextAt?: number;
   paused: boolean;
 }
 
@@ -60,13 +63,6 @@ export function automationSummary(o: Pick<Overview, 'jobs' | 'platform'>): { tex
   }
   if (o.platform.used) rows.push({ text: ` on our platform: ${o.platform.used} of ${o.platform.cap}`, state: 'heading' });
   return rows;
-}
-
-/** What the web status page shows under automations (GET /api/automations): the rows the deck's Agents overview draws, for the repository this folder is in; none outside a repository. */
-export function automationsView(root: string, now = Date.now(), home?: string): { rows: ReturnType<typeof automationSummary> } {
-  let repo: string;
-  try { repo = repoRoot(root); } catch { return { rows: [] }; }
-  return { rows: automationSummary(overview(repo, home, now)) };
 }
 
 export interface Overview {
@@ -111,9 +107,10 @@ export function overview(root: string, home: string | undefined, now: number, li
     return {
       id: j.id,
       kind: j.check === 'agent' ? 'agent' : j.check === 'command' ? 'command' : 'check',
-      what: j.check === 'agent' ? `agent ${j.agent === 'any' ? '(any provider)' : j.agent}: ${describeSources(j)}` : j.check === 'command' ? `runs ${j.run}` : j.check === 'role' ? `the ${j.role} role` : j.check === 'role-events' ? 'starts the roles that listen for GitHub events and moves unanswered role notes up' : j.check === 'qa' ? (j.fixes ? 'runs the QA cases of issues that new commits refer to' : `runs the QA cases ${j.cases}`) : j.check === 'social' ? 'drafts, sends for approval and publishes company posts' : `${j.check} check`,
+      what: j.check === 'agent' ? `agent ${j.agent === 'any' ? '(any provider)' : j.agent}: ${describeSources(j)}` : j.check === 'command' ? `runs ${j.run}` : j.check === 'role' ? `the ${roleName(j.role ?? '')} assistant looks at what it reads` : j.check === 'role-events' ? 'starts the assistants that listen for GitHub events, and passes on notes nobody answered' : j.check === 'qa' ? (j.fixes ? 'runs the QA cases of issues that new commits refer to' : `runs the QA cases ${j.cases}`) : j.check === 'social' ? 'drafts, sends for approval and publishes company posts' : CHECKS[j.check].what,
       where: j.runner ?? 'this computer',
-      delivers: j.check === 'agent' ? (DELIVERS[j.mode ?? 'report'] ?? '') : j.check === 'qa' ? 'results in the Inbox' : 'reports a finding',
+      delivers: j.check === 'agent' ? (DELIVERS[j.mode ?? 'report'] ?? '') : j.check === 'qa' ? 'results in the Inbox' : j.check === 'role' || j.check === 'role-events' ? 'findings in the Inbox' : j.check === 'social' ? 'each post waits for your approval' : j.workItem === false ? 'findings in its history' : 'findings in the work map',
+      at: j.at, ...(j.paused || w ? {} : { nextAt }),
       state: st,
       status,
       next: j.paused ? 'not scheduled' : w ? 'when the limit resets' : at(nextAt),

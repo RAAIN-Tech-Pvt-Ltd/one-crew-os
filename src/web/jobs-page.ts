@@ -7,9 +7,10 @@ import { onecrewEntry } from '../core/entry.ts';
 import { repoRoot } from '../core/repo/api.ts';
 import { scheduleCommand } from '../core/schedule/cli.ts';
 import { ticking } from '../core/schedule/install.ts';
-import { recentNotices } from '../core/schedule/notify.ts';
+import { jobUsage } from '../core/schedule/usage.ts';
 import { overview } from '../core/schedule/overview.ts';
-import { stateDir } from '../core/schedule/run.ts';
+import { history } from '../core/schedule/run.ts';
+import { LedgerStore } from '../core/ledger/store.ts';
 import { CHECKS } from '../core/schedule/schedule.ts';
 import { AgentOpsStore } from '../core/agentops/store.ts';
 import { placesOf, setPlaces } from '../core/company/preferences.ts';
@@ -38,9 +39,11 @@ export function jobsPageApi(o: { root: string; home?: string; /** Replaced in te
       schedule: async () => {
         const choices = { checks: Object.entries(CHECKS).map(([name, c]) => ({ value: name, label: c.what })), modes: Object.entries(MODES).map(([value, label]) => ({ value, label })), accounts: accounts(), models: modelsOf(new AgentOpsStore(join(home ?? dataHome(), 'agentops'))) };
         let repo: string;
-        try { repo = repoRoot(root); } catch { return { repository: false, ticking: false, jobs: [], runs: [], notices: [], ...choices }; }
-        const v = overview(repo, home, Date.now());
-        return { repository: true, ticking: v.jobs.length ? await ticking(repo, home) : true, jobs: v.jobs, runs: v.runs.slice(-200).reverse().map((r) => ({ job: r.job, at: r.startedAt, ms: r.ms, outcome: r.outcome, said: r.summary ?? r.tail })), notices: recentNotices(stateDir(repo, home)), ...choices };
+        try { repo = repoRoot(root); } catch { return { repository: false, ticking: false, jobs: [], runs: [], ...choices }; }
+        const v = overview(repo, home, Date.now()), ran = history(repo, 10_000, home);
+        const ops = new AgentOpsStore(join(home ?? dataHome(), 'agentops'));
+        const spent = new Map(jobUsage(ran, (await new LedgerStore(ops.ledgerRoot(), 'schedule-usage').readAll()).records, Date.now(), 30).map((u) => [u.job, { runs: u.runs, usd: u.costReported + u.costEstimated }]));
+        return { repository: true, ticking: v.jobs.length ? await ticking(repo, home) : true, jobs: v.jobs.map((j) => ({ ...j, ...(spent.has(j.id) ? { spent: spent.get(j.id) } : {}) })), runs: ran.slice(-200).reverse().map((r) => ({ job: r.job, at: r.startedAt, ms: r.ms, outcome: r.outcome, said: r.summary ?? r.tail })), ...choices };
       },
     },
     actions: {

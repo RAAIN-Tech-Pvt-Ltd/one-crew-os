@@ -56,7 +56,7 @@ Settings, each with `onecrew standards set`:
 
 ## In the web app
 
-**QA**, **Repository tests** shows what your change reaches before anything runs, starts it and stops it, and lists the last runs with failing, flaky and slower tests. It runs the same command as the terminal and shows the same history. A [company server](company-server-pages.md) holds no copy of your code, so there **QA** shows the runs of GitHub Actions instead.
+**Code**, **Tests**, **Repository tests** shows what your change reaches before anything runs, starts it and stops it, and lists the last runs with failing, flaky and slower tests. It runs the same command as the terminal and shows the same history. A [company server](company-server-pages.md) holds no copy of your code, so there **QA** shows the runs of GitHub Actions instead.
 
 ## As your tests grow
 

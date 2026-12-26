@@ -1,5 +1,5 @@
 /**
- * Cases on an iOS simulator through Maestro and on an iPhone through Appium (#399), with stand-ins for Apple's tools, both
+ * Cases on an iOS simulator through Maestro and on an iPhone through Appium, with stand-ins for Apple's tools, both
  * drivers and the phones. The last test uses the real ones on a simulator that runs, and is skipped without them.
  */
 import assert from 'node:assert/strict';

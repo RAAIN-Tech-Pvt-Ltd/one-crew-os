@@ -1,4 +1,4 @@
-/** One connector contract, kept by Google Drive and Slack: a person reaches only what the tool lets them, and it is in the trail (#178). */
+/** One connector contract, kept by Google Drive and Slack: a person reaches only what the tool lets them, and it is in the trail. */
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

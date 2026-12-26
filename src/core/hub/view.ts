@@ -1,7 +1,7 @@
 /**
- * The hub's side (#256): it reads every workspace report in the folder, re-checks each one, places it in the company's
+ * The hub's side: it reads every workspace report in the folder, re-checks each one, places it in the company's
  * scope tree from its repository (never from what the report says about itself), and shows a person the records of the
- * scopes they belong to and only totals for the rest (ADR 0013, decision 3).
+ * scopes they belong to and only totals for the rest.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

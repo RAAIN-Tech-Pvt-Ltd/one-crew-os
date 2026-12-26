@@ -1,7 +1,7 @@
 /**
  * Offboarding. Revoking access is consequential, so it runs only after an approved, current decision for it (the
  * register in decisions.ts), and a person is `offboarded` only after GitHub itself says they are no longer a member of
- * any of their teams and no longer a direct collaborator on any of the company's repositories (issue 216): the answer is
+ * any of their teams and no longer a direct collaborator on any of the company's repositories: the answer is
  * read back, not assumed. Until then they stay `offboarding` and the result lists what is still granted. Their open
  * issues and pull requests pass to the person the decision names, before access is revoked; with no one named they are
  * listed for someone to move. Decisions they authored are never touched; they stay attributed to the employee id.

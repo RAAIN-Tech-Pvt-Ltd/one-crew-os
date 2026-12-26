@@ -1,8 +1,8 @@
 /**
- * Company profiles (issue 236): a few answers about the company pick a starter set of roles, so a person gets value on
+ * Company profiles: a few answers about the company pick a starter set of roles, so a person gets value on
  * the first day without reading every pack. Every role a profile switches on only proposes outside the Inbox, has a
  * monthly budget no higher than its pack's and at most the starter cap, and tells the person only when it found
- * something. The workflows with steps for those roles use them from then on (issue 165).
+ * something. The workflows with steps for those roles use them from then on.
  */
 import { workflows } from '../workflows/engine.ts';
 import { readSettings, writeSettings, unconnected, type RoleSettings } from './pack.ts';

@@ -1,4 +1,4 @@
-// `--until-branch-merged` for personal rules (issue 221): a rule ends once its branch reaches the main line or is
+// `--until-branch-merged` for personal rules: a rule ends once its branch reaches the main line or is
 // deleted, as git on this computer sees it, and a branch with no work of its own is not yet merged.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

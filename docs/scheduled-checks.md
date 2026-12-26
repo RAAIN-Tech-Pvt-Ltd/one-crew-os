@@ -137,5 +137,4 @@ branch, as a **draft** pull request. The base branch is never pushed and nothing
 
 ## Where jobs run
 
-Jobs run on your computer or a server you control, with no limit, and all of it is free. Planned: a hosted runner, with
-room for ten jobs for each person.
+Jobs run on your computer or a server you control, with no limit, and all of it is free.

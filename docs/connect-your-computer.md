@@ -119,10 +119,10 @@ page shows. If your computer answers a chat question, the answer goes to the ser
 
 | You see | Do this |
 | --- | --- |
-| "but the sign-in ended" | it lasts eight hours: run `onecrew host connect` again |
+| "but the sign-in ended" | it ends after a week without use, or after 30 days: run `onecrew host connect` again |
 | the server says your computer is not connected | onecrew must be running: `onecrew ui start` |
 | a chat question stays on waiting | the server has no agent, so your computer answers: keep onecrew running and [sign in to Claude Code](agent-sign-in.md) |
 | "runs an older version" under **Company** | the server needs an update: an owner does it under **Settings**. Until then open its address in the browser |
-| you were signed out of the browser | after 30 minutes without use you sign in again |
+| you were signed out of the browser | after a week without use, or after 30 days, you sign in again. An owner can change this under **Settings**, **General**, **People** |
 
 To leave: `onecrew host disconnect`.

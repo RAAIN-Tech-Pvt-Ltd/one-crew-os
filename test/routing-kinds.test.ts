@@ -1,4 +1,4 @@
-/** One list of kinds: phases, stages and role sizes come from it, and a setting for a phase reaches every kind in it (#374, #375). */
+/** One list of kinds: phases, stages and role sizes come from it, and a setting for a phase reaches every kind in it. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

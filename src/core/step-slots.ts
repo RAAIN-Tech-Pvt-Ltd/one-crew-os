@@ -1,5 +1,5 @@
 /**
- * A limit on heavy check steps across everyone on a shared server (#267). Each person's steps already run one at a
+ * A limit on heavy check steps across everyone on a shared server. Each person's steps already run one at a
  * time (the lock in their own data home); on a server five people would still run five type checks at once. On a
  * machine marked as shared, a step also takes one of a fixed number of slots in the shared folder, and waits while all
  * are held. A laptop has no shared folder, so nothing changes there.

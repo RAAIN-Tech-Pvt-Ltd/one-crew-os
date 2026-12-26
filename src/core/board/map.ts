@@ -3,7 +3,8 @@
  * from the command line and the deck. Only an option the project already has can be chosen; nothing here creates a
  * status, so a mapping written here is one GitHub accepts at the first move.
  */
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { readRecord } from '../state.ts';
 import { dirname, join } from 'node:path';
 import { BOARD_FILE, ROLES } from './config.ts';
 import { DEFAULT_LABELS, DEFAULT_STATUSES, type BoardConfig, type Role, type StatusEntry } from './model.ts';
@@ -107,10 +108,7 @@ function ordered(statuses: StatusEntry[], live: readonly string[]): StatusEntry[
  */
 export function writeMapping(root: string, config: Pick<BoardConfig, 'project' | 'statusField'>, statuses: readonly StatusEntry[]): string {
   const path = join(root, BOARD_FILE);
-  let raw: Record<string, unknown> = {};
-  if (existsSync(path)) {
-    try { raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>; } catch { raw = {}; }
-  }
+  const raw = readRecord<Record<string, unknown>>(path, {});
   const out: Record<string, unknown> = {
     project: raw.project ?? config.project,
     statusField: raw.statusField ?? config.statusField,

@@ -1,5 +1,5 @@
 /**
- * A test case: a file a team keeps in its repository, `qa/cases/<name>.yaml` (issue 394). Its steps and expectations are
+ * A test case: a file a team keeps in its repository, `qa/cases/<name>.yaml`. Its steps and expectations are
  * plain words, as a person who tests by hand writes them; checks a machine can judge exactly may stand beside them.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';

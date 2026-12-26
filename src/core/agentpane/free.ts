@@ -1,5 +1,5 @@
 /**
- * A deck session that stops at its account's limit is offered a free model (#82). Nothing moves by itself: a deck
+ * A deck session that stops at its account's limit is offered a free model. Nothing moves by itself: a deck
  * session is the person's conversation, and OpenCode does not ask before each tool the way Claude Code does in the deck,
  * so the person types `continue free`. The free model is the first one the trust filter allows, as for `dispatch`.
  */

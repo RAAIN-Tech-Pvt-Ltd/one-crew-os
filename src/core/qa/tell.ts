@@ -1,4 +1,4 @@
-/** Says how a run ended when nobody was watching it: one Inbox item per thing that is run, and the delivery rules (issue 402). */
+/** Says how a run ended when nobody was watching it: one Inbox item per thing that is run, and the delivery rules. */
 import { send } from '../delivery/send.ts';
 import type { Seams } from '../delivery/router.ts';
 import { addNote, RoleStore } from '../roles/store.ts';

@@ -1,5 +1,5 @@
 /**
- * The hub's addresses for chat services, `/hooks/<service>` (issues 386, 387 and 81). One request is a press or a reply: checked to
+ * The hub's addresses for chat services, `/hooks/<service>`. One request is a press or a reply: checked to
  * come from the service, matched to an employee by the id the service gives, kept as that person's answer, and answered
  * in the service's own form so that the person sees what happened. Every press is in the audit trail, also a refused one.
  */

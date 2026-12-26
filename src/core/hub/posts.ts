@@ -1,12 +1,12 @@
 /**
- * Answers to company posts given in a chat channel (issue 386). A computer that has a post waiting tells the hub which
+ * Answers to company posts given in a chat channel. A computer that has a post waiting tells the hub which
  * people may answer it and gets a key, which the buttons carry; the channel calls the hub with the press; the hub keeps
  * the answer of a person it can name from the employee registry; the computer fetches it and applies it with every check
  * the terminal makes. The hub holds the topic and the approvers, never the post's words, and publishes nothing.
  */
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { line } from './inbox.ts';
 
 export const POST_ACTIONS = ['approve', 'change', 'reject'] as const;
@@ -21,8 +21,8 @@ interface Talk { seen: number; awaits?: { key: string; action: PostAction } }
 const NAME = /^[A-Za-z0-9][\w.-]{0,62}$/;
 export const KEY = /^[A-Za-z0-9_-]{22}$/;
 const file = (home: string): string => join(home, 'hub', 'posts.json');
-const talks = (home: string): Record<string, Talk> => readJson<{ talks?: Record<string, Talk> }>(join(home, 'hub', 'talks.json'), {}).talks ?? {};
-const read = (home: string): PostAsk[] => readJson<{ asks?: PostAsk[] }>(file(home), {}).asks ?? [];
+const talks = (home: string): Record<string, Talk> => readRecord<{ talks?: Record<string, Talk> }>(join(home, 'hub', 'talks.json'), {}).talks ?? {};
+const read = (home: string): PostAsk[] => readRecord<{ asks?: PostAsk[] }>(file(home), {}).asks ?? [];
 const write = (home: string, asks: PostAsk[]): void => writeJsonAtomic(file(home), { version: 1, asks: asks.slice(-KEEP) }, 0o600);
 
 /** Opens a post for answers and gives its key. A newer version of the same post closes the ones before it. */

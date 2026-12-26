@@ -1,4 +1,4 @@
-/** Claims taken on origin (#267): two clones of one repository, as two computers have, never start the same item. */
+/** Claims taken on origin: two clones of one repository, as two computers have, never start the same item. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';

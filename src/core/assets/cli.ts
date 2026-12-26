@@ -2,7 +2,7 @@
  * `onecrew assets init | update | export | video`: the asset commands that write files. `onecrew assets` alone lists
  * what is there. Assets go to the visuals companion when the workspace has one, else to `visuals/` in the project.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { workspacePaths } from '../paths.ts';
 import { findWorkspaceRoot, guessCompanion, loadConfig } from '../workspace.ts';
@@ -26,6 +26,12 @@ export function kitFolder(visuals: string, name: string): string {
   return scripts['brand:check'] ? guarded : join(visuals, 'brand-kit', slug(name));
 }
 
+/** The kits made here, for a command that names none. */
+const kitsIn = (visuals: string): string[] => ['products', 'brand-kit'].flatMap((d) => {
+  const at = join(visuals, d);
+  return existsSync(at) ? readdirSync(at).map((k) => join(at, k)).filter((k) => existsSync(join(k, 'brand.json'))) : [];
+});
+
 export function visualsRoot(from: string): string {
   const root = findWorkspaceRoot(resolve(from)) ?? resolve(from);
   return loadConfig(workspacePaths(root).config).companions?.visuals ?? guessCompanion(root, 'visuals').path ?? join(root, 'visuals');
@@ -37,7 +43,11 @@ export async function assetsCommand(from: string, args: string[], out: (t: strin
   const all = (name: string) => rest.flatMap((a, i) => (a === name && rest[i + 1] ? [rest[i + 1]!] : []));
   const visuals = flag('--visuals') ? resolve(from, flag('--visuals')!) : visualsRoot(from);
   const name = flag('--name') ?? basename(findWorkspaceRoot(resolve(from)) ?? resolve(from));
-  const dir = flag('--dir') ? resolve(from, flag('--dir')!) : kitFolder(visuals, name);
+  const usual = flag('--dir') ? resolve(from, flag('--dir')!) : kitFolder(visuals, name);
+  // The kit is named after the brand, and the folder often is not: with one kit here, that is the one meant.
+  const others = flag('--dir') || flag('--name') || existsSync(join(usual, 'brand.json')) || ['init', 'draft'].includes(action) ? [] : kitsIn(visuals);
+  if (others.length > 1) { out(`there are ${others.length} kits here: ${others.map((k) => basename(k)).join(', ')}. Say which: onecrew assets ${action} --name "<name>"`); return 2; }
+  const dir = others[0] ?? usual;
   const stored = join(dir, 'brand.json');
   const saved = existsSync(stored) ? (JSON.parse(readFileSync(stored, 'utf8')) as BrandInput) : null;
 

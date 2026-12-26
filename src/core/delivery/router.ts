@@ -1,5 +1,5 @@
 /**
- * One delivery router (#257, plan: .docs/channels-plan.md). A target is named once in `.onecrew/delivery.json` and reused
+ * One delivery router (plan: .docs/channels-plan.md). A target is named once in `.onecrew/delivery.json` and reused
  * by every job and role; rules decide which messages go to which target by scope, severity, kind and source, with quiet
  * hours and a digest. The Inbox stays the record: a message carries a title, its source and a pointer to the Inbox item,
  * never evidence, detail or source code, and a queued message whose Inbox item was answered or read is dropped, so every
@@ -8,17 +8,17 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { SEVERITIES, rank, type Severity } from '../roles/store.ts';
 
-/** Kinds that can be sent today, and the ones planned (#258, #259), which a rule may name but which do not send yet. */
+/** Kinds that can be sent today, and the ones planned, which a rule may name but which do not send yet. */
 export const BUILT = ['desktop', 'file', 'github-issue', 'push', 'slack', 'email', 'teams', 'discord', 'telegram', 'whatsapp'] as const;
 /** Kinds named but not built. None today; a delivery file that names an unknown kind still fails at once. */
 export const PLANNED = [] as const;
 export type TargetKind = (typeof BUILT)[number] | (typeof PLANNED)[number];
 /**
  * `escalated` is a role note that moved up the chart for want of an answer and `decided` is a person's answer to an
- * Inbox item (issue 279): each carries ids, a title, who and the answer, never a note's detail or evidence.
+ * Inbox item: each carries ids, a title, who and the answer, never a note's detail or evidence.
  */
 export const MESSAGE_KINDS = ['finding', 'question', 'briefing', 'job-failed', 'job-finished', 'escalated', 'decided'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
@@ -30,17 +30,17 @@ export interface Target {
   path?: string;
   /** The environment variable that holds the target's secret, for kinds that need one. Never the secret itself. */
   secretEnv?: string;
-  /** For `github-issue`: the repository, as owner/name, where each message becomes one issue (issue 260). */
+  /** For `github-issue`: the repository, as owner/name, where each message becomes one issue. */
   repo?: string;
-  /** For `push`: the company hub's host name, such as hub.example.com. Each message goes to your phones paired with it (issue 262). */
+  /** For `push`: the company hub's host name, such as hub.example.com. Each message goes to your phones paired with it. */
   hub?: string;
-  /** For `email`: who it goes to (addresses separated by commas), who it is from, and the server as host or host:port (issue 258). */
+  /** For `email`: who it goes to (addresses separated by commas), who it is from, and the server as host or host:port. */
   to?: string;
   from?: string;
   smtp?: string;
   /** For `email`: the account to sign in as, when it is not the from address. */
   user?: string;
-  /** For `telegram`: the chat the bot writes to, a numeric id or @channel (issue 259). */
+  /** For `telegram`: the chat the bot writes to, a numeric id or @channel. */
   chat?: string;
   /** For `whatsapp`: the business phone number's id in Meta, and the approved template and its language; `to` is one number. */
   phoneId?: string;
@@ -93,11 +93,11 @@ export interface Seams {
 }
 
 const cfgFile = (root: string): string => join(root, '.onecrew', 'delivery.json');
-export const config = (root: string): Config => readJson<Config>(cfgFile(root), { version: 1, targets: [], rules: [] });
+export const config = (root: string): Config => readRecord<Config>(cfgFile(root), { version: 1, targets: [], rules: [] });
 export const saveConfig = (root: string, c: Config): void => { const p = checkConfig(c); if (p.length) throw new Error(`refused: ${p.join('; ')}`); writeJsonAtomic(cfgFile(root), c); };
 const stateFile = (dir: string): string => join(dir, 'state.json');
 const logFile = (dir: string): string => join(dir, 'log.jsonl');
-const load = (dir: string): State => readJson<State>(stateFile(dir), { sent: {}, queue: [] });
+const load = (dir: string): State => readRecord<State>(stateFile(dir), { sent: {}, queue: [] });
 const save = (dir: string, s: State): void => writeJsonAtomic(stateFile(dir), s);
 const note = (dir: string, e: Entry): void => { mkdirSync(dir, { recursive: true }); appendFileSync(logFile(dir), `${JSON.stringify(e)}\n`); };
 export function readLog(dir: string): Entry[] {
@@ -273,7 +273,7 @@ export function flush(root: string, dir: string, seams: Seams, now = Date.now(),
 }
 
 /**
- * An answer on one surface closes the message on all (issue 260): what a message opened on a target, such as a GitHub
+ * An answer on one surface closes the message on all: what a message opened on a target, such as a GitHub
  * issue, is closed once its Inbox item was answered or read, wherever that happened. A close that fails is tried again
  * on the next flush.
  */

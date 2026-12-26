@@ -13,7 +13,10 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { type Ctx, args, command, out, readJson, repoRoot, table, today, UsageError, writeJson, writeText } from '../_shared/kit.ts';
+import { workspacePaths } from '../../core/paths.ts';
+import { readJson } from '../../core/state.ts';
+import { findWorkspaceRoot, loadConfig } from '../../core/workspace.ts';
+import { type Ctx, args, command, out, repoRoot, table, today, UsageError, writeJson, writeText } from '../_shared/kit.ts';
 
 interface Inputs {
   cash: number;
@@ -36,11 +39,13 @@ function bizRoot(p: { str(n: string): string | undefined }): string {
   const given = p.str('biz');
   if (given) return resolve(given);
   const root = repoRoot();
+  const chosen = loadConfig(workspacePaths(findWorkspaceRoot(root) ?? root).config).companions?.business;
+  if (chosen && existsSync(chosen)) return chosen;
   const name = basename(root);
   const stems = [name, ...name.split('-').map((_, i, a) => a.slice(0, a.length - i).join('-'))].filter((v, i, a) => v && a.indexOf(v) === i);
   const candidates = [join(root, 'business'), ...stems.flatMap((s) => ['business', 'internal', 'company', 'hq', 'strategy'].map((r) => join(dirname(root), `${s}-${r}`)))];
   for (const c of candidates) if (existsSync(join(c, 'products')) || existsSync(join(c, 'product'))) return c;
-  throw new Error('no business folder found (business/ or a sibling <repo>-business repository); pass --biz <dir>');
+  throw new Error('there is no business folder with a product yet. Make them: onecrew init --business business --create, then onecrew biz new product <name>. Or pass --biz <dir>');
 }
 
 function productDir(biz: string, slug: string | undefined): string {

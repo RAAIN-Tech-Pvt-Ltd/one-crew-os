@@ -43,8 +43,8 @@ summary: A stub for the capability's public page; the record under .docs/feature
 
 # ${title(name)}
 
-This page is a stub. What the capability does, and what is honestly not built, lives in the
-[capability record](../records/docs/features/${name}.html) and is kept with the code that implements it.
+This page is a stub. Write here what the capability does and what is not built, for a reader who cannot see the
+repository. The capability record it comes from is internal, so do not link to it.
 `;
 
 /** Reads a record's table row: the owner, the status text and the review date. */

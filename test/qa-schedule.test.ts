@@ -1,4 +1,4 @@
-/** QA runs nobody watches: on a schedule, in the background, no more at once than allowed, and told about at the end (#402). */
+/** QA runs nobody watches: on a schedule, in the background, no more at once than allowed, and told about at the end. */
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

@@ -41,8 +41,10 @@ export interface Desk { root: string; home: string; who: string | undefined; env
 /** The company Drive and one person's chat apps; both need to know which employee it is for. */
 export const companyHands = (d: Desk): Pick<Hands, 'drive' | 'chat'> => ({
   drive: async (folder, name, text) => {
-    const drive = driveOf(d.root, d.env), p = person(d.root, d.who), entry = drive?.layout.find((e) => e.key === folder), at = drive?.config.folders[folder];
+    const drive = driveOf(d.root, d.env), entry = drive?.layout.find((e) => e.key === folder), at = drive?.config.folders[folder];
     if (!drive || !entry || !at) throw new Error('that folder is not set up in the company Drive');
+    if (!d.who) throw new Error('OneCrew OS does not know which employee you are here: sign in to GitHub with the account the company registered');
+    const p = person(d.root, d.who);
     if (!passes(entry.write, p, entry.key.split('/').pop())) throw new Error(`${entry.name} is not a folder ${p.id} may write to`);
     const f = await drive.api.create(at, name.replace(/[\\/]/g, '-').slice(0, 150), DOC, { text, type: 'text/plain' });
     return `Written to ${entry.name} in Google Drive${f.webViewLink ? `: ${f.webViewLink}` : ''}`;

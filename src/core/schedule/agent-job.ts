@@ -22,7 +22,7 @@ import { dispatchAgent } from './agent-run.ts';
 import { test as protectedBy } from '../standards/governance.ts';
 import type { WorkStore } from '../work/store.ts';
 import { runCheck, stateDir, type RunDeps, type RunRecord } from './check-run.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { describeSources, gather, type SourceIo } from './sources.ts';
 import type { Stage } from '../routing/kinds.ts';
 import { showRoute } from '../routing/route.ts';
@@ -87,7 +87,7 @@ export const MAX_ATTEMPTS = 4;
 export interface Waiting { dir: string; branch: string; until: number; attempts: number; /** Set while a run is going: if it is still set when the schedule next looks, that run died (a crash, a power cut, a closed laptop). */ running?: boolean; /** The plan, when its stage is done, so a continued run does not plan again. */ plan?: string; /** Dollars already spent by this run's earlier attempts and stages. */ spent?: number; /** The commit the work started from. */ base?: string }
 
 const waitingFile = (d: RunDeps): string => join(stateDir(d.root, d.home), 'waiting.json');
-export const readWaiting = (d: RunDeps): Record<string, Waiting> => readJson<Record<string, Waiting>>(waitingFile(d), {});
+export const readWaiting = (d: RunDeps): Record<string, Waiting> => readRecord<Record<string, Waiting>>(waitingFile(d), {});
 const setWaiting = (d: RunDeps, id: string, w: Waiting | undefined): void => {
   const all = readWaiting(d);
   if (w) all[id] = w; else delete all[id];

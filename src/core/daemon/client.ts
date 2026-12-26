@@ -3,10 +3,10 @@ import { connect } from 'node:net';
 import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { workspacePaths } from '../paths.ts';
-import { waitGone } from '../proc.ts';
 import type { WorkspacePaths } from '../paths.ts';
 import { PROTOCOL_VERSION, createLineParser, encode, isEvent } from '../protocol.ts';
 import type { DaemonEvent, Message, Response } from '../protocol.ts';
+import { alive } from '../lock.ts';
 import { readJson } from '../state.ts';
 import { foreignOwner } from '../tenancy.ts';
 
@@ -54,7 +54,7 @@ export class Client {
   /** Connects to the workspace daemon, starting it if it is not running. */
   static async open(root: string, opts: { autostart?: boolean } = {}): Promise<Client> {
     const paths = workspacePaths(root);
-    // Never read another account's daemon token or start a daemon in their folder (#267).
+    // Never read another account's daemon token or start a daemon in their folder.
     const foreign = foreignOwner(paths.dir);
     if (foreign) throw new DaemonError(`${foreign}. If ONECREW_HOME is set for everyone, unset it so each account uses its own.`);
     const autostart = opts.autostart ?? true;
@@ -78,6 +78,15 @@ export class Client {
       await new Promise((r) => setTimeout(r, 150));
     }
     throw new DaemonError(`could not start the onecrew daemon (${lastError}). See ${paths.daemonLog}`);
+  }
+
+  /** Ends the service and waits until it is gone, so what it kept can be deleted or a new one started. */
+  async shutdown<T = unknown>(how: { stopServices?: boolean; endSession?: boolean; keepWeb?: boolean }): Promise<T> {
+    const said = await this.call<T>('shutdown', how);
+    this.close();
+    for (const until = Date.now() + 10_000; alive(this.daemonPid) && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+    if (alive(this.daemonPid)) throw new DaemonError(`the background service (pid ${this.daemonPid}) was asked to stop and is still running`);
+    return said;
   }
 
   private static spawnDaemon(root: string): void {
@@ -135,17 +144,6 @@ export class Client {
   close(): void {
     this.socket.destroy();
   }
-}
-
-/**
- * Ends the background service and waits until its process has gone: until then it holds its files, folder and address, so
- * whatever follows a stop (an uninstall, a new version, a script) would find them in use.
- */
-export async function shutdownDaemon<T = unknown>(client: Pick<Client, 'call'> & { daemonPid?: number }, params: { stopServices: boolean; endSession?: boolean; keepWeb?: boolean }): Promise<T> {
-  const pid = client.daemonPid;
-  const said = await client.call<T>('shutdown', params);
-  if (pid && !(await waitGone(pid, 10_000))) throw new DaemonError(`the background service (pid ${pid}) was asked to stop and is still running`);
-  return said;
 }
 
 /** Reads daemon.json without connecting: is a daemon recorded, and is its process alive? */

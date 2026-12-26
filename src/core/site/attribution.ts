@@ -1,5 +1,5 @@
 /**
- * Lead attribution and AI visibility, local and free (issue 163). A small first-party script records where a visitor
+ * Lead attribution and AI visibility, local and free. A small first-party script records where a visitor
  * came from (referrer, UTM tags, landing page) for the length of their visit and adds it to the site's forms as hidden
  * fields, so a submission carries its source to whatever already receives the form. The reports read a submissions
  * export and the web server's access log; nothing is sent to an analytics service.

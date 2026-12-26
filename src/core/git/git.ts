@@ -211,7 +211,7 @@ const TEST = /(^|\/)(tests?|__tests__|spec|e2e)(\/|$)|\.(test|spec)\.[a-z]+$|_te
 
 /** A conventional commit message drafted from the staged diff. It is a draft: the subject says what to fill in. */
 export function draftMessage(root: string): { message: string; files: string[] } {
-  const files = runGit(root, ['diff', '--cached', '--name-only']).split(/\r?\n/).filter(Boolean);
+  const files = runGit(root, ['diff', '-z', '--cached', '--name-only']).split('\0').filter(Boolean);
   if (!files.length) throw new GitError('nothing is staged to describe');
   const all = (re: RegExp) => files.every((f) => re.test(f));
   const type = all(/\.(md|mdx|txt|rst|adoc)$/i) ? 'docs'
@@ -268,7 +268,7 @@ export function compare(root: string, o: StandardsOptions | null, branch?: strin
   const [behind = '0', ahead = '0'] = runGit(root, ['rev-list', '--left-right', '--count', `${base}...${head}`]).trim().split(/\s+/);
   const commits = runGit(root, ['log', '--format=%h\t%s', '-n', '30', `${base}..${head}`]).split(/\r?\n/).filter(Boolean)
     .map((l) => { const [hash = '', subject = ''] = l.split('\t'); return { hash, subject: subject.slice(0, 100) }; });
-  const files = runGit(root, ['diff', '--name-only', `${base}...${head}`]).split(/\r?\n/).filter(Boolean).slice(0, 200);
+  const files = runGit(root, ['diff', '-z', '--name-only', `${base}...${head}`]).split('\0').filter(Boolean).slice(0, 200);
   return { branch: head, against: base, ahead: Number(ahead), behind: Number(behind), commits, files };
 }
 
@@ -360,6 +360,12 @@ export function show(root: string, ref = 'HEAD'): string {
   return runGit(root, ['show', '--stat', '--format=%h %s%n%an, %ad%n%n%b', ref]).trim();
 }
 
+/** One commit whole: its message, the files it touched and what changed in them. */
+export function showWhole(root: string, ref: string): string {
+  if (!/^[0-9a-f]{4,40}$/.test(ref)) throw new GitError(`'${ref}' is not a commit`);
+  return runGit(root, ['show', '--no-color', '--no-ext-diff', '--stat', '--patch', '--format=%s%n%an, %ad%n%n%b', ref]).trim();
+}
+
 /** What changed since the last commit, staged or not; an untracked file has no diff yet. */
 export function diff(root: string, path?: string): string {
   return runGit(root, ['diff', '--no-color', '--no-ext-diff', 'HEAD', '--', ...(path ? [path] : [])]).trimEnd();
@@ -367,8 +373,10 @@ export function diff(root: string, path?: string): string {
 
 export function stash(root: string, action: 'list' | 'push' | 'pop' | 'apply' | 'drop', o: { message?: string; index?: number; yes?: boolean } = {}): string {
   const ref = `stash@{${o.index ?? 0}}`;
+  const kept = tryGit(root, ['stash', 'list']).trim();
+  if (action !== 'push' && action !== 'list' && !kept.split('\n').some((l) => l.startsWith(`${ref}:`))) throw new GitError(kept ? `there is no ${ref}; onecrew git stash lists what is put aside` : 'nothing is put aside, so there is nothing to bring back or drop');
   switch (action) {
-    case 'list': return tryGit(root, ['stash', 'list']).trim() || 'no stashes';
+    case 'list': return kept || 'nothing is put aside. Put your changes aside with: onecrew git stash push';
     case 'push': return runGit(root, ['stash', 'push', '--include-untracked', ...(o.message ? ['-m', o.message] : [])]).trim();
     case 'pop': return runGit(root, ['stash', 'pop', ref]).trim();
     case 'apply': return runGit(root, ['stash', 'apply', ref]).trim();
@@ -383,7 +391,7 @@ export function tags(root: string): string[] {
 }
 
 export function createTag(root: string, name: string, message: string): string {
-  if (!/^[A-Za-z0-9._/-]+$/.test(name)) throw new GitError(`'${name}' is not a usable tag name`);
+  if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(name)) throw new GitError(`'${name}' is not a usable tag name`);
   runGit(root, ['tag', '-a', name, '-m', message || name]);
   return name;
 }

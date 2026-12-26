@@ -4,6 +4,7 @@
  * it changed, through the same merge as `role import`, so nothing is added twice. The folder is named on each machine
  * and kept in this workspace's own state, never in the repository.
  */
+import { readRecord } from '../state.ts';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { exportState, mergeRemote, type RoleStore } from './store.ts';
@@ -15,7 +16,8 @@ interface RelayState { folder?: string; seen: Record<string, number> }
 const stateFile = (store: RoleStore): string => join(store.dir, 'relay.json');
 
 export function readRelay(store: RoleStore): RelayState {
-  try { const s = JSON.parse(readFileSync(stateFile(store), 'utf8')) as RelayState; return { ...(s.folder ? { folder: s.folder } : {}), seen: s.seen ?? {} }; } catch { return { seen: {} }; }
+  const s = readRecord<Partial<RelayState>>(stateFile(store), {});
+  return { ...(s.folder ? { folder: s.folder } : {}), seen: s.seen ?? {} };
 }
 
 function writeRelay(store: RoleStore, s: RelayState): void {

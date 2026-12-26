@@ -1,4 +1,4 @@
-// An auditor reads the audit trail and never approves, rejects or answers anything (ADR 0013, issue 255).
+// An auditor reads the audit trail and never approves, rejects or answers anything.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,6 +91,6 @@ test('ignoring an item rejects it with a stated reason, so no one has to write o
   const st = storeAt(w);
   const pack = { name: 'qa', outputs: ['inbox'] as Pack['outputs'], autonomy: { inbox: 'act' } as Pack['autonomy'], runner: 'builtin:x', reportsTo: [] as string[] };
   recordRun(st, pack, { findings: [{ subject: 's', kind: 'k', title: 't', severity: 'info', evidence: [{ source: 'repository', ref: 'a:1' }] }] }, { roles: ['qa'], now: 1 });
-  await answerItem(w, st.items()[0]!.id, 'ignore', { now: 2 });
-  assert.match(JSON.stringify(storeAt(w).items()[0]), /ignored: nothing to do about it now/);
+  await answerItem(w, st.items()[0]!.id, 'reject', { now: 2 });
+  assert.equal(storeAt(w).items()[0]!.status, 'rejected', 'a reason is not needed');
 });

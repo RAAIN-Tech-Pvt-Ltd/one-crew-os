@@ -9,3 +9,11 @@ export function git(root: string, args: string[]): string {
     return '';
   }
 }
+
+/**
+ * The files a git command names. Git puts a name with a quote, a tab or a line break in quotes and escapes it, and then
+ * nothing finds that file: `-z` gives every name as it is.
+ */
+export function paths(root: string, args: readonly string[]): string[] {
+  return git(root, [args[0]!, '-z', ...args.slice(1)]).split('\0').filter(Boolean);
+}

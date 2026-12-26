@@ -11,7 +11,6 @@ import { loadShellDeps, release, type ShellDeps } from '../core/shell/pty.ts';
 import { PALETTES } from '../ui/theme.ts';
 import { LOGO_SVGS } from '../ui/brand-data.ts';
 import { PAGE_OSC } from '../ui/sixel.ts';
-import { APP_LANDING } from './pages.ts';
 
 /** Output kept so a reloaded page shows the screen again. */
 const KEPT = 200_000;
@@ -179,7 +178,7 @@ export const terminalPage = (): string => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>OneCrew OS</title>
 <link rel="stylesheet" href="/xterm.css">
 <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0c0c; } body { display: flex; flex-direction: column; } #screen { flex: 1; min-height: 0; padding: 4px 6px; } #note { color: #eee; background: #3a2a00; font: 14px system-ui; padding: 8px 12px; } #note button { margin-left: 12px; } #mark { position: absolute; z-index: 5; pointer-events: none; } #switch { display: flex; justify-content: flex-end; padding: 2px 8px; font: 13px system-ui; } #switch a { color: #ddd; padding: 4px 10px; border: 1px solid #555; border-radius: 6px; text-decoration: none; } #switch a:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }</style>
-</head><body><nav id="switch" aria-label="Switch"><a href="${APP_LANDING}" aria-label="Switch to the app">App</a></nav><div id="note" role="status">Opening onecrew…</div><div id="screen"></div>
+</head><body><nav id="switch" aria-label="Switch"><a href="/inbox" aria-label="Switch to the app">App</a></nav><div id="note" role="status">Opening onecrew…</div><div id="screen"></div>
 <script src="/xterm.js"></script><script src="/terminal.js"></script></body></html>`;
 
 // The size comes from one measured character, which saves a second package for fitting.

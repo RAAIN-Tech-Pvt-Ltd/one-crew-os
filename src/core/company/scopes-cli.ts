@@ -1,4 +1,4 @@
-/** `onecrew company scope ...`: the company, department, product and project tree (ADR 0012). */
+/** `onecrew company scope ...`: the company, department, product and project tree. */
 import { addRepo, addUnit, answer, CAP_KEYS, CAPS, chain, unitOf, type Cap, currentScope, effectivePolicy, KINDS, scopeChoices, scopeView, setCurrentScope, setPolicy, tree, validate, workspaceScopes, type Kind, type Tree } from './scopes.ts';
 import { applyImport, planImport } from './scopes-import.ts';
 import { actingEmployee, hasRegistry, deciding } from './people.ts';

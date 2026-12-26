@@ -1,5 +1,5 @@
 /**
- * Where findings go, measured (ADR 0014, issue 277). A scenario switches roles on, plants findings as each role would
+ * Where findings go, measured. A scenario switches roles on, plants findings as each role would
  * record them, and says which roles should get each one and whether a person should. Running it through the real
  * `recordRun` with the chart and watches gives routing precision and recall, the share of findings that reach a person,
  * the words a person reads per item, and how far a matter climbs before it reaches the top. A change to the chart, the
@@ -66,7 +66,7 @@ export function runScenario(sc: Scenario, packs: readonly Pack[]): RoutingScore 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** The headline limits from issue 277: routing at least 0.9 both ways, and at most 0.3 of findings reaching a person. */
+/** The headline limits: routing at least 0.9 both ways, and at most 0.3 of findings reaching a person. */
 export const TARGET = { precision: 0.9, recall: 0.9, personShare: 0.3 } as const;
 
 /** Each way a scenario is worse than its baseline or misses the target, in words. */

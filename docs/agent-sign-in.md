@@ -2,7 +2,7 @@
 
 Claude Code, Gemini CLI and OpenAI Codex (ChatGPT) on your own accounts. Setup records the choice; accounts, usage windows, dispatch and the ledger are on the agent accounts page.
 
-> Built (first version): `onecrew account`, `onecrew capacity`, `onecrew dispatch`, `onecrew queue` and `onecrew usage` run each provider's own command-line agent on your accounts; see [Agent accounts, limits and usage](agent-accounts-and-usage.md). The full agent runner with worktrees and verified delivery is still planned. Nothing in this page is needed to use the rest of onecrew.
+> Built (first version): `onecrew account`, `onecrew capacity`, `onecrew dispatch`, `onecrew queue` and `onecrew usage` run each provider's own command-line agent on your accounts; see [Agent accounts, limits and usage](agent-accounts-and-usage.md). Several agents at once, and proof of what they did, are the `fleet` and `verify` [modules](modules.md). Nothing in this page is needed to use the rest of onecrew.
 
 For OpenCode, Copilot, Qwen, Cline, Aider, Goose and others, see [using any coding agent](agent-tools.md).
 
@@ -11,7 +11,7 @@ For OpenCode, Copilot, Qwen, Cline, Aider, Goose and others, see [using any codi
 | Agent | Command | Signs in with | API key variable | Reads |
 | --- | --- | --- | --- | --- |
 | Claude Code | `claude` | your Anthropic account (Claude subscription): `onecrew agent login claude` runs `claude auth login` | `ANTHROPIC_API_KEY` | `CLAUDE.md` |
-| Gemini CLI | `gemini` | your Google account, chosen when `gemini` first starts | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `GEMINI.md` |
+| Gemini CLI | `gemini` | a Gemini Code Assist Standard or Enterprise licence, or a paid API key. Free, Google AI Pro and Ultra accounts [moved to Antigravity CLI](https://github.com/google-gemini/gemini-cli#readme) (`agy`) on 2026-06-18 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | `GEMINI.md` |
 | OpenAI Codex | `codex` | your ChatGPT plan, with `codex login` | `OPENAI_API_KEY` | `AGENTS.md` |
 
 All three are equal in onecrew: setup offers each, `onecrew agent` detects each, `onecrew account` and `onecrew dispatch` run each, and

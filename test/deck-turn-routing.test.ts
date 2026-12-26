@@ -1,4 +1,4 @@
-/** Each turn in the deck runs on the model its kind of work is given (#376), and says so only when that changes. */
+/** Each turn in the deck runs on the model its kind of work is given, and says so only when that changes. */
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

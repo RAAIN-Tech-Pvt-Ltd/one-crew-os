@@ -1,4 +1,4 @@
-/** Test cases as files: what is one, what is refused, and that writing one reads back the same (#394). */
+/** Test cases as files: what is one, what is refused, and that writing one reads back the same. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

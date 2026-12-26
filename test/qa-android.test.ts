@@ -1,5 +1,5 @@
 /**
- * Cases on an Android phone (#398), with stand-ins for adb, the emulator and Maestro. The last test uses the real ones,
+ * Cases on an Android phone, with stand-ins for adb, the emulator and Maestro. The last test uses the real ones,
  * on an emulator that runs, and is skipped without them.
  */
 import assert from 'node:assert/strict';
@@ -80,7 +80,7 @@ test('its own recording is watched as it comes and is the video of the run; with
 const chrome = findBrowser(), built = existsSync(new URL('../build/web-app/index.html', import.meta.url));
 test('the run page plays the recording in a real browser', { skip: posix || (!chrome ? 'no Chrome, Chromium or Edge here' : built ? false : 'the web app is not built (npm run web:build)') }, async () => {
   const p = qaPhone('android', { cases: { coupon: PHONE_CASE('android') } }), runs = new QaRuns(p.root, p.home), page = qaPageApi({ root: p.root, home: p.home });
-  const host = new WebHost({ app: true, endpoints: page.endpoints, actions: page.actions, files: page.files, screens: page.screens, tapes: page.tapes }), started = await host.start();
+  const host = new WebHost({ endpoints: page.endpoints, actions: page.actions, files: page.files, screens: page.screens, tapes: page.tapes }), started = await host.start();
   const browser = await launch(chrome!), cdp = await Cdp.open(browser.ws, false);
   const { targetId } = await cdp.send('Target.createTarget', { url: started.url! }) as { targetId: string }, { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }) as { sessionId: string };
   const ask = async <T,>(expression: string): Promise<T> => ((await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId)) as { result: { value: T } }).result.value;

@@ -1,12 +1,15 @@
 /**
  * The evidence ledger: an append-only, hash-chained JSON Lines file in `<repo>/.onecrew/evidence/ledger.jsonl`.
- * Each entry's hash covers the previous hash and the entry's own canonical JSON, so editing, removing or reordering a
- * line breaks the chain and `verifyChain` names the first broken line. It is meant to be committed with the code.
+ * Each entry's hash covers the hash before it and the entry's own canonical JSON, so editing, removing or reordering a
+ * line breaks the chain and `verifyChain` names the first broken line. It is meant to be committed with the code, and
+ * the entries of two branches both stay when they meet (`src/core/chain.ts`).
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { addLine, checkChain, keepBothSides, readChain, tips, type ChainCheck } from '../chain.ts';
+import { withLock } from '../lock.ts';
 
 export type EntryKind = 'gates' | 'integrity' | 'approval' | 'review';
 
@@ -43,7 +46,7 @@ export interface LedgerEntry {
   /** A recorded reason when someone overrode a failure. */
   override?: string;
   note?: string;
-  prev: string;
+  prev: string | string[];
   hash: string;
 }
 
@@ -59,39 +62,24 @@ export function canonical(v: unknown): string {
   return JSON.stringify(v);
 }
 
-function entryHash(e: Omit<LedgerEntry, 'hash'>): string {
-  return createHash('sha256').update(e.prev).update('\n').update(canonical({ ...e, prev: undefined })).digest('hex');
-}
+const entryHash = (e: Omit<LedgerEntry, 'hash'>): string =>
+  createHash('sha256').update([e.prev].flat().join('\n')).update('\n').update(canonical({ ...e, prev: undefined })).digest('hex');
 
-export function readLedger(root: string): LedgerEntry[] {
-  const f = ledgerFile(root);
-  if (!existsSync(f)) return [];
-  return readFileSync(f, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as LedgerEntry);
-}
-
-export function verifyChain(entries: LedgerEntry[]): { ok: true } | { ok: false; line: number; reason: string } {
-  let prev = 'genesis';
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if (e.prev !== prev) return { ok: false, line: i + 1, reason: 'previous hash does not match (a line was removed, reordered or edited)' };
-    const { hash, ...rest } = e;
-    if (entryHash(rest) !== hash) return { ok: false, line: i + 1, reason: 'entry was edited after it was written' };
-    if (e.seq !== i + 1) return { ok: false, line: i + 1, reason: 'sequence number out of order' };
-    prev = hash;
-  }
-  return { ok: true };
-}
+export const readLedger = (root: string): LedgerEntry[] => readChain<LedgerEntry>(ledgerFile(root));
+export const verifyChain = (entries: LedgerEntry[]): ChainCheck => checkChain(entries, entryHash);
 
 export function appendEntry(root: string, e: Omit<LedgerEntry, 'seq' | 'prev' | 'hash' | 'at'> & { at?: string }): LedgerEntry {
-  const all = readLedger(root);
-  const chain = verifyChain(all);
-  if (!chain.ok) throw new Error(`the evidence ledger is broken at line ${chain.line} (${chain.reason}); restore it from git before adding evidence`);
-  const base = { ...e, at: e.at ?? new Date().toISOString(), seq: all.length + 1, prev: all.at(-1)?.hash ?? 'genesis' };
-  const full = { ...base, hash: entryHash(base) } as LedgerEntry;
-  const f = ledgerFile(root);
-  mkdirSync(dirname(f), { recursive: true });
-  appendFileSync(f, JSON.stringify(full) + '\n');
-  return full;
+  const file = ledgerFile(root);
+  return withLock(`${file}.lock`, () => {
+    const all = readLedger(root);
+    const chain = verifyChain(all);
+    if (!chain.ok) throw new Error(`the evidence ledger is broken at line ${chain.line} (${chain.reason}); restore it from git before adding evidence`);
+    const base = { ...e, at: e.at ?? new Date().toISOString(), seq: all.reduce((n, x) => Math.max(n, x.seq), 0) + 1, prev: tips(all) };
+    const full = { ...base, hash: entryHash(base) } as LedgerEntry;
+    keepBothSides(dirname(file), ['ledger.jsonl']);
+    addLine(file, full);
+    return full;
+  });
 }
 
 function gitRaw(cwd: string, argv: string[]): string {

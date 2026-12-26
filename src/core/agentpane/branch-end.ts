@@ -1,5 +1,5 @@
 /**
- * `--until-branch-merged` for personal rules (issue 221): a rule that ends once a branch is merged into the
+ * `--until-branch-merged` for personal rules: a rule that ends once a branch is merged into the
  * repository's main line, or deleted. It reads only what git on this computer knows, so a merge on the forge shows
  * after the next fetch or pull; nothing is asked of the network.
  */

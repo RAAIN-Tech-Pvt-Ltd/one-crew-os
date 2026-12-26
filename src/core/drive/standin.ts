@@ -1,7 +1,7 @@
 /**
- * A stand-in for the company's Google Drive, kept in one JSON file (issue 171: build now, connect later). It answers the
+ * A stand-in for the company's Google Drive, kept in one JSON file (build now, connect later). It answers the
  * same port as the Google adapter, so the layout, the access checks and the exports are built and tested before the
- * company connects its Drive. It never deletes or moves a file either.
+ * company connects its Drive. It never deletes a file either.
  */
 import { randomBytes } from 'node:crypto';
 import { readRecord, writeJsonAtomic } from '../state.ts';
@@ -47,6 +47,11 @@ export class StandInDrive implements DriveApi {
   }
   async permissions(fileId: string): Promise<DrivePermission[]> { return (this.get(fileId)?.permissions ?? []).map((p, i) => ({ ...p, id: String(i) })); }
   async content(fileId: string): Promise<string> { return this.get(fileId)?.text ?? ''; }
+  /** Office and PDF files are kept as base64 text here. */
+  async bytes(file: Pick<DriveFile, 'id' | 'mimeType'>): Promise<Buffer> {
+    const text = this.get(file.id)?.text ?? '';
+    return Buffer.from(text, /^application\/(pdf|vnd\.openxml)/.test(file.mimeType) ? 'base64' : 'utf8');
+  }
 
   async create(parentId: string, name: string, mimeType: string, body?: { text: string; type: string }): Promise<DriveFile> {
     const parent = this.get(parentId);
@@ -76,6 +81,21 @@ export class StandInDrive implements DriveApi {
     if (!f) throw new Error(`no file ${fileId}`);
     f.permissions = f.permissions.filter((_, i) => String(i) !== permissionId);
     this.save();
+  }
+
+  async grant(fileId: string, permission: Omit<DrivePermission, 'id'>): Promise<void> {
+    const f = this.get(fileId);
+    if (!f) throw new Error(`no file ${fileId}`);
+    f.permissions.push({ ...permission });
+    this.save();
+  }
+  async place(fileId: string, to: { name?: string; folder?: string }): Promise<DriveFile> {
+    const f = this.get(fileId);
+    if (!f || (to.folder && !this.get(to.folder))) throw new Error(`no file ${fileId}`);
+    if (to.name) f.name = to.name;
+    if (to.folder) f.parents = [to.folder];
+    this.save();
+    return this.view(f);
   }
 
   /** Sharing changed as a person would change it in Drive: used by tests and to set the stand-in up. */

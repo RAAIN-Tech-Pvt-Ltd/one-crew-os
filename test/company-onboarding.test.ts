@@ -1,4 +1,4 @@
-// Onboarding (issue 174): GitHub access is granted on an approved hiring decision, by a person who may approve hiring,
+// Onboarding: GitHub access is granted on an approved hiring decision, by a person who may approve hiring,
 // and each grant is read back; onboarding is complete only when GitHub confirms every grant.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync } from 'node:fs';

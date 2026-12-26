@@ -1,5 +1,5 @@
 /**
- * Where cases come from (issue 394): a requirements document, a GitHub issue, or the pages of a part of the app. What is
+ * Where cases come from: a requirements document, a GitHub issue, or the pages of a part of the app. What is
  * proposed is a draft beside the workspace's data; a file in the repository is written only when a person accepts it.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';

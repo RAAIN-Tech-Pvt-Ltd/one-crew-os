@@ -1,4 +1,4 @@
-/** The QA page: choosing, starting and watching runs, and answering drafts and findings, over the web app's own API (#403). */
+/** The QA page: choosing, starting and watching runs, and answering drafts and findings, over the web app's own API. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -106,7 +106,7 @@ test('drafts and findings are answered on the page as in the terminal', async (t
   t.after(p.stop);
   const all = await p.get<{ drafts: { id: string }[]; findings: { item: string; needsApproval: boolean; wouldWrite: string[] }[] }>('/api/qa');
   assert.equal(all.drafts[0]!.id, d.id);
-  assert.ok(all.findings[0]!.needsApproval && /would file a bug in acme\/shop/.test(all.findings[0]!.wouldWrite[0]!));
+  assert.ok(all.findings[0]!.needsApproval && /Creates a bug in acme\/shop/.test(all.findings[0]!.wouldWrite[0]!));
   assert.equal((await p.act('qa-accept', { id: d.id, cases: ['second'] })).status, 200);
   assert.deepEqual(['first', 'second'].map((x) => existsSync(join(s.root, 'qa', 'cases', `${x}.yaml`))), [false, true]);
   assert.match((await p.act('qa-reject', { id: 'D-99' })).error!, /D-99/);

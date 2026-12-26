@@ -66,7 +66,7 @@ function actor(root: string, who: Who | undefined): Actor {
 
 function ctx(root: string, who?: Who): ToolCtx {
   const a = actor(root, who);
-  return { root, o: options(root), session: a.session, agent: a.agent };
+  return { root, o: options(root), session: a.session, agent: a.agent, projects: projects(root) };
 }
 
 function projects(root: string): { name: string; dir: string }[] {

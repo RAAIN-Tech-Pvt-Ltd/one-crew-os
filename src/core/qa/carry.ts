@@ -1,11 +1,12 @@
 /**
- * Carrying out one case (issue 396). The agent gets the screen's own tools and two more: one that ends a step and one that
+ * Carrying out one case. The agent gets the screen's own tools and two more: one that ends a step and one that
  * judges an expectation. This keeps what happened: the order of the steps, a picture after each, the exact checks, and
  * whether it passed. The agent never says "passed"; that follows from the steps, the checks and what it saw.
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { redact } from '../agentops/failures.ts';
+import { isCode } from './accounts.ts';
 import type { Case, Check } from './cases.ts';
 import { said, type Tool, type ToolResult } from './mcp.ts';
 import { FOUND, type CaseRun, type Found } from './runs.ts';
@@ -77,7 +78,7 @@ export class Carrier {
       `Case: ${this.c.name}`, '',
       'Steps:', ...this.run.steps.map((x) => `${x.n}. ${x.text}${x.state === 'done' ? '  (done)' : x === s ? (x.did.length ? '  (this one is next, and part of it is done: look where it is)' : '  (this one is next)') : ''}`), '',
       'Expected after the last step:', ...this.run.expect.map((e, i) => `${i + 1}. ${e.text}${e.met === undefined ? '' : `  (judged: ${e.met ? 'met' : 'not met'})`}`),
-      ...(Object.keys(this.secrets).length ? ['', `Test accounts: type these names exactly as they are written, and the real value is put in: ${Object.keys(this.secrets).join(', ')}`] : []),
+      ...(Object.keys(this.secrets).length ? ['', `Test accounts: type these names exactly as they are written, and the real value is put in: ${Object.keys(this.secrets).join(', ')}${Object.keys(this.secrets).some(isCode) ? '. A name that ends in _AUTHENTICATOR gives the code the authenticator app shows at that moment' : ''}`] : []),
     ].join('\n');
   }
 

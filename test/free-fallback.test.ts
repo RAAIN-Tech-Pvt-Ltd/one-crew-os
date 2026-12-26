@@ -1,4 +1,4 @@
-// Every paid account at its limit: the work moves to a free model the trust filter allows, and says so (#82).
+// Every paid account at its limit: the work moves to a free model the trust filter allows, and says so.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -84,7 +84,7 @@ test('OpenCode events give the text, the tokens and an error', () => {
   assert.equal(parseOpencodeResult('plain words').text, 'plain words');
 });
 
-// A step that only reads may go on on a free model, in a throwaway copy of the project (#82).
+// A step that only reads may go on on a free model, in a throwaway copy of the project.
 function gitProject(): string {
   const dir = mkdtempSync(join(tmpdir(), 'crew-copy-'));
   const g = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });

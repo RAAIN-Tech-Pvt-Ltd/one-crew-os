@@ -1,4 +1,4 @@
-// Role assistants in workflows (issue 165): a role that is on takes its steps, a role that may only read never gets a
+// Role assistants in workflows: a role that is on takes its steps, a role that may only read never gets a
 // step that changes files, every gate stays a person's, and each role's reliability is counted.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

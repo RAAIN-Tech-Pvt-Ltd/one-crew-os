@@ -1,3 +1,4 @@
+import { readQueueFile } from '../src/core/work/queue-file.ts';
 import { uninstall } from '../src/core/uninstall.ts';
 import { planUninstall } from '../src/core/standards/uninstall.ts';
 import assert from 'node:assert/strict';
@@ -204,7 +205,7 @@ test('guided setup installs the chosen standards kit and session continuity only
   assert.equal(o.preset, 'minimal');
   assert.equal(o.forbidAgentSignatures, true);
   assert.deepEqual([o.work.source, o.work.oneList], ['manual', true]);
-  const q = JSON.parse(readFileSync(join(r.root, '.todo', 'queue.json'), 'utf8')) as { order: string[] };
+  const q = readQueueFile(join(r.root, '.todo', 'queue.json'))!;
   assert.equal(q.order.length, 2, 'the list was moved into .todo/tasks.md');
 
   const r2 = makeRepo();

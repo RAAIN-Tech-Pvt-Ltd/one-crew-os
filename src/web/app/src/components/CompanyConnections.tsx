@@ -1,5 +1,6 @@
 // GitHub, Google Drive and Slack for the whole company: one button each. The button leads to the service's own page, the
 // person allows it there, and the service sends them back here. What only they can do first is in the window, in order.
+import { DRIVE_FILES, SERVICES } from '../../../../core/documents/covered.ts';
 import { useState, type ReactNode } from 'react';
 import { Copy, FolderGit2, HardDrive, Link2, LoaderCircle, MessageSquare, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -68,10 +69,26 @@ const KEY_STEPS = [
   <>Open the downloaded file in a text editor, copy all of it, and paste it below with the folder's address. Delete the file once this is connected.</>,
 ];
 
-export const Service = ({ icon: Icon, name, about, state, good, children }: { icon: typeof Link2; name: string; about: ReactNode; state: string; good: boolean; children: ReactNode }) => (
+const HOW = { read: 'Read', name: 'Name only', no: 'Not read' } as const;
+/** What a connection reads, writes and never does, said where it is connected. */
+export function Covers({ id }: { id: string }) {
+  const s = SERVICES.find((x) => x.id === id)!;
+  return (
+    <details className="col-span-full rounded-md border bg-muted/30 px-3 py-2 text-xs">
+      <summary className="cursor-pointer font-medium">What {s.name} is used for<span className="sr-only"> by OneCrew OS</span></summary>
+      <dl className="mt-2 grid gap-x-3 gap-y-1.5 text-muted-foreground @2xl:grid-cols-[6rem_1fr] [&_dt]:font-medium [&_dt]:text-foreground">
+        <dt>Reads</dt><dd>{s.reads}</dd><dt>Writes</dt><dd>{s.writes}</dd><dt>Never</dt><dd>{s.never}</dd><dt>Who sees it</dt><dd>{s.who}</dd>
+      </dl>
+      {id === 'drive' ? <ul aria-label="Kinds of files" className="mt-3 divide-y border-t">{DRIVE_FILES.map((f) => <li key={f.what} className="grid gap-x-3 gap-y-0.5 py-1.5 @2xl:grid-cols-[14rem_5.5rem_1fr]"><span className="font-medium">{f.what}</span><span className={f.how === 'read' ? 'text-success' : 'text-warning'}>{HOW[f.how]}</span><span className="text-muted-foreground">{f.detail}</span></li>)}</ul> : null}
+    </details>
+  );
+}
+
+export const Service = ({ icon: Icon, name, about, state, good, covers, children }: { /** The connection whose uses are listed under it. */ covers?: string; icon: typeof Link2; name: string; about: ReactNode; state: string; good: boolean; children: ReactNode }) => (
   <li className="grid gap-3 px-3 py-4 text-sm @2xl:grid-cols-[1fr_auto] @2xl:items-center">
     <div className="flex min-w-0 gap-3"><Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden /><div className="min-w-0"><p className="flex flex-wrap items-center gap-2 font-medium">{name}<Badge variant={good ? 'success' : 'warning'}>{state}</Badge></p><p className="break-words text-xs text-muted-foreground">{about}</p></div></div>
     <div className="flex flex-wrap gap-2 @2xl:justify-end">{children}</div>
+    {covers ? <Covers id={covers} /> : null}
   </li>
 );
 
@@ -82,7 +99,7 @@ const gone = (r: unknown) => leave(r as Leave);
 export function SlackRow({ slack, reload }: { slack: Connect['slack']; reload: () => void }) {
   const remove = removal(reload);
   return (
-      <Service icon={MessageSquare} name="Slack" good={slack.team !== undefined} state={slack.team ? 'Connected' : 'Not connected'} about={slack.team ? `${slack.team}, connected by ${slack.by}.` : 'Messages to people and channels, and what your channels say, for the assistants.'}>
+      <Service covers="slack" icon={MessageSquare} name="Slack" good={slack.team !== undefined} state={slack.team ? 'Connected' : 'Not connected'} about={slack.team ? `${slack.team}, connected by ${slack.by}.` : 'Messages to people and channels, and what your channels say, for the assistants.'}>
         {slack.clientId ? <ConnectButton kind="slack" name="Slack" again={slack.team !== undefined} /> : null}
         <FormAction action="connect-start" extra={{ kind: 'slack' }} confirm label={slack.clientId ? 'Change' : 'Connect'} size="sm" variant={slack.clientId ? 'ghost' : 'default'} icon={Link2} title="Connect Slack" submit="Go to Slack" onDone={gone} steps={slackSteps(slack.make)}
           description="Slack wants your company to have an app of its own. It takes a minute, once."
@@ -99,7 +116,7 @@ export function CompanyConnections({ c, drive, person, reload }: { c: Connect; d
       <CardHeader><CardTitle>Work tools</CardTitle><CardDescription>Press Connect, allow it on the other page, and you come back here. Each is connected once, for everyone.</CardDescription></CardHeader>
       <CardContent className="grid gap-3 pt-3">
         <ul className="divide-y rounded-lg border">
-          <Service icon={FolderGit2} name="GitHub" good={github ? github.installed && !github.problem : person} state={github ? (github.problem ? 'Needs you' : github.installed ? 'Connected' : 'Not installed yet') : person ? 'A person\'s account' : 'Not connected'}
+          <Service covers="github" icon={FolderGit2} name="GitHub" good={github ? github.installed && !github.problem : person} state={github ? (github.problem ? 'Needs you' : github.installed ? 'Connected' : 'Not installed yet') : person ? 'A person\'s account' : 'Not connected'}
             about={github?.problem ?? (github ? `${github.owner}, through your company's own app ${github.app}.` : person ? 'The server works as the person who signed in, and stops when they leave. Connect the company\'s own app instead; until then all goes on as it is.' : 'Teams and invitations, the company\'s records, pull requests, issues and checks.')}>
             {github ? <>
               {github.problem || !github.installed ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('connect-check', {}), reload)}><RefreshCw />Check again</Button> : null}
@@ -109,10 +126,10 @@ export function CompanyConnections({ c, drive, person, reload }: { c: Connect; d
               <FormAction action="connect-start" extra={{ kind: 'github' }} confirm label="Connect" size="sm" variant="default" icon={Link2} title="Connect GitHub" submit="Go to GitHub" onDone={gone}
                 description="GitHub shows an app made for your company. An owner of the organization presses Create, then Install and chooses the repositories."
                 fields={[{ name: 'org', label: 'Your GitHub organization', required: true, placeholder: 'acme', hint: 'The name in github.com/<name>' }]} />
-              <SignInButton what="server-github" name="GitHub with a person's account" again={person} onDone={reload} />
+              <SignInButton quiet label="Use a person's account" what="server-github" name="GitHub with a person's account" again={person} onDone={reload} />
             </>}
           </Service>
-          <Service icon={HardDrive} name="Google Drive" good={drive.account !== undefined} state={drive.account ? 'Connected' : 'Not connected'} about={drive.account ? `As ${drive.account}. ${drive.folders} of ${drive.of} folders are set up.` : 'The company\'s folders: knowledge, policies, legal, finance, HR and one for each department.'}>
+          <Service covers="drive" icon={HardDrive} name="Google Drive" good={drive.account !== undefined} state={drive.account ? 'Connected' : 'Not connected'} about={drive.account ? `As ${drive.account}. ${drive.folders} of ${drive.of} folders are set up.` : 'The company\'s folders: knowledge, policies, legal, finance, HR and one for each department.'}>
             {google.clientId ? <ConnectButton kind="google" name="Google Drive" again={drive.account !== undefined} /> : null}
             <FormAction action="connect-start" extra={{ kind: 'google' }} confirm label={google.clientId ? 'Change' : 'Connect'} size="sm" variant={google.clientId ? 'ghost' : 'default'} icon={Link2} title="Connect Google Drive" submit="Sign in with Google" onDone={gone} steps={googleSteps(google.back)}
               description="Google wants your company to register once. After that, connecting is one press."
@@ -123,7 +140,7 @@ export function CompanyConnections({ c, drive, person, reload }: { c: Connect; d
                 fields={[{ name: 'key', label: 'Everything in the key file', kind: 'area', required: true, placeholder: '{ "type": "service_account", ... }' }, { name: 'folder', label: 'The folder\'s address', required: true, placeholder: 'https://drive.google.com/drive/folders/...' }]} />}
           </Service>
         </ul>
-        <Notice tone="info">OneCrew OS does not change who may open a folder in Google Drive. Everyone the top folder is shared with can open them all, HR, Finance and Legal too, so share it with the company owners only until you have limited those in Google Drive.</Notice>
+        <Notice tone="info">Connecting changes nobody's access. Everyone the top folder is shared with can open what is inside it, HR, Finance and Legal too, so share it with the company owners only until an owner has approved the plan on the Access page, under Google Drive.</Notice>
       </CardContent>
     </Card>
   );

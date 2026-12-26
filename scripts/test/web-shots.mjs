@@ -21,7 +21,7 @@ import { QaRuns } from '../../src/core/qa/runs.ts';
 import { fixture } from './ui-shots.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const PAGES = ['inbox', 'people', 'pipeline', 'server', 'decisions', 'briefings', 'roles', 'runs', 'posts', 'projects', 'work', 'jobs', 'agent-runs', 'agents', 'models', 'git', 'pulls', 'quality', 'qa', 'connections', 'setup', 'settings'];
+export const PAGES = ['inbox', 'people', 'pipeline', 'server', 'decisions', 'briefings', 'roles', 'runs', 'posts', 'projects', 'work', 'jobs', 'agent-runs', 'agents', 'models', 'git', 'pulls', 'quality', 'qa', 'connections', 'setup', 'settings', 'access', 'documents'];
 /** Views of a page that look nothing like the page itself, by the name of their pictures. */
 export const VIEWS = ['qa-pulls', 'qa-run', 'qa-findings', 'qa-drafts'];
 export const SIZES = { laptop: [1440, 900], phone: [390, 844] };
@@ -38,7 +38,7 @@ export function pageProblems({ text, errors, over = 0, covered = [] }) {
   return found;
 }
 
-/** Runs in the page: controls that lie over each other, and a chosen tab that is outside the window. */
+/** Runs in the page: controls that lie over each other, a chosen tab that is outside the window, and a row meant to scroll sideways that also scrolls down. */
 export function coveredControls() {
   const name = (e) => (e.getAttribute('aria-label') || e.innerText || e.tagName).trim().split('\n')[0].slice(0, 40);
   const seen = [...document.querySelectorAll('main button, main a[href], main input, main select, main textarea')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter(({ r }) => r.width > 2 && r.height > 2);
@@ -52,6 +52,7 @@ export function coveredControls() {
     const r = e.getBoundingClientRect();
     if (r.width && r.left >= 0 && r.right > innerWidth + 3) found.push(`the chosen tab "${name(e)}" is cut off`);
   }
+  for (const e of document.querySelectorAll('.overflow-x-auto')) if (e.clientHeight && e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY !== 'hidden') found.push(`"${name(e)}" also scrolls up and down`);
   return found.slice(0, 5);
 }
 

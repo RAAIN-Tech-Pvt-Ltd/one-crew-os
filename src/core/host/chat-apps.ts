@@ -12,7 +12,7 @@ import { GRAPH_VERSION, TELEGRAM_TOKEN } from '../delivery/chat.ts';
 import { answered, chatServices, DISCORD_API, setChatService, TELEGRAM_API, TELL, type ChatService, type Fetch } from '../delivery/services.ts';
 import { CHAT_SECRETS, DISCORD_COMMAND, WHATSAPP_VERIFY } from '../hub/chat.ts';
 import { newLink } from '../hub/chat-links.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { SecretStore } from '../storage/types.ts';
 import { secretNamed, secretStore } from '../storage/vault.ts';
 
@@ -28,7 +28,7 @@ export interface ChatAppsDesk { root: string; home: string; /** The company serv
 /** What is known about a connected app and is no secret. */
 interface About { name: string; link?: string; answers?: boolean; note?: string; /** What a person still pastes at the service, so that answers come back. */ paste?: { address: string; word: string } }
 const file = (home: string): string => join(home, 'host', 'chat-apps.json');
-const about = (home: string): Partial<Record<ChatApp, About>> => readJson(file(home), {});
+const about = (home: string): Partial<Record<ChatApp, About>> => readRecord(file(home), {});
 const remember = (home: string, app: ChatApp, a: About | undefined): void => { const { [app]: _, ...rest } = about(home); writeJsonAtomic(file(home), a ? { ...rest, [app]: a } : rest, 0o600); };
 const secretsOf = (d: ChatAppsDesk): SecretStore => d.secrets ?? secretStore(d.home, d.env);
 const word = (v: unknown): string => String(v ?? '').trim();

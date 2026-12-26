@@ -7,14 +7,14 @@ import { employees, resolve, type Resolved } from '../company/people.ts';
 import { placesFor, preferences, savePreferences } from '../company/preferences.ts';
 import type { Item } from '../roles/store.ts';
 import type { RunRecord } from '../schedule/check-run.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { jobResult, roleResult } from './here.ts';
 import { companyHands, handOver, type Desk, type Result } from './places.ts';
 
 export interface Report { id: string; from: string; title: string; lines: string[]; at: number; read?: boolean }
 const KEEP = 200;
 const file = (home: string, who: string): string => { if (!/^[\w.@-]{1,64}$/.test(who)) throw new Error('not an employee id'); return join(home, 'people-reports', `${who}.json`); };
-export const reports = (home: string, who: string): Report[] => readJson<Report[]>(file(home, who), []);
+export const reports = (home: string, who: string): Report[] => readRecord<Report[]>(file(home, who), []);
 export function addReport(home: string, who: string, r: Omit<Report, 'id'>): Report {
   const all = reports(home, who), next: Report = { id: `R-${1 + Math.max(0, ...all.map((x) => Number(x.id.slice(2))))}`, ...r };
   writeJsonAtomic(file(home, who), [...all, next].slice(-KEEP), 0o600);

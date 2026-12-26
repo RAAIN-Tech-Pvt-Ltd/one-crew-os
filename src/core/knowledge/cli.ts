@@ -52,7 +52,7 @@ export function searchCommand(args: string[], root: string, io: Io = {}): { line
   const found: Found[] = [];
   for (const c of scope.corpora) {
     try { build(c.root, { home: io.home }); } catch (e) { return fail(`search could not read ${c.root}: it needs a git repository (${(e as Error).message.split('\n')[0]}). Try: cd into the repository, then search again`); }
-    found.push(...search(c.root, question, { home: io.home, limit }).map((h) => ({ ...h, source: c.label })));
+    found.push(...search(c.root, question, { home: io.home, limit, ...(c.may ? { may: c.may } : {}) }).map((h) => ({ ...h, source: c.label })));
   }
   // Scores from two indexes are close enough to interleave; within one repository the order is the index's own.
   const hits = found.sort((a, b) => a.score - b.score || a.source.localeCompare(b.source) || a.path.localeCompare(b.path)).slice(0, limit);

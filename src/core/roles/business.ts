@@ -1,5 +1,5 @@
 /**
- * The business roles (issues 231 to 234): product manager, CPO, designer, CEO, CFO, chief of staff, marketing and sales,
+ * The business roles: product manager, CPO, designer, CEO, CFO, chief of staff, marketing and sales,
  * and HR and people. Each reads without a model, so its findings can be scored on fixtures, and each one only proposes: every
  * write outside the Inbox waits for a person.
  */
@@ -211,7 +211,7 @@ function cfo(c: ReaderContext): RunOutput {
 
 /** The open matters in a person's Inbox, each once: a finding with more than one open item counts once. */
 export function openMatters(store: RoleStore): string[] {
-  return [...new Set(inbox(store).map((i) => i.findingId ?? i.id))];
+  return [...new Set(inbox(store).filter((i) => i.findingId || i.kind !== 'notify').map((i) => i.findingId ?? i.id))];
 }
 
 /** Who reports to whom: the built-in chart, as the loaded packs change it. */
@@ -219,7 +219,7 @@ const chartOf = (c: ReaderContext): Readonly<Record<string, readonly string[]>> 
 
 
 /**
- * The daily operations report, one of the two tops (ADR 0014): at most five decisions that came up the chart to the
+ * The daily operations report, one of the two tops: at most five decisions that came up the chart to the
  * chief of staff, each with the roles it came through, then what the company records hold for a person, then a count
  * of the rest of the Inbox. Matters a team settled between its roles are not in it.
  */

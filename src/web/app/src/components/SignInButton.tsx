@@ -73,11 +73,11 @@ function SignInDialog({ what, name, onClose }: { what: string; name: string; onC
   );
 }
 
-export function SignInButton({ what, name, again, onDone }: { what: string; name: string; again?: boolean; onDone: () => void }) {
+export function SignInButton({ what, name, again, label, quiet, onDone }: { what: string; name: string; again?: boolean; label?: string; /** Beside a better way to connect. */ quiet?: boolean; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant={again ? 'outline' : 'default'} size="sm" onClick={() => setOpen(true)}><KeyRound />{again ? 'Sign in again' : 'Sign in'}<span className="sr-only"> to {name}</span></Button>
+      <Button variant={quiet ? 'ghost' : again ? 'outline' : 'default'} size="sm" onClick={() => setOpen(true)}><KeyRound />{again ? 'Sign in again' : label ?? 'Sign in'}<span className="sr-only"> to {name}</span></Button>
       {open ? <SignInDialog what={what} name={name} onClose={() => { setOpen(false); onDone(); }} /> : null}
     </>
   );

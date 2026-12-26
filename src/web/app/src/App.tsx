@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { CircleAlert, Laptop, LogIn } from 'lucide-react';
 import { Shell } from './components/Shell.tsx';
-import { EmptyState, LoadingState, openCompany } from './components/app.tsx';
+import { EmptyState, LoadingState, openCompany, PageBoundary } from './components/app.tsx';
 import { Button } from './components/ui/button.tsx';
 import { MOVED, pageFor } from './pages.ts';
 import { InboxPage } from './pages/Inbox.tsx';
@@ -37,17 +37,19 @@ const HostedQualityPage = lazy(() => onServer().then((m) => ({ default: m.Hosted
 const HostedJobsPage = lazy(() => onServer().then((m) => ({ default: m.HostedJobsPage })));
 const HostedAgentRunsPage = lazy(() => onServer().then((m) => ({ default: m.HostedAgentRunsPage })));
 const ServerPage = lazy(() => import('./pages/Server.tsx').then((m) => ({ default: m.ServerPage })));
+const AccessPage = lazy(() => import('./pages/Access.tsx').then((m) => ({ default: m.AccessPage })));
+const DocumentsPage = lazy(() => import('./pages/Documents.tsx').then((m) => ({ default: m.DocumentsPage })));
 const github = () => import('./pages/GitHub.tsx');
 const GitHubGitPage = lazy(() => github().then((m) => ({ default: m.GitHubGitPage })));
 const GitHubQaPage = lazy(() => github().then((m) => ({ default: m.GitHubQaPage })));
 const GitHubPipelinePage = lazy(() => github().then((m) => ({ default: m.GitHubPipelinePage })));
 const FirstSetup = lazy(() => import('./pages/FirstSetup.tsx').then((m) => ({ default: m.FirstSetup })));
 import { navigate, useLocation } from './router.ts';
-import { onHost, session, via, type CompanySwitch, type HostInfo } from './api.ts';
+import { type ApiError, GONE, onHost, session, via, type CompanySwitch, type HostInfo } from './api.ts';
 import type { WhereBadge } from '../../../core/places.ts';
 
 export const ROUTES: Record<string, () => ReactNode> = {
-  '/inbox': () => <InboxPage />, '/people': () => <PeoplePage />, '/decisions': () => <DecisionsPage />, '/briefings': () => <BriefingsPage />,
+  '/inbox': () => <InboxPage />, '/people': () => <PeoplePage />, '/access': () => <AccessPage />, '/documents': () => <DocumentsPage />, '/decisions': () => <DecisionsPage />, '/briefings': () => <BriefingsPage />,
   '/roles': () => <RolesPage />, '/runs': () => <RunsPage />, '/posts': () => <PostsPage />, '/qa': () => (onHost ? <GitHubQaPage /> : <QaPage />), '/connections': () => <ConnectionsPage />,
   '/projects': () => (onHost ? <HostedProjectsPage /> : <ProjectsPage />), '/work': () => <WorkPage />, '/agents': () => <AgentsPage />, '/models': () => <ModelsPage />,
   '/git': () => <GitPage />, '/pulls': () => (onHost ? <GitHubGitPage /> : <PullsPage />), '/jobs': () => (onHost ? <HostedJobsPage /> : <JobsPage />), '/agent-runs': () => (onHost ? <HostedAgentRunsPage /> : <AgentRunsPage />), '/quality': () => (onHost ? <HostedQualityPage /> : <QualityPage />), '/settings': () => <SettingsPage />, '/setup': () => <SetupPage />, '/server': () => <ServerPage />, '/pipeline': () => (onHost && !new URLSearchParams(location.search).has('computer') ? <GitHubPipelinePage /> : <PipelinePage />),
@@ -55,10 +57,10 @@ export const ROUTES: Record<string, () => ReactNode> = {
 
 export function App() {
   const { path } = useLocation();
-  const [state, setState] = useState<'ready' | 'signed-out' | null>(null);
+  const [state, setState] = useState<'ready' | 'signed-out' | 'gone' | null>(null);
   const [host, setHost] = useState<HostInfo | undefined>(), [where, setWhere] = useState<WhereBadge | undefined>();
   const [view, setView] = useState<CompanySwitch | undefined>();
-  const read = () => { session().then((s) => { setView(s.view); setHost(s.host); setWhere(s.where); setState('ready'); }, () => setState('signed-out')); };
+  const read = () => { session().then((s) => { setView(s.view); setHost(s.host); setWhere(s.where); setState('ready'); }, (e: ApiError) => setState(e.status === 401 || e.status === 403 ? 'signed-out' : 'gone')); };
   useEffect(read, []);
   // A server has no working copy, so its Git address leads to what GitHub holds.
   const moved = MOVED[path] ?? (onHost ? ({ '/git': '/pulls', '/agents': '/connections' } as Record<string, string>)[path] : undefined);
@@ -66,12 +68,13 @@ export function App() {
   if (moved) return null;
   if (state === 'signed-out' && onHost) { location.href = '/'; return null; }
   if (state === 'signed-out') return <div className="grid h-full place-items-center"><EmptyState icon={LogIn} title="You're not signed in">Run onecrew ui start in a terminal and open the link it prints.</EmptyState></div>;
+  if (state === 'gone') return <div className="grid h-full place-items-center p-4"><EmptyState icon={CircleAlert} title={GONE} action={<Button onClick={() => { setState(null); read(); }}>Try again</Button>}>{onHost ? 'Check your connection.' : 'Run onecrew ui start in a terminal and open the link it prints.'}</EmptyState></div>;
   if (!state) return null;
   if (view?.problem) {
     return <div className="grid h-full place-items-center p-4"><EmptyState icon={CircleAlert} title={`${new URL(view.address).host} is not open from here`}
       action={<div className="flex flex-wrap justify-center gap-2"><Button onClick={() => openCompany(false, '/server')}>Sign in again</Button><Button variant="outline" onClick={() => openCompany(false)}>Show this computer</Button></div>}>{view.problem}</EmptyState></div>;
   }
-  if (host && !host.ready) return <Suspense fallback={<LoadingState />}><FirstSetup host={host} reload={read} /></Suspense>;
+  if (host && !host.ready) return <PageBoundary><Suspense fallback={<LoadingState />}><FirstSetup host={host} reload={read} /></Suspense></PageBoundary>;
   const terminal = document.documentElement.dataset.terminal === '1';
   // A page that lives on each person's own computer says so instead of failing to load.
   if (host?.pages && ROUTES[path] && !host.pages.includes(path)) {
@@ -82,5 +85,5 @@ export function App() {
       : <EmptyState icon={CircleAlert} title="This page is not open to you">Ask a company owner if you need it.</EmptyState>}</Shell>;
   }
   const route = ROUTES[path];
-  return <Shell terminal={terminal} {...(host ? { host } : {})} {...(where ? { where } : {})} {...(view ? { view } : {})}>{route ? <Suspense key={path} fallback={<LoadingState />}>{route()}</Suspense> : <EmptyState icon={CircleAlert} title="This page doesn't exist">Pick a page from the menu.</EmptyState>}</Shell>;
+  return <Shell terminal={terminal} {...(host ? { host } : {})} {...(where ? { where } : {})} {...(view ? { view } : {})}>{route ? <PageBoundary key={path}><Suspense fallback={<LoadingState />}>{route()}</Suspense></PageBoundary> : <EmptyState icon={CircleAlert} title="This page doesn't exist">Pick a page from the menu.</EmptyState>}</Shell>;
 }

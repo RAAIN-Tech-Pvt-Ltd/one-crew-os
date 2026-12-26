@@ -8,11 +8,12 @@ the files in your Drive. Connecting has been done with a real Google Drive; the 
 
 ## Read this first: who can open the folders
 
-onecrew does **not** change sharing in Google Drive. Google passes a folder's sharing down to everything in it, so everyone the
-top folder is shared with can open every folder inside, **HR, finance and legal too**.
+Google passes a folder's sharing down to everything in it, so everyone the top folder is shared with can open every folder
+inside, **HR, finance and legal too**. Connecting changes nobody's access.
 
-onecrew applies its own rules only when a file is opened through onecrew. So share the top folder with the company owners only
-until you have done [step 7](#step-7-close-the-private-folders-before-you-share).
+So share the top folder with the company owners only until you have done
+[step 7](#step-7-put-the-folders-in-order-and-share-them). There onecrew shows whom each folder would be shared with, and changes it when
+you approve.
 
 ## Before you start
 
@@ -93,19 +94,31 @@ the server, and the row says **Connected**, with the account and how many folder
 
 Everything the server does in Drive is done as that account. A separate account made for this keeps working when a person leaves.
 
-## Step 7: Close the private folders before you share
+## Step 7: Put the folders in order and share them
 
-Do this before you share the top folder with anyone but the owners. For **People (HR)**, **Finance** and **Legal and
-certificates**:
+On the server, the company owner opens **Settings**, **Access**, **Google Drive**. It compares your Drive with this structure:
 
-1. In Google Drive, right-click the folder, then **Share**, then the settings.
-2. Turn on **Limit access** ([Google's guide](https://support.google.com/drive/answer/7166529), read 2026-12-25).
-3. Add the people who should open it, and the account onecrew is connected as, so that it still can.
+| In `OneCrew OS` | Holds | Who opens it |
+| --- | --- | --- |
+| **Start here** | where to begin | everyone |
+| **Company** | knowledge base, policies, onboarding | everyone |
+| **Teams** | a folder for each department, with **Shared** and **Private** in it | the department; everyone opens **Shared** |
+| **Projects** | **Active** and **Archive** | everyone |
+| **Restricted** | **People (HR)**, **Finance**, **Payroll**, **Legal** | the few whose role needs each one |
 
-Only a **Manager** of the Shared drive can do this. In My Drive only a folder's owner can, and the owner there is the account
-onecrew is connected as.
+1. Read the plan: new folders, new names, folders that move, sharing that ends and sharing that begins.
+2. If the company folder itself is shared with many people, leave **End that sharing** ticked. It opens **Restricted** too.
+3. Folders of your own beside the structure stay as they are. To bring one in, choose its place in the list.
+4. Press **Approve**. It takes a few minutes, and anything that did not work is named.
 
-`onecrew company drive layout` lists each folder with who is meant to open it.
+Nothing is deleted, and a folder that moves keeps its files and links. **Put names and places back** undoes the moves and names;
+who may open the folders stays closed. If the Drive or your people change after you looked, the plan is refused and you look again.
+
+When someone joins, moves department or leaves, look at the plan again: it holds just what changed. Once a day onecrew compares
+the sharing with your rules and tells the owners in their Inbox when somebody changed it in Google Drive.
+
+> Tested against a stand-in for Google Drive, not yet with a real one. A share with a Google group is named and left alone, because
+> onecrew does not know who is in it.
 
 ## The second way: a key file
 
@@ -152,7 +165,7 @@ On the server, an owner opens the terminal with the button at the top right of t
 ## What the chat reads in your Drive
 
 For every question the chat searches the whole connected Drive, by file name and content, and checks each file for the person
-who asks. Nothing is kept from one question to the next, so a change in sharing counts at once.
+who asks. Who may open a file is asked again every time, so a change in sharing counts at once.
 
 | Where the file is | Who gets it in an answer |
 | --- | --- |
@@ -162,8 +175,8 @@ who asks. Nothing is kept from one question to the next, so a change in sharing 
 
 - The email that counts is the one on the person's profile in onecrew. Whoever pressed **Connect** also counts as the Google
   account they signed in with, so they find everything that account owns, within the company folders' rules.
-- Text is read from Google Docs, Sheets and Slides, and from text files. For a PDF, a Word file or a picture the chat
-  gives the name and the link.
+- Google Docs, Sheets and Slides, Word, Excel, PowerPoint, PDF and text files are read. Pictures, video and other files are
+  found by name: [the whole list](connections.md#which-files-in-google-drive).
 - The parts that answer the question go to the coding agent that answers your chat, such as Claude Code, as with your
   repositories.
 

@@ -1,5 +1,5 @@
 /**
- * The Teams, Discord, Telegram and WhatsApp delivery targets (issue 259), free like every other target. Each sends what
+ * The Teams, Discord, Telegram and WhatsApp delivery targets, free like every other target. Each sends what
  * every target gets, the message line (title, source, Inbox item and link), never a finding's detail or evidence, and
  * none of them reads answers back. Each one's secret comes from the environment variable the target names: the Teams
  * workflow address, the Discord webhook address, the Telegram bot token or the WhatsApp access token. The delivery file

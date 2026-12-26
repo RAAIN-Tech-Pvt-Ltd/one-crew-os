@@ -3,15 +3,14 @@
  * dev-run script and no start script in its package.json, or a start command that is not a script). Registered
  * projects are kept in the workspace settings; nothing is written into the repository.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { Client } from './daemon/client.ts';
 import type { EntryView, StatusView } from './protocol.ts';
 import { workspacePaths } from './paths.ts';
-import { writeJsonAtomic } from './state.ts';
 import { discoverScripts, pickStartScript } from './scripts.ts';
 import { isDatabaseFolder, repositoryOf } from './stacks.ts';
-import { discoverProjects, loadConfig } from './workspace.ts';
+import { discoverProjects, loadConfig, updateConfig } from './workspace.ts';
 import type { Config, ExtraProject, ProjectInfo } from './workspace.ts';
 
 export const PROJECTS_HELP = `onecrew projects                                  every project onecrew runs here, started or not
@@ -149,19 +148,13 @@ export function newProject(args: string[], root: string, cwd: string, config: Co
  */
 export async function projectsCommand(args: string[], root: string, cwd: string, json = false): Promise<{ lines: string[]; changed: boolean }> {
   const file = workspacePaths(root).config;
-  // loadConfig treats an unreadable file as empty, and a write would then erase the settings: refuse instead.
-  if (existsSync(file)) {
-    try { JSON.parse(readFileSync(file, 'utf8')); } catch (err) {
-      throw new Error(`the settings file ${file} is not valid JSON (${(err as Error).message}). Fix it before changing projects.`);
-    }
-  }
   const config: Config = loadConfig(file);
   const registered = config.extraProjects ?? [];
   const verb = args[0] ?? '';
 
   if (verb === 'add') {
     const entry = newProject(args.slice(1), root, cwd, config);
-    writeJsonAtomic(file, { ...config, extraProjects: [...registered, entry] });
+    updateConfig(file, (c) => ({ ...c, extraProjects: [...(c.extraProjects ?? []).filter((e) => e.name !== entry.name), entry] }));
     return { lines: [`added ${entry.name}: ${entry.command ?? detectStart(entry.dir)} in ${entry.dir}`, `start it with: onecrew start ${entry.name}`], changed: true };
   }
 
@@ -188,7 +181,7 @@ export async function projectsCommand(args: string[], root: string, cwd: string,
     // Every setting that names the project follows it.
     const list = (v: string[] | undefined) => v?.map((n) => (n === from ? to : n));
     const keyed = <T>(v: Record<string, T> | undefined) => v && Object.fromEntries(Object.entries(v).map(([k, x]) => [k === from ? to : k, x]));
-    writeJsonAtomic(file, { ...config, projectNames, defaultProjects: list(config.defaultProjects), autoStart: list(config.autoStart), startOptions: keyed(config.startOptions), reloadKeys: keyed(config.reloadKeys) });
+    updateConfig(file, (c) => ({ ...c, projectNames, defaultProjects: list(c.defaultProjects), autoStart: list(c.autoStart), startOptions: keyed(c.startOptions), reloadKeys: keyed(c.reloadKeys) }));
     return { lines: [`renamed ${from} to ${to}`], changed: true };
   }
 
@@ -199,13 +192,14 @@ export async function projectsCommand(args: string[], root: string, cwd: string,
     if (!registered.some((e) => e.name === name)) {
       throw new Error(`'${name}' is not a registered project. Only projects added with onecrew projects add can be removed; a project onecrew finds itself stays until its folder changes.`);
     }
-    writeJsonAtomic(file, { ...config, extraProjects: registered.filter((e) => e.name !== name) });
+    updateConfig(file, (c) => ({ ...c, extraProjects: (c.extraProjects ?? []).filter((e) => e.name !== name) }));
     return { lines: [`removed ${name}. Add it again any time with: onecrew projects add ${name} --dir <folder> --command "<start command>"`], changed: true };
   }
 
   if (verb === 'list' || verb === '') {
     const all = discoverProjects(root, config).filter((p) => insideWorkspace(p.dir, root));
     if (!all.length && json) return { lines: ['[]'], changed: false };
+    if (!all.length && existsSync(join(root, 'package.json'))) return { lines: ['one project: this folder itself, called repo. See its scripts: onecrew status. Start it: onecrew start repo'], changed: false };
     if (!all.length) return { lines: ['no projects found here yet: onecrew init sets the workspace up, or onecrew projects add <name> --dir <folder> --command "<start command>"'], changed: false };
     const head = ['project', 'status', 'how it starts', 'path', 'size', 'time'];
     const base = all.map((p) => [

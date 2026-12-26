@@ -1,10 +1,10 @@
 /**
- * Each person keeps their own onecrew data (#267, slice 1). On a shared server every employee has their own OS account
+ * Each person keeps their own onecrew data (slice 1). On a shared server every employee has their own OS account
  * (the deployment the owner chose on 2026-12-14), so `dataHome()` is already theirs. What can still go wrong is a data
  * home or a workspace folder that another account made, most often through a shared `ONECREW_HOME`: then one person's
  * daemon, sessions and agent transcripts would be another's. These checks refuse that instead of mixing the two.
  *
- * A workspace folder records its owner in `owner.json` and is kept private (0700). Opening one that another account
+ * A workspace folder records its owner in `owner.json` and is kept private. Opening one that another account
  * owns, by the file system or by that record, is refused, and the workspace registry lists only the caller's own
  * entries. On Windows, which has no numeric user id, the checks do nothing: each Windows account has its own data home.
  */

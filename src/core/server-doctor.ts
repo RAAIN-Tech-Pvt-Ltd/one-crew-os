@@ -1,5 +1,5 @@
 /**
- * `onecrew doctor server` (#267, slice 1): on a shared server, what each person's onecrew stands on. For each account
+ * `onecrew doctor server` (slice 1): on a shared server, what each person's onecrew stands on. For each account
  * it names the data root and whether it is theirs and private, who `gh` is signed in as, which coding agents are
  * signed in, the port range onecrew gives their projects, and how many workspaces they have.
  *

@@ -1,4 +1,4 @@
-/** The marketing role's weekly note on company posts (#393). */
+/** The marketing role's weekly note on company posts. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { roleCommand } from '../src/core/roles/cli.ts';

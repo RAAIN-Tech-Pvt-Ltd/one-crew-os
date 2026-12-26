@@ -1,6 +1,10 @@
 /** `onecrew company decision ...`: the decision register. The acting person is `--as <id>`; a person is human unless `--agent` is given. */
+import { jsonNamed } from '../named-file.ts';
 import { helpFor, unknownOption } from '../usage.ts';
-import { reposCommand, REPOS_HELP } from './repos-cli.ts';
+import { ghAsync } from '../host/github-work.ts';
+import type { RepoCall } from './repo-access.ts';
+import { accessCommand, reposCommand, REPOS_HELP } from './repos-cli.ts';
+import { ACCESS_HELP, documentsCommand, DOCUMENTS_HELP } from './access-cli.ts';
 import { assetsCommand, ASSETS_HELP } from './assets-cli.ts';
 import { scopeCommand, SCOPE_HELP } from './scopes-cli.ts';
 import { approvedOffboarding, completeOffboarding, startOffboarding } from './offboard.ts';
@@ -18,7 +22,6 @@ import { cappedLine } from './access.ts';
 import { companySettings, setCompanySetting } from './settings.ts';
 import { proveArgs, setSignInRequired, signInSetting, SIGN_IN_OWNERS } from './signin-rule.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
-import { readFileSync } from 'node:fs';
 import { addObjective, objectives, updateObjective } from './objectives.ts';
 import { approve, archive, authorities, authorityFile, authorityFor, effective, find, hiringRule, importHistorical, list, propose, reject, setHiringApprovals, supersede, type Actor } from './decisions.ts';
 import { movedLine, moveToCompany, recordsLines, recordsState } from './home.ts';
@@ -54,6 +57,8 @@ onecrew company people add <id> --github-id <number> --login <login> --email <em
 onecrew company people list|show <login|id>|import <org-snapshot.json> [--as <id>]
 onecrew company people move <id> [--department <id>] [--position <title>] [--manager <id|none>] --as <id>   where a person sits; their authority and access do not change
 ${DEPARTMENT_HELP}
+${DOCUMENTS_HELP}
+${ACCESS_HELP}
 onecrew company people sync --org <org> --department <d> --position <p> [--authority <profile>] --as <id>   read the organization, add each member who is not here yet and onboard those whose teams are known
 onecrew company people invite <email> --org <org> --department <d> --position <p> [--authority <profile>] [--team <slug>]... [--repo owner/name=<permission>]... --as <id>   GitHub emails the invitation with those teams; sync adds them once they accept
 onecrew company people import --org <org> [--as <id>]   read the teams, their members and repositories from GitHub with your gh sign-in
@@ -342,7 +347,7 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       const org = flag(rest, 'org');
       if (!first && !org) { out(COMPANY_HELP); return 2; }
       actingEmployee(root, flag(rest, 'as'), 'importing an org snapshot');
-      const snap = org ? fetchSnapshot(org, api) : JSON.parse(readFileSync(first!, 'utf8'));
+      const snap = org ? fetchSnapshot(org, api) : jsonNamed(first!) as never;
       importSnapshot(root, snap);
       out(org ? `Org snapshot imported from GitHub: ${snap.teams.length} team${snap.teams.length === 1 ? '' : 's'}, ${Object.keys(snap.logins ?? {}).length} members, ${new Set(snap.teams.flatMap((t: { repos: { repo: string }[] }) => t.repos.map((r) => r.repo))).size} repositories.` : 'Org snapshot imported.');
       return 0;
@@ -386,7 +391,8 @@ async function offboard(root: string, id: string, decision: string, out: (t: str
 }
 
 /** Every `onecrew company ...` command, with the sign-in rule applied to --as; setup, which asks questions, runs on its own. */
-export async function runCompany(args: string[], root: string, say: (t: string) => void, api: GitHubApi = ghApi): Promise<number> {
+export async function runCompany(args: string[], root: string, say: (t: string) => void, api: GitHubApi = ghApi, call: RepoCall = ghAsync): Promise<number> {
+  if (args[0] === 'documents' || args[0] === 'access') return documentsCommand(args, root, say, { api });
   const typed = ['company', ...args];
   // The whole help is long: a line that is nearly right gets the part that is about it.
   const out = (t: string): void => say(t === COMPANY_HELP ? helpFor(COMPANY_HELP, typed) : t);
@@ -394,9 +400,11 @@ export async function runCompany(args: string[], root: string, say: (t: string) 
   if (odd) { say(`unknown option ${odd}; nothing was changed\n${helpFor(COMPANY_HELP, typed)}`); return 2; }
   if (args[0] === 'connector') return connectorCommand(args.slice(1), root, { out });
   const decision = args[0] === 'people' && args[1] === 'offboard' ? flag(args, 'decision') : undefined;
-  if (!decision && !['drive', 'assets'].includes(args[0] ?? '')) return companyCommand(args, root, out, api);
+  const access = args[0] === 'repos' && args[1] === 'access';
+  if (!decision && !access && !['drive', 'assets'].includes(args[0] ?? '')) return companyCommand(args, root, out, api);
   try {
     args = proveArgs(root, args, api);
+    if (access) return await accessCommand(args.slice(2), root, out, call);
     if (args[0] === 'drive') return await driveCommand(args.slice(1), root, out);
     if (args[0] === 'assets') return await assetsCommand(args.slice(1), root, out, api);
     const id = strip(args)[2];

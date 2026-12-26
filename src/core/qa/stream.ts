@@ -1,5 +1,5 @@
 /**
- * The moving picture of a phone (issue 398). Android's own recorder gives H.264; each picture of it goes to one file as it
+ * The moving picture of a phone. Android's own recorder gives H.264; each picture of it goes to one file as it
  * comes, which a viewer reads from its newest whole picture on, and at the end the same pictures become the run's video,
  * with nothing decoded or drawn again.
  */

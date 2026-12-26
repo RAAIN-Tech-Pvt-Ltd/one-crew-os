@@ -13,7 +13,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { type Ctx, args, command, onecrewArgv, git, out, readJson, repoRoot, stateDir, table, UsageError, writeJson } from '../_shared/kit.ts';
+import { readJson } from '../../core/state.ts';
+import { type Ctx, args, command, onecrewArgv, git, out, repoRoot, stateDir, table, UsageError, writeJson } from '../_shared/kit.ts';
 import { changeBase, changeFingerprint, readLedger, verifyChain } from '../../core/evidence/ledger.ts';
 
 interface Incoming {

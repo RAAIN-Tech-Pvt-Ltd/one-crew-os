@@ -18,7 +18,7 @@ interface Form { label: string; help?: string; kind: 'choice' | 'checks' | 'yesn
 interface Question { seq: number; key: string; text: string; kind: 'choice' | 'yesno' | 'text'; options?: { value: string; label: string }[]; fallback?: string; form?: Form; problem?: string }
 export interface Part { title: string; state: State; note?: string; command?: string; page?: { path: string; label: string } }
 type Scope = 'repository' | 'company-os' | 'company';
-interface View { status: 'idle' | 'running' | 'waiting' | 'done' | 'cancelled' | 'failed'; lines: string[]; question?: Question; parts?: Part[]; why?: string; saves?: 'each' | 'end'; offers?: Scope[]; root?: string; error?: string }
+interface View { status: 'idle' | 'running' | 'waiting' | 'done' | 'cancelled' | 'failed'; lines: string[]; question?: Question; parts?: Part[]; why?: string; saves?: 'each' | 'end'; offers?: Scope[]; isSetUp?: boolean; root?: string; error?: string }
 
 const STATES: Record<State, { word: string; tone: Tone; icon: typeof Check }> = {
   done: { word: 'Done', tone: 'success', icon: Check }, set: { word: 'Done', tone: 'success', icon: Check }, now: { word: 'Now', tone: 'info', icon: CircleDot },
@@ -172,6 +172,8 @@ export function SetupPage() {
   const offers = view.offers ?? ['repository', 'company-os', 'company'];
   const open = parts?.filter((p) => !isDone(p)) ?? [];
   const next = open[0];
+  // A person who starts here has a repository before a company, so the repository comes first until it is set up.
+  const first = view.isSetUp === false;
   const start = (scope: Scope, part?: number) => void send('setup-start', { scope, ...(part ? { part } : {}) });
   return (
     <>
@@ -180,18 +182,20 @@ export function SetupPage() {
         {view.status === 'failed' ? <Notice>Setup stopped: {view.error}. What was saved before is kept.</Notice> : null}
         {view.status === 'cancelled' ? <Notice tone="info">{each ? 'You left setup. The parts that are done are kept.' : 'You left setup. Nothing was saved, and your answers are kept for next time.'}</Notice> : null}
         {view.status === 'done' ? <Notice tone="info">Saved.{view.root && !each ? ` ${view.root} is ready.` : ''}</Notice> : null}
+        {view.status === 'done' && !each && can('role') ? <Card><CardHeader><CardTitle>What you can do now</CardTitle><CardDescription>Your repository is ready to work in. The company below is for a team, and it can wait.</CardDescription></CardHeader>
+          <CardContent className="flex flex-wrap gap-2 pt-3"><Button onClick={() => navigate('/agents')}>Work with a coding agent</Button><Button variant="outline" onClick={() => navigate('/projects')}>Start your app</Button><Button variant="outline" onClick={() => navigate('/work')}>Add a task</Button><Button variant="outline" onClick={() => navigate('/roles')}>Choose assistants</Button></CardContent></Card> : null}
         <CompanyRecords />
-        <Card>
+        <Card className={first ? 'order-last' : undefined}>
           <CardHeader className={parts?.length ? undefined : 'pb-5'}><div className="flex flex-wrap items-start gap-3"><Building2 className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
             <div className="min-w-48 flex-1"><CardTitle>Your company</CardTitle><CardDescription>{!parts ? 'Reading where each part stands…' : open.length ? `${parts.length - open.length} of ${parts.length} parts are done. Next: ${next!.title}.` : 'Every part is done.'}</CardDescription></div>
-            {can('setup-start') && parts?.length ? <Button disabled={busy} variant={open.length ? 'default' : 'outline'} onClick={() => start('company-os')}>{busy ? <LoaderCircle className="animate-spin" /> : <Play />}{open.length === parts.length ? 'Start' : open.length ? 'Continue' : 'Go through it again'}</Button> : null}</div></CardHeader>
+            {can('setup-start') && parts?.length ? <Button disabled={busy} variant={open.length && !first && !(view.status === 'done' && !each) ? 'default' : 'outline'} onClick={() => start('company-os')}>{busy ? <LoaderCircle className="animate-spin" /> : <Play />}{open.length === parts.length ? 'Start' : open.length ? 'Continue' : 'Go through it again'}</Button> : null}</div></CardHeader>
           {parts?.length ? <CardContent className="pt-3"><PartList parts={parts} action={(p, n) => <div className="flex w-full flex-wrap gap-2 pl-7 @2xl:w-auto @2xl:pl-0">
             {p.page ? <Button size="sm" variant="outline" onClick={() => navigate(p.page!.path)}>{p.page.label}</Button> : null}
             {!isDone(p) && can('setup-start') && !(p.page?.path === '/server') ? <Button size="sm" variant="outline" disabled={busy} aria-label={`Set up ${p.title}`} onClick={() => start('company-os', n)}>Set up</Button> : null}</div>} /></CardContent> : null}
         </Card>
         {can('setup-start') ? <div className="grid gap-6 @3xl:grid-cols-2">{offers.filter((o): o is keyof typeof OFFERS => o !== 'company-os').map((o) => {
           const { icon: Icon, title, about, label } = OFFERS[o];
-          return <Card key={o}><CardHeader><div className="flex gap-3"><Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden /><div><CardTitle>{title}</CardTitle><CardDescription>{about}</CardDescription></div></div></CardHeader><CardContent className="pt-3"><Button variant="outline" disabled={busy} onClick={() => start(o)}><Play />{label}</Button></CardContent></Card>;
+          return <Card key={o}><CardHeader><div className="flex gap-3"><Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden /><div><CardTitle>{title}</CardTitle><CardDescription>{about}</CardDescription></div></div></CardHeader><CardContent className="pt-3"><Button variant={first && o === 'repository' ? 'default' : 'outline'} disabled={busy} onClick={() => start(o)}><Play />{label}</Button></CardContent></Card>;
         })}</div> : null}
         {details}
       </div>

@@ -1,4 +1,4 @@
-// A wider scope across workspaces (#254): when the chosen scope reaches past this workspace, the terminal and the local
+// A wider scope across workspaces: when the chosen scope reaches past this workspace, the terminal and the local
 // web add the person's other workspaces from the hub, placed in the scope tree by the hub, read only.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

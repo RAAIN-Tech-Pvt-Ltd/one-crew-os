@@ -1,8 +1,8 @@
 /**
  * A word index over one repository, so an agent or a person finds the few passages that answer a question instead of
- * reading the repository again (ADR 0008, issue 266). It is a cache: one SQLite file per repository under the data
+ * reading the repository again. It is a cache: one SQLite file per repository under the data
  * home, never in the repository, rebuilt from the files git tracks. Each passage carries its path, first line, the
- * commit that last changed the file and that commit's date. Embeddings are not part of this version (ADR 0008).
+ * commit that last changed the file and that commit's date. Embeddings are not part of this version.
  *
  * Prose is cut at its headings and code at its top-level declarations. Text that matches a secret pattern is replaced
  * by `[withheld]` before it is stored, and the paths in `.onecrew/search.json` (`{ "exclude": ["folder/", ...] }`) are
@@ -156,7 +156,7 @@ function lastChanges(root: string): Map<string, { commit: string; date: string }
   const out = new Map<string, { commit: string; date: string }>();
   let cur: { commit: string; date: string } | undefined;
   let log = '';
-  try { log = git(root, ['log', '--format=%x00%H %cI', '--name-only', '--no-renames']); } catch { return out; }
+  try { log = git(root, ['-c', 'core.quotepath=false', 'log', '--format=%x00%H %cI', '--name-only', '--no-renames']); } catch { return out; }
   for (const line of log.split('\n')) {
     if (line.startsWith('\0')) { const [c, d] = line.slice(1).split(' '); cur = { commit: c!, date: d! }; continue; }
     if (cur && line && !out.has(line)) out.set(line, cur);
@@ -259,13 +259,13 @@ const standing = (path: string, question: string): number => {
 
 /** The words of a question as an FTS5 query: each word quoted, any of them may match, ranked by how well they all do. */
 export function query(question: string): string {
-  const words = (question.match(/[A-Za-z0-9][A-Za-z0-9_.-]*/g) ?? []).flatMap((w) => [w.toLowerCase(), ...wordsOf(w).split(' ').filter(Boolean)]);
+  const words = (question.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}_.-]*/gu) ?? []).flatMap((w) => [w.toLowerCase(), ...wordsOf(w).split(' ').filter(Boolean)]);
   const keep = [...new Set(words.map((w) => w.replace(/^[._-]+|[._-]+$/g, '')).filter((w) => w.length > 1 && !STOP.has(w)))];
   return keep.map((w) => `"${w.replace(/"/g, '""')}"`).join(' OR ');
 }
 
 /** The passages that best answer a question, best first and one per file. The index is read as it is; call `build` to refresh it. */
-export function search(root: string, question: string, o: { home?: string; limit?: number } = {}): Hit[] {
+export function search(root: string, question: string, o: { home?: string; limit?: number; /** Files the person who asks may read; the others are left out before the best are chosen. */ may?: (path: string) => boolean } = {}): Hit[] {
   const file = indexFile(root, o.home);
   if (!existsSync(file)) return [];
   const q = query(question);
@@ -276,8 +276,9 @@ export function search(root: string, question: string, o: { home?: string; limit
     const rows = db.prepare(`SELECT p.path, p.title, p.line, p.kind, f.commit_id, f.date,
         snippet(passages, 2, '[', ']', ' ... ', 16) AS snip, bm25(passages, 3.0, 5.0, 1.0, 2.0) AS score
       FROM passages p JOIN files f ON f.path = p.path WHERE passages MATCH ? ORDER BY score, p.path, p.line LIMIT ?`)
-      .all(q, 200) as { path: string; title: string; line: number; kind: 'prose' | 'code'; commit_id: string; date: string; snip: string; score: number }[];
+      .all(q, o.may ? 5_000 : 200) as { path: string; title: string; line: number; kind: 'prose' | 'code'; commit_id: string; date: string; snip: string; score: number }[];
     // The sort is stable, so equal scores keep the order above.
+    if (o.may) { const may = o.may; rows.splice(0, rows.length, ...rows.filter((r) => may(r.path))); }
     for (const r of rows) r.score = Number(r.score) * standing(r.path, question);
     rows.sort((a, b) => a.score - b.score);
     const seen = new Set<string>();

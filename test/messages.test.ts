@@ -1,4 +1,4 @@
-/** Messages to colleagues and channels: who gets them, the first yes, and the way back for answers (#81). */
+/** Messages to colleagues and channels: who gets them, the first yes, and the way back for answers. */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -70,7 +70,7 @@ test('an agent\'s first message waits in the Inbox, and a person\'s answer sends
   assert.match((await s.run('And this?', '--to', 'maya')).text, /I-0002/);
   assert.equal(s.sent.length, 0);
   const w = { root: s.root, home: s.home };
-  assert.match(inboxEntries(w).find((i) => i.id === 'I-0001')!.wouldWrite.join('\n'), /would send to maya on slack:[\s\S]*May I merge #12\?[\s\S]*Written by an agent/);
+  assert.match(inboxEntries(w).find((i) => i.id === 'I-0001')!.wouldWrite.join('\n'), /Sends to maya on slack:[\s\S]*May I merge #12\?[\s\S]*Written by an agent/);
   await assert.rejects(answerItem(w, 'I-0002', 'reject', {}), /say why/);
   await answerItem(w, 'I-0002', 'reject', { reason: 'not now' });
   assert.deepEqual(messages(w).map((m) => m.state), ['waiting', 'rejected']);

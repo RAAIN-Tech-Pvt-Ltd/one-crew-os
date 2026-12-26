@@ -75,7 +75,7 @@ export function projectSide(o: { project: string; entry?: EntryView; entries: re
   if (!found.length) put(running ? '  no address seen yet' : '  start the project to see them', 'darkgray');
   for (const s of found.slice(0, 6)) {
     const answers = running ? o.up.get(s.url) : false;
-    put(`  ${answers ? '●' : '○'} ${s.label}  ${s.url.replace(/^https?:\/\//, '')}`, answers ? 'green' : 'gray', `browse ${o.project} ${s.url}`, true);
+    put(`  ${answers ? '●' : '○'} ${s.label}  ${s.url.replace(/^https?:\/\//, '')}`, answers ? 'green' : 'gray', `open ${o.project} ${s.url}`, true);
   }
 
   if (o.inside.length > 1) {

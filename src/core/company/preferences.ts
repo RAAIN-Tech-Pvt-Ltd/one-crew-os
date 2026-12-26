@@ -4,7 +4,7 @@
  * and never in the company repository. Personal words change how something is said, never what may be read.
  */
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { CHANNELS, type Channel } from './people.ts';
 
 /** Where a result goes. The Inbox unless turned off; the rest only when chosen. */
@@ -17,7 +17,7 @@ const file = (home: string, who: string | undefined): string => {
   if (who !== undefined && !/^[\w.@-]{1,64}$/.test(who)) throw new Error('not an employee id');
   return join(home, 'people-preferences', `${who ?? HERE}.json`);
 };
-export const preferences = (home: string, who: string | undefined): Preferences => readJson<Preferences>(file(home, who), {});
+export const preferences = (home: string, who: string | undefined): Preferences => readRecord<Preferences>(file(home, who), {});
 export function savePreferences(home: string, who: string | undefined, change: (p: Preferences) => Preferences): Preferences {
   const next = change(preferences(home, who));
   writeJsonAtomic(file(home, who), next, 0o600);

@@ -38,7 +38,7 @@ import type { Decision, ModelEntry, TaskSignals } from '../routing/router.ts';
 import { nodeSpawner, runProvider } from './providers.ts';
 import { freeChoices, isFreeModel, judgeOpencode, type FreeChoice } from './fallback.ts';
 import { scratchCopy, type Scratch } from './scratch.ts';
-import type { RunResult, Spawner } from './providers.ts';
+import type { Live, RunResult, Spawner } from './providers.ts';
 import type { AgentOpsStore, QueueJob } from './store.ts';
 
 const exec = promisify(execFile);
@@ -54,6 +54,8 @@ export interface Deps {
   /** Measured facts about the working tree; defaults to the git CLI. */
   facts?: (cwd: string) => Promise<Pick<WorkFacts, 'branch' | 'worktree' | 'changedFiles'>>;
   log?: (line: string) => void;
+  /** Someone is watching the answer, and may stop it. */
+  live?: Live;
   /** Receives each approval or refusal of a high-risk command; absent means nothing is recorded. */
   recordApproval?: (entry: ApprovalEntry) => void;
 }
@@ -133,16 +135,16 @@ export function canResumeSession(account: Account, sessionId: string): boolean {
 export async function gitFacts(cwd: string): Promise<Pick<WorkFacts, 'branch' | 'worktree' | 'changedFiles'>> {
   const git = async (...args: string[]): Promise<string> => {
     try {
-      return (await exec('git', args, { cwd, timeout: 15_000 })).stdout.trim();
+      return (await exec('git', args, { cwd, timeout: 15_000 })).stdout;
     } catch {
       return '';
     }
   };
-  const status = await git('status', '--porcelain');
+  const status = await git('status', '--porcelain', '--no-renames', '-z');
   return {
-    branch: (await git('rev-parse', '--abbrev-ref', 'HEAD')) || '(no git)',
+    branch: (await git('rev-parse', '--abbrev-ref', 'HEAD')).trim() || '(no git)',
     worktree: cwd,
-    changedFiles: status.split('\n').filter(Boolean).map((l) => l.slice(3)),
+    changedFiles: status.split('\0').filter(Boolean).map((l) => l.slice(3)),
   };
 }
 
@@ -397,7 +399,9 @@ async function attemptIn(deps: Deps, input: TaskInput, trace: Trace, held: { cop
     // Arguments written for another provider are not given to the free fallback; a function's answer for it is.
     const extraArgs = free ? input.argsFor?.(chosen.provider) ?? [] : input.argsFor?.(chosen.provider) ?? input.extraArgs;
     const subagents = input.brief ? [] : subagentModels(chosen.provider, deps.store.home, input.cwd, catalog);
-    const result = await runProvider({ account: chosen, prompt: input.brief ? prompt : withStyle(`${prompt}\n\n${KEEP_MOVING}`, input.cwd), cwd: where, model, effort, resume, extraArgs: [...(extraArgs ?? []), ...agentsArgs(chosen.provider, subagents, input.cwd, deps.store.home, chosen.configDir)] }, deps.spawner);
+    const result = await runProvider({ account: chosen, prompt: input.brief ? prompt : withStyle(`${prompt}\n\n${KEEP_MOVING}`, input.cwd), cwd: where, model, effort, resume, extraArgs: [...(extraArgs ?? []), ...agentsArgs(chosen.provider, subagents, input.cwd, deps.store.home, chosen.configDir)] }, deps.spawner, undefined, deps.live);
+    // A person who stops it wants no second try on another account.
+    if (deps.live?.signal?.aborted) return { status: 'failed', reason: 'stopped', decisions };
     runAttempts++;
     runTokens += (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0);
     const record = toRecord(result, { account: chosen, model, phase: trace.phase, project: input.project, task: input.itemId, user: input.user }, now());

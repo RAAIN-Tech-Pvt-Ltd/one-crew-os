@@ -76,7 +76,7 @@ export function hubCommand(args: string[], root: string, out: (t: string) => voi
           } catch (e) { out((e as Error).message); return 1; }
           if (!withInbox) return 0;
           let failed = false;
-          // Answers given on the phone first (#261, stage 3), as the person who gave them, only on unchanged items;
+          // Answers given on the phone first (stage 3), as the person who gave them, only on unchanged items;
           // then the Inbox summary, so the phone sees the result.
           try {
             const p = await pendingDecisions(origin, home, r.workspace, deps.http);
@@ -99,7 +99,7 @@ export function hubCommand(args: string[], root: string, out: (t: string) => voi
               out(`From your phone: ${c.target} ${c.outcome}: ${c.detail}`);
             }
           } catch (e) { out(`Changes from your phone were not made: ${(e as Error).message}`); failed = true; }
-          // The Inbox summary goes to the hub for this person alone (#261): titles and states, never evidence or code.
+          // The Inbox summary goes to the hub for this person alone: titles and states, never evidence or code.
           try {
             const i = await sendInbox(origin, buildInboxSummary({ root, home }, r.workspace, Date.now(), r.repo), home, deps.http);
             out(`Your Inbox summary for ${i.kept} is on the hub for you alone: ${i.items} item(s). --no-inbox leaves it out.`);
@@ -176,7 +176,7 @@ export function hubCommand(args: string[], root: string, out: (t: string) => voi
         out(`Ended ${n} session(s) of ${end}.`);
         return 0;
       }
-      const all = liveSessions(file);
+      const all = liveSessions(file, root);
       for (const x of all) out(`${x.employee.padEnd(16)} since ${new Date(x.created).toISOString().slice(0, 16)}  last seen ${new Date(x.seen).toISOString().slice(11, 16)}`);
       if (!all.length) out('No live hub sessions.');
       return 0;

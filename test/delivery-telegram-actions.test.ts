@@ -1,4 +1,4 @@
-/** Approving a post from Telegram: a press approves once, a repeat does nothing (#386). */
+/** Approving a post from Telegram: a press approves once, a repeat does nothing. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chat } from './fixtures/social-chat.ts';

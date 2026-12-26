@@ -1,5 +1,5 @@
 /**
- * Permissions by scope (ADR 0013, decision 3; issue 168). GitHub's teams say what a person is granted; the company's scope
+ * Permissions by scope. GitHub's teams say what a person is granted; the company's scope
  * policy says the most a person may hold on the repositories in each scope. What a person may reach is the lower of the
  * two for every repository: the most restrictive applicable permission wins, so a policy can take access away and never
  * add any. A cap set on a department holds for its products and projects, one on the company for everything, and a

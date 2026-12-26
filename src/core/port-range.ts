@@ -1,5 +1,5 @@
 /**
- * A port range for each person on a shared server (#267, slice 1). Two people starting the same project would both
+ * A port range for each person on a shared server (slice 1). Two people starting the same project would both
  * get the port it names by default, and the second start fails. When the server's administrator sets
  * `ONECREW_PORT_RANGE` for every account, onecrew gives each project it starts a `PORT` from that person's own range,
  * remembers it, and gives the same project the same port next time if it is still free.

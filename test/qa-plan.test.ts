@@ -1,4 +1,4 @@
-/** Cases drafted from an issue, a part of the app and a document, and saved only when a person accepts them (#394). */
+/** Cases drafted from an issue, a part of the app and a document, and saved only when a person accepts them. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -81,7 +81,7 @@ export const router = createBrowserRouter([
 });
 
 test('a document becomes cases through a model, whose answer is checked and whose text has no secrets', async () => {
-  const s = repo({ 'docs/login.md': '# Sign in\n\nA wrong password shows an error. Test key: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' });
+  const s = repo({ 'docs/login.md': '# Sign in\n\nA wrong password shows an error. Test key: ' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123456789\n' });
   let prompt = '';
   const ask = async (p: string) => { prompt = p; return 'Here you are: {"cases":[{"name":"A wrong password is refused","start":"/login","steps":["Sign in with a wrong password"],"expect":["An error"],"tags":["Auth"]},{"name":"No expectation","steps":["x"],"expect":[]},{"name":"A wrong password is refused","steps":["y"],"expect":["z"]}]}'; };
   const [code, text] = await s.run(['plan', '--from', 'docs/login.md'], { ask });

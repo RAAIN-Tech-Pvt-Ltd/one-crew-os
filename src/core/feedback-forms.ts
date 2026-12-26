@@ -1,6 +1,6 @@
 /**
  * The kinds of feedback, in one place: the public repository's issue forms, the website's Feedback page and the form
- * for people without a GitHub account all use these, so an issue reads the same however it was sent (issue 115).
+ * for people without a GitHub account all use these, so an issue reads the same however it was sent.
  */
 export type Kind = 'bug' | 'suggestion' | 'improvement';
 export interface Form { template: string; title: string; what: string; labels: string[]; description: string }

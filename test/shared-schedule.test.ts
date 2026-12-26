@@ -9,7 +9,7 @@ import { sharedServerProblems, validate, type Job } from '../src/core/schedule/s
 import { MAKE_SHARED, runnerName, sharedDir } from '../src/core/shared-host.ts';
 import { machineProblems, personReport } from '../src/core/server-doctor.ts';
 
-// A shared server (#267): the schedule lives in the repository, so Ann's and Ben's onecrew both serve it. Each person
+// A shared server: the schedule lives in the repository, so Ann's and Ben's onecrew both serve it. Each person
 // has their own repository clone and data home here, as each would on the server.
 const ann = { uid: 1001, name: 'ann' };
 const ben = { uid: 1002, name: 'ben' };

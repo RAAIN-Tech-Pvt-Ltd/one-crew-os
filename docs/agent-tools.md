@@ -33,7 +33,7 @@ At the `onecrew` console the same commands work without the word `onecrew`. Quit
 | `agy` | Antigravity CLI | see the [Gemini CLI notice](https://github.com/google-gemini/gemini-cli) | not checked |
 
 The list is ordered by weekly package downloads measured on 2026-11-28; downloads count installs and updates, not
-people. Individual Gemini CLI accounts have moved to Antigravity CLI, according to the Gemini CLI project.
+people. Free, Google AI Pro and Ultra accounts moved from Gemini CLI to Antigravity CLI on 2026-06-18, [according to the Gemini CLI project](https://github.com/google-gemini/gemini-cli#readme).
 
 ## Anything else
 
@@ -50,11 +50,11 @@ onecrew agent remove mytool
 - Sign-in happens in the agent's own tool. OneCrew OS stores no key.
 - On Windows, arguments that the command shell could treat as further commands are refused.
 
-## Not built yet
+## Several at once
 
-Running agents in the background or in parallel, with progress and permission prompts, is **planned** using the open
-[Agent Client Protocol](https://agentclientprotocol.com/protocol/overview). `dispatch` runs one-off tasks for Claude
-Code, Codex and Gemini only.
+`onecrew fleet run` works on several items at once, each in its own worktree and branch, and
+[a task can be handed over](#hand-a-task-to-an-agent-in-the-background) while you do something else. `dispatch` runs one-off
+tasks, for Claude Code, Codex and Gemini only.
 
 > Unverified: Opening agents is tested with a stand-in program. Of the real agents, only Claude Code is installed on the
 > test machine, and it was not driven through this command by a test.

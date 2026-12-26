@@ -18,6 +18,8 @@ export interface MineOptions {
   /** Whose folders and chat apps count, where GitHub has to be asked who is here. */
   who: () => string | undefined;
   chat: Pick<ChatService, 'assistants'>; jobs: () => string[]; repos: () => string[];
+  /** Why GitHub cannot be written to from here, when it cannot. */
+  github?: () => string | undefined | Promise<string | undefined>;
   /** May read what the assistants report. */
   reads: boolean;
   send: (r: Result, to: Places) => Promise<string[]>;
@@ -46,9 +48,10 @@ export function minePageApi(o: MineOptions): { endpoints: Record<string, (q: URL
   };
   return {
     endpoints: {
-      'my-settings': () => {
+      'my-settings': async () => {
+        const github = await o.github?.();
         const p = preferences(home, me), results = Object.fromEntries(Object.entries(p.results ?? {}).map(([k, v]) => [k, { ...v, said: placeWords(v) }]));
-        return { words: { chat: p.chat ?? '', agents: p.agents ?? '', roles: p.roles ?? {} }, results, assistants: o.chat.assistants(), places: { ...choices(root, o.who()), repos: o.repos() }, models: modelsOf(new AgentOpsStore(`${home}/agentops`)), reads: o.reads };
+        return { words: { chat: p.chat ?? '', agents: p.agents ?? '', roles: p.roles ?? {} }, results, assistants: o.chat.assistants(), places: { ...choices(root, o.who()), repos: o.repos(), ...(github ? { github } : {}) }, models: modelsOf(new AgentOpsStore(`${home}/agentops`)), reads: o.reads };
       },
     },
     actions: {

@@ -41,7 +41,7 @@ export function instructionFiles(provider: PaneProvider, root: string, env: Node
 /** The uncommitted files as the shared context lists them, read without holding the screen up. */
 export function changedFiles(root: string): Promise<string> {
   return new Promise((done) => {
-    execFile('git', ['status', '--porcelain'], { cwd: root, windowsHide: true, timeout: 5000 }, (err, out) => {
+    execFile('git', ['-c', 'core.quotepath=false', 'status', '--porcelain'], { cwd: root, windowsHide: true, timeout: 5000 }, (err, out) => {
       const lines = err || !out.trim() ? [] : out.trimEnd().split('\n');
       done([...lines.slice(0, 30), ...(lines.length > 30 ? [`and ${lines.length - 30} more`] : [])].join('\n'));
     });

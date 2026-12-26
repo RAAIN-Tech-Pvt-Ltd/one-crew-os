@@ -1,5 +1,6 @@
 /** `onecrew sync export|import` moves a person's state by file; `sync cloud` and `sync now` keep devices in step through a shared store. */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readNamed, writeNamed } from '../named-file.ts';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { apply, collect, pack, plan, unpack, type Choice } from './archive.ts';
 import { folderTransport, readCloud, syncNow, writeCloud, type SyncTransport } from './cloud.ts';
@@ -52,7 +53,7 @@ export function syncCommand(args: string[], home: string, out: (t: string) => vo
       if (!file) { out(SYNC_HELP); return 2; }
       if (existsSync(file) && !args.includes('--force')) { out(`${file} already exists; choose another name, or add --force to replace it`); return 1; }
       const entries = collect(home);
-      writeFileSync(file, pack(entries, now, pass));
+      writeNamed(file, pack(entries, now, pass));
       out(`Wrote ${entries.length} file(s) to ${file}${pass ? ', encrypted' : ' (not encrypted: set ONECREW_SYNC_PASSPHRASE to encrypt it)'}. No token, license or secret is in it.`);
       return 0;
     }
@@ -61,7 +62,7 @@ export function syncCommand(args: string[], home: string, out: (t: string) => vo
       if (args.includes('--keep') && args.includes('--take')) { out('say --keep or --take, not both'); return 2; }
       const choice: Choice | undefined = args.includes('--take') ? 'take' : args.includes('--keep') ? 'keep' : undefined;
       if (!existsSync(file)) { out(`no file at ${file}`); return 1; }
-      const items = plan(home, unpack(readFileSync(file, 'utf8'), pass), choice);
+      const items = plan(home, unpack(readNamed(file), pass), choice);
       for (const i of items) out(`${i.action.padEnd(8)} ${i.path}: ${i.detail}`);
       const conflicts = items.filter((i) => i.action === 'conflict');
       if (args.includes('--dry-run')) { out('Dry run: nothing was written.'); return 0; }

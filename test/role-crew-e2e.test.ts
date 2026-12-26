@@ -1,4 +1,4 @@
-// The role crew end to end (issue 243): a role switched on runs from the schedule, its finding waits in the Inbox, a
+// The role crew end to end: a role switched on runs from the schedule, its finding waits in the Inbox, a
 // person approves it on the web, one issue is filed, and the same finding found again adds a comment, not a new issue.
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';

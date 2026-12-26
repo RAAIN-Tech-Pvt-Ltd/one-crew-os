@@ -1,5 +1,5 @@
 {
-  "about": "Questions about this repository with the files that answer them, for the search recall check (issue 266). Any one listed file in the top five counts as found.",
+  "about": "Questions about this repository with the files that answer them, for the search recall check. Any one listed file in the top five counts as found.",
   "questions": [
     {
       "question": "why are coding agent accounts kept in separate config folders",

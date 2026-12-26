@@ -7,13 +7,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client, shutdownDaemon } from './daemon/client.ts';
+import { Client } from './daemon/client.ts';
 import { detectInstall } from './install-method.ts';
 import { dataHome } from './paths.ts';
 import { INSTALL, installLine } from './product-packages.ts';
 import { refreshStandards } from './standards/install.ts';
 import { loadOptions } from './standards/options.ts';
-import { readJson, writeJsonAtomic } from './state.ts';
+import { readRecord, writeJsonAtomic } from './state.ts';
 import { discoverProjects } from './workspace.ts';
 import { behind, follow, installed, isOlder, runUpdate, startUpdate, target, updateView } from './update/job.ts';
 import { checkReleases, checksOff, known, setChecks } from './update/releases.ts';
@@ -80,7 +80,7 @@ export function updateLine(o: { stderr: { isTTY?: boolean }; now?: number }): st
   if (!o.stderr.isTTY || checksOff()) return undefined;
   const home = dataHome(), file = join(home, 'update-told.json'), now = o.now ?? Date.now();
   const v = known({ home });
-  if (!v.newer.length || now - readJson<{ at: number }>(file, { at: 0 }).at < 24 * 60 * 60_000) return undefined;
+  if (!v.newer.length || now - readRecord<{ at: number }>(file, { at: 0 }).at < 24 * 60 * 60_000) return undefined;
   writeJsonAtomic(file, { at: now });
   return `\n${behind(v)}. What is new: onecrew upgrade --check   Update: onecrew upgrade`;
 }
@@ -119,14 +119,14 @@ export async function upgrade(o: UpgradeOptions): Promise<number> {
 /** What follows a new version, on the new version's own code. */
 export async function finish(say: (text: string) => void): Promise<void> {
   say('Settings and background services');
-  const registered = readJson<Registry>(join(dataHome(), 'workspaces.json'), { workspaces: [] }).workspaces.filter((w) => existsSync(w.root));
+  const registered = readRecord<Registry>(join(dataHome(), 'workspaces.json'), { workspaces: [] }).workspaces.filter((w) => existsSync(w.root));
   for (const w of registered) {
     try {
       const client = await Client.open(w.root, { autostart: false });
       // Services keep running; the next daemon, on the new code, adopts them. An open web page carries on, on the same
       // address and signed in, when the daemon could hand it over.
       const web = await client.call<{ running: boolean }>('webInfo', {}).catch(() => ({ running: false }));
-      await shutdownDaemon(client, { stopServices: false, keepWeb: true });
+      await client.shutdown({ stopServices: false, keepWeb: true });
       client.close();
       if (web.running) {
         await new Promise((r) => setTimeout(r, 600));
@@ -137,7 +137,7 @@ export async function finish(say: (text: string) => void): Promise<void> {
   }
 
   say('Your projects');
-  if (!registered.length) say('   none registered yet: run `onecrew init` in a project');
+  if (!registered.length) say('   none registered yet: run onecrew setup in a project');
   for (const w of registered) {
     say(`   ${w.root}`);
     try {

@@ -1,5 +1,5 @@
 /**
- * The github-issue delivery target (issue 260). Each message becomes one issue in the target's repository and is never
+ * The github-issue delivery target. Each message becomes one issue in the target's repository and is never
  * repeated: the issue carries the message key in a hidden marker, a new version of the same message is a comment on it,
  * and an issue a person closed is not reopened. The body holds what every target gets (a title, the source and the Inbox
  * item), never evidence or detail, plus how to answer from the issue. Answers are read back by `pullAnswers`.

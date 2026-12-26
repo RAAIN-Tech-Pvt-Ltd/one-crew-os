@@ -1,4 +1,4 @@
-// The Linux secret store for real (issue 220): a message bus and a gnome-keyring of this test's own, in a home of its own,
+// The Linux secret store for real: a message bus and a gnome-keyring of this test's own, in a home of its own,
 // so the person's keyring is never touched. It runs where those programs are installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';

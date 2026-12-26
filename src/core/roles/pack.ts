@@ -1,5 +1,5 @@
 /**
- * Role packs (ADR 0009). A role is a `SKILL.md` file in the Agent Skills format: front matter that declares what the
+ * Role packs. A role is a `SKILL.md` file in the Agent Skills format: front matter that declares what the
  * role reads, what it may produce, when it runs, how far it may go and what it may spend, then the instructions. Packs
  * come from three places, later replacing earlier by name: the built-in packs, the person's own folder and the
  * repository's `.onecrew/roles/`. A pack is checked when it loads; a bad one is refused with the field named, never
@@ -45,14 +45,14 @@ export interface Pack {
   runner: string;
   /** Set when the role may change files, and then only in a workflow step a person let it take; every other role reads. */
   edits?: 'workflow';
-  /** The roles this role reports to, as a person in the job would: its findings go to them as short notes (ADR 0014). */
+  /** The roles this role reports to, as a person in the job would: its findings go to them as short notes. */
   reportsTo: string[];
-  /** The kinds of finding this role hears about whoever raises them, as a copy (ADR 0014). */
+  /** The kinds of finding this role hears about whoever raises them, as a copy. */
   watches: string[];
   instructions: string;
   origin: Origin;
   path?: string;
-  /** The pack's version: a built-in goes up when its text changes (issue 280). Absent in a pack that does not say. */
+  /** The pack's version: a built-in goes up when its text changes. Absent in a pack that does not say. */
   version?: number;
   /** The built-in a team's copy was made from, and its version then. */
   basedOn?: { name: string; version: number };
@@ -135,7 +135,7 @@ export function parsePack(text: string, origin: Origin, path?: string): { pack: 
     else for (const [o, a] of Object.entries(f.autonomy)) {
       if (!outputs.includes(o)) errors.push(`'autonomy': '${o}' is not one of this pack's outputs`);
       else if (!(AUTONOMY as readonly string[]).includes(String(a))) errors.push(`'autonomy': '${o}' must be report, propose or act, not '${a}'`);
-      else if (a === 'act' && o !== 'inbox') errors.push(`'autonomy': '${o}' cannot be act yet: a person approves every write outside the Inbox (ADR 0009)`);
+      else if (a === 'act' && o !== 'inbox') errors.push(`'autonomy': '${o}' cannot be act yet: a person approves every write outside the Inbox`);
       else autonomy[o as Output] = a as Autonomy;
     }
   }
@@ -215,9 +215,9 @@ export interface RoleSettings {
   instructions?: Record<string, string>;
   /** The account, model and thinking a role works with, by role name; unset, they are chosen as for any task. */
   agents?: Record<string, { account?: string; model?: string; effort?: 'low' | 'medium' | 'high' }>;
-  /** How long a role has to answer a note before it moves up, by severity, as 30m, 4h or 2d (ADR 0014). */
+  /** How long a role has to answer a note before it moves up, by severity, as 30m, 4h or 2d. */
   escalation?: Record<string, string>;
-  /** The company's own length limits and roll-up counts, each replacing the default of that name (ADR 0014, issue 284). */
+  /** The company's own length limits and roll-up counts, each replacing the default of that name. */
   limits?: Partial<Record<'title' | 'detail' | 'brief' | 'line' | 'questions' | 'decisions' | 'digest', number>>;
 }
 export const settingsFile = (root: string): string => join(root, '.onecrew', 'roles.json');

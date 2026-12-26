@@ -1,5 +1,5 @@
 /**
- * Who may approve one person's timesheet or leave (issue 172). An approver is an active employee other than the person,
+ * Who may approve one person's timesheet or leave. An approver is an active employee other than the person,
  * and is either the person's manager, or holds a profile the authority table lists for the action: a company owner for
  * anyone, any other listed profile only within the person's own department. Being signed in is never enough.
  */

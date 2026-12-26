@@ -1,5 +1,5 @@
 /**
- * Writes the visibility pieces a site is missing (issue 163): robots.txt with a decision per crawler category, llms.txt,
+ * Writes the visibility pieces a site is missing: robots.txt with a decision per crawler category, llms.txt,
  * the company and product facts once (entity.json), the JSON-LD and social tags generated from them for the site's
  * layout to include, the first-party form attribution script, and a sitemap from the built pages. Uses the site's own
  * files and build, never a service. An existing file is never overwritten: the person merges by hand.

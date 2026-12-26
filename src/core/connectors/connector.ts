@@ -1,5 +1,5 @@
 /**
- * What every connector to a tool the company uses keeps (issue 178), taken from the first two, Google Drive and Slack.
+ * What every connector to a tool the company uses keeps, taken from the first two, Google Drive and Slack.
  * A connector knows one tool's calls and how that tool says who may see what. The functions here own what must hold for
  * every tool: a person reaches only what the tool itself lets them reach, asked at that moment; nothing closed is named
  * to them; and each read and write is in an audit trail. A connector is never called except through them.

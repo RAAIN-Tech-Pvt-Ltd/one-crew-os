@@ -13,7 +13,8 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { type Ctx, args, command, onecrewArgv, git, out, readJson, repoRoot, sh, sha256, stateDir, table, UsageError, writeJson } from '../_shared/kit.ts';
+import { readJson } from '../../core/state.ts';
+import { type Ctx, args, command, onecrewArgv, git, out, repoRoot, sh, sha256, stateDir, table, UsageError, writeJson } from '../_shared/kit.ts';
 import { type Finding, type GateResult, type LedgerEntry, appendEntry, changeBase, changeFingerprint, readLedger, verifyChain } from '../../core/evidence/ledger.ts';
 import { spawnSync } from 'node:child_process';
 

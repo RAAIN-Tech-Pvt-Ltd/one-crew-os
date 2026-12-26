@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Maximize2, Minimize2, RotateCcw, SquareTerminal, X } from 'lucide-react';
 import { onHost } from '../api.ts';
+import { Button } from './ui/button.tsx';
 import { TerminalScreen } from './TerminalScreen.tsx';
 
 const HEIGHT_KEY = 'onecrew.terminal.height';
@@ -13,6 +14,7 @@ export function TerminalDrawer({ open, onClose }: { open: boolean; onClose: () =
   const [tall, setTall] = useState(false);
   const [status, setStatus] = useState('Connecting…');
   const [generation, setGeneration] = useState(0);
+  const [confirm, setConfirm] = useState('');
 
   useEffect(() => { localStorage.setItem(HEIGHT_KEY, String(height)); }, [height]);
 
@@ -33,14 +35,21 @@ export function TerminalDrawer({ open, onClose }: { open: boolean; onClose: () =
         <div className="ml-auto flex items-center gap-0.5">
           {onHost ? null : <a href="/terminal" target="_blank" rel="noreferrer" title="Open the terminal in its own tab" aria-label="Open the terminal in its own tab" className={TOOL}><ExternalLink className="size-3.5" /></a>}
           {[
-            { label: 'Reconnect the terminal', icon: RotateCcw, run: () => setGeneration((g) => g + 1) },
+            { label: 'Reconnect the terminal', icon: RotateCcw, run: () => { setConfirm(''); setGeneration((g) => g + 1); } },
             { label: tall ? 'Restore the terminal height' : 'Make the terminal full height', icon: tall ? Minimize2 : Maximize2, run: () => setTall((t) => !t) },
             { label: 'Hide the terminal (Ctrl `)', icon: X, run: onClose },
           ].map((b) => <button key={b.label} type="button" title={b.label} aria-label={b.label} onClick={b.run} className={TOOL}><b.icon className="size-3.5" /></button>)}
         </div>
       </div>
       {/* The page around it has the menu, so this one draws only its content and its input. */}
-      <TerminalScreen what="panel" again={generation} active={open} onStatus={setStatus} />
+      {confirm ? (
+        <form method="post" action="/signin" className="grid min-h-0 flex-1 place-content-center justify-items-center gap-4 overflow-y-auto p-6 text-center">
+          <input type="hidden" name="back" value={location.pathname + location.search} />
+          <p className="max-w-md text-sm">{confirm}</p>
+          <Button type="submit">Confirm with GitHub</Button>
+        </form>
+      ) : null}
+      <TerminalScreen what="panel" again={generation} active={open && !confirm} onStatus={setStatus} onConfirm={setConfirm} {...(confirm ? { className: 'hidden' } : {})} />
     </section>
   );
 }

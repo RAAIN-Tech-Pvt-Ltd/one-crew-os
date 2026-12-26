@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { addLine, checkChain, keepBothSides, readChain, tips } from '../chain.ts';
+import { withLock } from '../lock.ts';
 import { replaceFile } from '../state.ts';
 import { findSecrets } from '../standards/secrets.ts';
 import { clean, emptyQueue, OPEN } from './model.ts';
 import type { Handoff, Item, JournalEntry, JournalKind, Queue, Status } from './model.ts';
+import { Numbers } from './numbers.ts';
+import { parseQueue, queueText } from './queue-file.ts';
 import { renderNext } from './render.ts';
 
 
@@ -22,16 +26,20 @@ export interface StoreOptions {
 
 /**
  * The work map on disk. Every change is read-modify-write under a lock file, written atomically, and journaled in an
- * append-only hash chain, so two sessions (or two machines through git) cannot silently overwrite each other.
+ * append-only hash chain, so two sessions cannot silently overwrite each other. Two branches both change it, so its
+ * files are written to be put together by git, and a number is not given twice in one repository (`numbers.ts`).
  */
 export class WorkStore {
   readonly root: string;
   readonly dir: string;
   private now: () => number;
+  private readonly folder: string;
+  private numbers: Numbers | undefined;
 
   constructor(root: string, o: StoreOptions = {}) {
     this.root = root;
-    this.dir = join(root, o.dir ?? '.todo');
+    this.folder = (o.dir ?? '.todo').replace(/\\/g, '/').replace(/\/+$/, '');
+    this.dir = join(root, this.folder);
     this.now = o.now ?? Date.now;
   }
 
@@ -62,131 +70,75 @@ export class WorkStore {
 
   load(): Queue {
     if (!existsSync(this.queuePath)) return emptyQueue(this.now());
-    let q: Queue;
     try {
-      q = JSON.parse(readFileSync(this.queuePath, 'utf8')) as Queue;
+      return parseQueue(readFileSync(this.queuePath, 'utf8'));
     } catch (err) {
-      throw new WorkError(`${this.queuePath} is not valid JSON (${(err as Error).message}). It was not changed. Fix or restore it (git history has earlier versions).`);
+      throw new WorkError(`${this.queuePath} cannot be read: ${(err as Error).message}. It was not changed. Fix or restore it (git history has earlier versions).`);
     }
-    if (q.version !== 1 || typeof q.items !== 'object' || !Array.isArray(q.order)) throw new WorkError(`${this.queuePath} is not a onecrew work map (version ${String((q as { version?: unknown }).version)}).`);
-    return q;
+  }
+
+  /** A number no item in this repository has, for an item added to `q`. */
+  newId(q: Queue): string {
+    this.numbers ??= new Numbers(this.root, this.folder);
+    const n = this.numbers.take(q.nextId);
+    q.nextId = n + 1;
+    return `W-${n}`;
   }
 
   /** Runs `fn` on a fresh copy under the lock and saves the result. Returns whatever `fn` returns. */
   mutate<T>(session: string, journal: { kind: JournalKind; item?: string; text?: string } | null, fn: (q: Queue) => T): T {
-    mkdirSync(this.dir, { recursive: true });
-    this.lock(session);
-    try {
+    return withLock(this.lockPath, () => {
       const q = this.load();
       const rev = q.rev;
+      this.numbers = undefined;
       const result = fn(q);
       if (this.load().rev !== rev) throw new WorkError('the work map changed while this command was running; run it again');
-      q.rev = rev + 1;
+      q.rev += 1;
       q.updatedAt = this.now();
       this.save(q);
       if (journal) this.append(session, journal.kind, journal.item, journal.text);
       return result;
-    } finally {
-      this.unlock();
-    }
+    }, { waitMs: 5000, busy: () => new WorkError('the work map is locked by another session; try again in a moment') });
   }
 
   private save(q: Queue): void {
     const tmp = `${this.queuePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(q, null, 2) + '\n');
+    keepBothSides(this.dir, ['queue.json', 'journal.jsonl', 'handoff.json', '[Nn][Ee][Xx][Tt]*.md', '[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md']);
+    writeFileSync(tmp, queueText(q));
     replaceFile(tmp, this.queuePath);
     writeFileSync(this.nextPath, renderNext(q));
   }
 
-  // ---- locking -------------------------------------------------------------------------------------------------
-
-  private lock(session: string): void {
-    const until = Date.now() + 5000;
-    for (;;) {
-      try {
-        writeFileSync(this.lockPath, JSON.stringify({ pid: process.pid, session, at: Date.now() }), { flag: 'wx' });
-        return;
-      } catch (err) {
-        // Windows answers EPERM while the last holder's file is still being deleted.
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== 'EEXIST' && !(code === 'EPERM' && process.platform === 'win32')) throw err;
-        if (this.leftOver()) { rmSync(this.lockPath, { force: true }); continue; }
-        if (Date.now() > until) {
-          if (code === 'EPERM') throw err;
-          throw new WorkError('the work map is locked by another session; try again in a moment');
-        }
-        const wait = Date.now() + 40;
-        while (Date.now() < wait) { /* brief spin; operations here take milliseconds */ }
-      }
-    }
-  }
-
-  /** Whether the lock's holder is gone. A holder that has made the file and not yet written it is not. */
-  private leftOver(): boolean {
-    try {
-      const held = JSON.parse(readFileSync(this.lockPath, 'utf8')) as { pid: number; at: number };
-      return !alive(held.pid) || Date.now() - held.at > 30_000;
-    } catch {
-      try {
-        return Date.now() - statSync(this.lockPath).mtimeMs > 2000;
-      } catch {
-        return false;
-      }
-    }
-  }
-
-  private unlock(): void {
-    rmSync(this.lockPath, { force: true });
-  }
-
   // ---- journal -------------------------------------------------------------------------------------------------
 
-  private lastHash(): string {
-    try {
-      const text = readFileSync(this.journalPath, 'utf8').trimEnd();
-      const last = text.slice(text.lastIndexOf('\n') + 1);
-      return (JSON.parse(last) as JournalEntry).hash;
-    } catch {
-      return 'genesis';
-    }
-  }
+  private entries(): JournalEntry[] { return readChain<JournalEntry>(this.journalPath); }
 
   private append(session: string, kind: JournalKind, item?: string, text?: string): void {
-    const base = { at: this.now(), session, kind, ...(item ? { item } : {}), ...(text ? { text: clean(text, 500) } : {}), prev: this.lastHash() };
-    const hash = createHash('sha256').update(JSON.stringify(base)).digest('hex').slice(0, 16);
-    appendFileSync(this.journalPath, JSON.stringify({ ...base, hash }) + '\n');
+    const base = { at: this.now(), session, kind, ...(item ? { item } : {}), ...(text ? { text: clean(text, 500) } : {}), prev: tips(this.entries()) };
+    addLine(this.journalPath, { ...base, hash: journalHash(base) } as JournalEntry);
   }
 
   journal(limit = 20): JournalEntry[] {
-    try {
-      return readFileSync(this.journalPath, 'utf8').trim().split('\n').filter(Boolean).slice(-limit).map((l) => JSON.parse(l) as JournalEntry);
-    } catch {
-      return [];
-    }
+    try { return this.entries().slice(-limit); } catch { return []; }
   }
 
   /** Walks the whole chain. Returns the first broken line, or null when it is intact. */
   verifyJournal(): { line: number; why: string } | null {
-    let text: string;
-    try { text = readFileSync(this.journalPath, 'utf8'); } catch { return null; }
-    let prev = 'genesis';
-    const rows = text.trim().split('\n').filter(Boolean);
-    for (let i = 0; i < rows.length; i++) {
-      let e: JournalEntry;
-      try { e = JSON.parse(rows[i] as string) as JournalEntry; } catch { return { line: i + 1, why: 'not valid JSON' }; }
-      const { hash, ...base } = e;
-      if (e.prev !== prev) return { line: i + 1, why: 'does not follow the previous entry (a line was removed or reordered)' };
-      if (createHash('sha256').update(JSON.stringify(base)).digest('hex').slice(0, 16) !== hash) return { line: i + 1, why: 'was edited after it was written' };
-      prev = hash;
-    }
-    return null;
+    let all: JournalEntry[];
+    try { all = this.entries(); } catch (e) { return { line: 0, why: `a line is not valid JSON (${(e as Error).message})` }; }
+    const c = checkChain(all, journalHash);
+    return c.ok ? null : { line: c.line, why: c.reason };
   }
 
   // ---- handoff -------------------------------------------------------------------------------------------------
 
   readHandoff(): Handoff | null {
     try {
-      return JSON.parse(readFileSync(this.handoffPath, 'utf8')) as Handoff;
+      const text = readFileSync(this.handoffPath, 'utf8');
+      try { return JSON.parse(text) as Handoff; } catch {
+        // One line for each handoff: a merge leaves two, and the one written last counts.
+        return text.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as Handoff).sort((a, b) => b.at - a.at)[0] ?? null;
+      }
     } catch {
       return null;
     }
@@ -194,7 +146,7 @@ export class WorkStore {
 
   writeHandoff(h: Handoff, markdown: string): void {
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(this.handoffPath, JSON.stringify(h, null, 2) + '\n');
+    writeFileSync(this.handoffPath, `${JSON.stringify(h)}\n`);
     writeFileSync(this.handoffMd, markdown);
   }
 
@@ -203,9 +155,7 @@ export class WorkStore {
   }
 }
 
-function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
-}
+const journalHash = (e: object): string => createHash('sha256').update(JSON.stringify(e)).digest('hex').slice(0, 16);
 
 // ---- operations on a queue ------------------------------------------------------------------------------------------
 

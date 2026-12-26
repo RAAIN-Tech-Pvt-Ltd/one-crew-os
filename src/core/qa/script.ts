@@ -1,5 +1,5 @@
 /**
- * What an agent did in a passed run, kept as a script (issue 400): a Playwright test or a Maestro flow in `qa/scripts`,
+ * What an agent did in a passed run, kept as a script: a Playwright test or a Maestro flow in `qa/scripts`,
  * which the team's own tools run too. The next run repeats it with no model. What cannot be repeated is left to an agent.
  */
 import { createHash } from 'node:crypto';

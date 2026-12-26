@@ -11,6 +11,7 @@
  * A package from another publisher is checked the same way against the keys this person trusts (outside.ts). It never
  * gets the license, an entitlement or the platform, and it cannot need a license or take a built-in module's id.
  */
+import { jsonNamed } from '../named-file.ts';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { builtinDir, isBuiltin, type BuiltinModule } from './builtin.ts';
@@ -191,7 +192,7 @@ export type PackageCheck = { manifest: ModuleManifest; mainBytes: Buffer } | { e
 export function verifyPackage(dir: string, keyring: Keyring): PackageCheck {
   let manifest: ModuleManifest;
   try {
-    const raw: unknown = JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8'));
+    const raw: unknown = jsonNamed(join(dir, MANIFEST));
     const problem = manifestProblem(raw);
     if (problem) return { error: `invalid manifest: ${problem}` };
     manifest = raw as ModuleManifest;

@@ -1,4 +1,4 @@
-/** `onecrew rules ...`: personal rules kept outside every repository (issue 221). */
+/** `onecrew rules ...`: personal rules kept outside every repository. */
 import { ACCOUNT_IDS } from '../agents/list.ts';
 import { PaneStore } from './sessions.ts';
 import {

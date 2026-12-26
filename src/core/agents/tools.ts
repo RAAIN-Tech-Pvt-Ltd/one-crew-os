@@ -6,7 +6,7 @@
  */
 import { join } from 'node:path';
 import { dataHome } from '../paths.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { AGENTS } from './list.ts';
 import type { AgentTool } from './list.ts';
 
@@ -16,7 +16,7 @@ const ID = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const file = (home: string): string => join(home, 'agents.json');
 
 export function ownTools(home: string = dataHome()): AgentTool[] {
-  const list = readJson<{ tools?: AgentTool[] }>(file(home), {}).tools ?? [];
+  const list = readRecord<{ tools?: AgentTool[] }>(file(home), {}).tools ?? [];
   return list.filter((t) => ID.test(t.id ?? '') && typeof t.command === 'string' && t.command).map((t) => ({ ...t, own: true }));
 }
 

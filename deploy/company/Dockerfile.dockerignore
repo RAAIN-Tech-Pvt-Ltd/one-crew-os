@@ -5,6 +5,8 @@
 !LICENSE
 !brand.json
 !brand-icon.png
+!brand-icon-192.png
+!brand-icon-512.png
 !bin/
 !src/
 !deploy/

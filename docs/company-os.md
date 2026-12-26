@@ -25,8 +25,8 @@ step, right after your other choices are saved. The steps that follow are the co
 one part by hand.
 
 [Connect Google Drive](google-drive.md) shows each click. onecrew makes the missing folders there (knowledge, policies, legal,
-finance, HR and each department) and does not change who may open them in Google Drive, so read that guide before you share
-the top folder.
+finance, HR and each department). It shares them with the right people only after an owner approves the plan on a company
+server, so read that guide before you share the top folder.
 
 ## 1. Add yourself and read your organization
 
@@ -193,8 +193,5 @@ their name.
 
 - Making a Google Workspace account or changing a Google group: onboarding and offboarding say what to do there.
 - A real GitHub organization, Google Drive and Slack: all three are tested against stand-ins.
-- Offboarding in the web pages: it runs in the terminal.
 - Requiring the sign-in on a computer with no `gh` sign-in of its own. For a shared server, use a
   [company server](company-server.md), where each person signs in with GitHub.
-
-The technical detail behind each step is in the project records: the [employee registry](https://onecrewos.com/records/docs/features/employee-registry.md), the [decision register](https://onecrewos.com/records/docs/features/decision-register.md), [company scopes](https://onecrewos.com/records/docs/features/company-scopes.md), [timesheets](https://onecrewos.com/records/docs/features/timesheets.md), [leave](https://onecrewos.com/records/docs/features/leave.md) and the [storage plan](https://onecrewos.com/records/docs/features/storage-plan.md).

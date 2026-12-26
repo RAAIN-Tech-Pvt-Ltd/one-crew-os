@@ -64,7 +64,8 @@ export function parseChange(text) {
   const kinds = [...new Set(line.toLowerCase().split(/[|,]/).map((k) => k.trim()).filter(Boolean))];
   if (!title || !kinds.length || kinds.includes('none')) return null;
   const known = kinds.filter((k) => GROUPS.some(([g]) => g === k));
-  if (!known.length) return null;
+  // A change left out without a word is a change nobody hears about.
+  if (known.length !== kinds.length) throw new Error(`'${title}' says Release: ${line.trim()}. Use one of: ${GROUPS.map(([g]) => g).join(', ')}, none`);
   // A record names its main kind first; "breaking" always shows as breaking.
   return { title, kind: known.includes('breaking') ? 'breaking' : known[0] };
 }

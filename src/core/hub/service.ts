@@ -1,5 +1,5 @@
 /**
- * Running the hub on a company server (#256, stage 4): a systemd unit for the hub's listener, written from the same
+ * Running the hub on a company server (stage 4): a systemd unit for the hub's listener, written from the same
  * options `hub serve` takes. It is printed, never installed: putting a service on a server is the administrator's step.
  * The unit runs as one unprivileged account, may bind a low port without root, and can write only the hub's data home
  * and the report folder. A renewed certificate is picked up on reload (SIGHUP) without dropping sessions.

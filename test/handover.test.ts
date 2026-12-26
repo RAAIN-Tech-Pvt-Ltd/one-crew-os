@@ -1,4 +1,4 @@
-/** One task goes to another agent and its result comes back (#377), with a stand-in for each agent. */
+/** One task goes to another agent and its result comes back, with a stand-in for each agent. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';

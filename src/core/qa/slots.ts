@@ -1,4 +1,4 @@
-/** How many cases run at once on this computer, over every run of the workspace, and one at a time on a device (issue 402). */
+/** How many cases run at once on this computer, over every run of the workspace, and one at a time on a device. */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { alive } from '../runs/store.ts';

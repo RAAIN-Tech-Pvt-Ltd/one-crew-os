@@ -1,8 +1,9 @@
+import { readNamed } from './named-file.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
-import { Client, shutdownDaemon } from './daemon/client.ts';
+import { Client } from './daemon/client.ts';
 import { lookCommand } from './look.ts';
 import { VERSION } from './daemon/supervisor.ts';
 import { initWorkspace } from './init.ts';
@@ -15,15 +16,16 @@ import { kickstartCommand } from './kickstart/kickstart.ts';
 import type { InitOptions } from './init.ts';
 import type { CompanionRole } from './workspace.ts';
 import { COMPANION_ROLES, findWorkspaceRoot, guessCompanion, isSetUp, loadConfig } from './workspace.ts';
+import { INIT_HELP, mistyped } from './help.ts';
 import { helpRequest } from '../ui/command-help.ts';
 import { everydayHelp, keepsCompany } from '../ui/everyday.ts';
-import { PROJECTS_HELP, projectsCommand } from './projects.ts';
-import { DEVICES_HELP, devicesCommand } from './devices.ts';
-import { SEARCH_HELP, indexCommand, searchCommand } from './knowledge/cli.ts';
-import { TIME_HELP, timeCommand } from './company/time-cli.ts';
+import { projectsCommand } from './projects.ts';
+import { devicesCommand } from './devices.ts';
+import { indexCommand, searchCommand } from './knowledge/cli.ts';
+import { timeCommand } from './company/time-cli.ts';
 import { hrCommand } from './company/leave-cli.ts';
 import { meCommand } from './company/me-cli.ts';
-import { BOARD_HELP, boardCommand } from './board/cli.ts';
+import { boardCommand } from './board/cli.ts';
 import { ghCli } from './git/github.ts';
 import { feedbackCommand } from './feedback.ts';
 import { environment, localFeedback } from './feedback-local.ts';
@@ -34,7 +36,7 @@ import { starterFor } from './runs/start.ts';
 import { WorkStore } from './work/store.ts';
 import { RunStore } from './runs/store.ts';
 import { watchCommand } from './watch-cli.ts';
-import { DEV_HELP, devCommand, devCommands } from './devenv.ts';
+import { devCommand, devCommands } from './devenv.ts';
 import { trustCommand } from './trust.ts';
 import { runCompany } from './company/cli.ts';
 import { PARTS, runCompanySetup } from './company/setup.ts';
@@ -47,20 +49,21 @@ import { socialCommand } from './social/cli.ts';
 import { siteCommand } from './site/cli.ts';
 import { hubCommand } from './hub/cli.ts';
 import { chatCommand } from './chat/cli.ts';
+import { ghAsync } from './host/github-work.ts';
 import { hostCommand } from './host/cli.ts';
 import { switchCommand } from './company/scopes-cli.ts';
 import { inboxCommand, roleCommand } from './roles/cli.ts';
-import { STORAGE_HELP, storageCommand } from './storage/cli.ts';
-import { RELIABILITY_HELP, reliabilityCommand } from './reliability.ts';
+import { storageCommand } from './storage/cli.ts';
+import { reliabilityCommand } from './reliability.ts';
 import { renderRoles, roleReliability } from './roles/reliability.ts';
 import { storeAt } from './roles/service.ts';
-import { SYNC_HELP, syncCommand } from './devicesync/cli.ts';
-import { RISK_HELP, riskCommand } from './risk.ts';
-import { CHANGES_HELP, changesCommand } from './changes.ts';
-import { RUNPLAN_HELP, runPlanCommand } from './runplan.ts';
-import { VERIFICATION_HELP, treeKey, verificationCommand } from './verification.ts';
+import { syncCommand } from './devicesync/cli.ts';
+import { riskCommand } from './risk.ts';
+import { changesCommand } from './changes.ts';
+import { runPlanCommand } from './runplan.ts';
+import { treeKey, verificationCommand } from './verification.ts';
 import { PERF_HELP, NO_BROWSER, analyze, capture, commandAgent, findBrowser } from './perf/capture.ts';
-import { STARTER_HELP, starterCommand } from './starter.ts';
+import { starterCommand } from './starter.ts';
 import { dataHome, workspacePaths } from './paths.ts';
 import { detectInstall } from './install-method.ts';
 import { discoverProjects } from './workspace.ts';
@@ -71,7 +74,7 @@ import { graphicsOnce, handOver } from '../ui/sixel.ts';
 import { terminalProfile } from '../ui/profile.ts';
 import { logoCheck } from '../ui/logo-check.ts';
 import { paint, setColor } from '../ui/ansi.ts';
-import { COMMANDS, execute, HELP } from '../ui/commands.ts';
+import { COMMANDS, execute, HELP, notACommand } from '../ui/commands.ts';
 import { completionScript } from '../ui/completion.ts';
 import { writeShortcuts } from '../ui/shortcut.ts';
 import { updateLine, upgradeCommand } from './upgrade.ts';
@@ -143,27 +146,6 @@ ${HELP}
   onecrew files | doctor        what was added to this repository; whether agents are told about it
   onecrew hook <name>              the Claude Code hook entry points (installed by the standards kit; reads the payload on stdin)`;
 
-const INIT_HELP = `onecrew init [options]   run in the code repository (the workspace root)
-
-Companions are found automatically: a sibling <name>-business / -visuals / -website repository (shorter name
-prefixes and the aliases internal, company, hq, brand, site are tried too, so my-app-api finds my-app-internal),
-else a business/, visuals/ or website/ folder inside this repository, plain or grouped under apps/ - whichever
-this repository already uses.
-
-  --business <path>  --visuals <path>  --website <path>   use these paths (--company-os <path> is --business)
-  --company <name>  --product <name>                       the company this product belongs to (its owner is read from the git remote),
-                                                           and the product's folder name in the company OS: <company OS>/products/<product>/
-  --no-company                                             (setup only) this is not part of a company
-  --rename-company-os                                      (init only) rename the business folder, and its GitHub repository, to <company>-os;
-                                                           shows the plan, and does it only with --confirm-rename
-  --business-name <name> (same for visuals, website)       create or find it under this name instead of the default
-  --single-repo                                            keep companions as folders inside this repository
-  --no-business  --no-visuals  --no-website                this workspace has none
-  --create                                                 create companions that do not exist yet
-  --defaults a,b                                           what start/restart take with no project named
-  --check-command "<command>"                              what check runs (e.g. "python -m tools.check")
-  --standards minimal|standard|strict|skip                 (setup only) the standards kit preset; --yes alone leaves the kit out`;
-
 /** Console commands; a module can never take one of these names over. */
 const CONSOLE_VERBS = new Set(['status', 'deck', 'dash', 'up', 'start', 'debug', 'stop', 'restart', 'rebuild', 'test', 'lint', 'build', 'format', 'task', 'tasks', 'check', 'reload', 'send', 'scripts', 'run', 'logs', 'mute', 'unmute', 'open', 'cleanup', 'wait', 'projects', 'repos', 'config', 'daemon', 'down', 'biz', 'assets', 'help', 'quit', 'exit', 'init', 'setup', 'hook', 'monitor', 'upgrade', 'checks', 'schedule', 'style', 'workflow', 'workflows', 'models', 'clear', 'cls', 'jobs', '/', 'ui', 'console', 'plan', 'copy', 'free', 'ports', 'use', 'cd', 'uninstall']);
 
@@ -184,11 +166,20 @@ async function main(argv: string[]): Promise<number> {
   const help = helpRequest(args, USAGE, true);
   if (help && 'lines' in help) { console.log(help.lines.join('\n')); return 0; }
   if (help) { await dispatch(help.args, dir, false); return 0; }
+  const slip = mistyped(args, USAGE);
+  if (slip) { console.error(slip); return 2; }
   return dispatch(args, dir, json);
 }
 
-async function dispatch(args: string[], dir: string | undefined, json: boolean): Promise<number> {
-  const verb = args[0];
+/** Commands that read `--json` among their own arguments; it is taken off the line above, so it is given back to them. */
+const READS_JSON = new Set(['architect', 'risk', 'runplan', 'watch', 'board', 'changes', 'feedback', 'host', 'inbox', 'qa', 'reliability', 'role', 'runs', 'social', 'structure', 'devices']);
+/** Commands with text for a person only. A script that asks them for JSON is told so, and nothing is done. */
+const TEXT_ONLY = new Set(['advise', 'chat', 'company', 'deliver', 'dev', 'docs', 'hub', 'kickstart', 'message', 'rules', 'scope', 'setup', 'site', 'starter', 'storage', 'trust', 'uninstall', 'upgrade', 'verification']);
+
+async function dispatch(typed: string[], dir: string | undefined, json: boolean): Promise<number> {
+  const verb = typed[0];
+  if (json && verb && TEXT_ONLY.has(verb)) { console.error(`${verb} prints text for people and has no --json. Nothing was done.`); return 2; }
+  const args = json && verb && READS_JSON.has(verb) ? [...typed, '--json'] : typed;
   if (verb === '--version' || verb === '-v' || verb === 'version') { console.log(VERSION); return 0; }
   if (verb === 'exec') return execInProject(args.slice(1), dir ?? process.cwd());
   if (verb === 'logo') { await logoCheck(); return 0; }
@@ -226,7 +217,7 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
   if (verb === 'upgrade') return upgradeCommand(args.slice(1), (t) => console.log(t));
   if (verb === 'init') return init(args.slice(1), dir ?? cwd, cwd, json);
   if (verb === 'feedback') {
-    const read = (p: string): string => readFileSync(resolve(dir ?? cwd, p), 'utf8');
+    const read = (p: string): string => readNamed(resolve(dir ?? cwd, p));
     const env = () => { const product = resolve(dirname(onecrewEntry()), '..'); return environment(VERSION, detectInstall(product, existsSync(resolve(product, '.git'))).method); };
     const r = localFeedback(args.slice(1), { home: dataHome(), form: FEEDBACK_URL, env, read }) ?? feedbackCommand(args.slice(1), read);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
@@ -237,14 +228,12 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     try { return architectCommand(args.slice(1), repoRoot(from)); } catch (err) { console.error(paint((err as Error).message, 'red')); return 1; }
   }
   if (verb === 'starter') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(STARTER_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const r = starterCommand(args.slice(1), findWorkspaceRoot(from) ?? from);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
     return r.code;
   }
   if (verb === 'verification') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(VERIFICATION_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const root = findWorkspaceRoot(from) ?? from;
     const std = findStandardsRoot(root) ?? root;
@@ -253,13 +242,11 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     return verificationCommand(args.slice(1), join(workspacePaths(root).dir, 'verification.jsonl'), { run: (tier) => runChecks(std, o, { tier }), key: () => treeKey(std) }, (t) => console.log(t));
   }
   if (verb === 'runplan') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(RUNPLAN_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const root = findWorkspaceRoot(from) ?? from;
     return runPlanCommand(args.slice(1), join(workspacePaths(root).dir, 'runplans'), (t) => console.log(t));
   }
   if (verb === 'changes') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(CHANGES_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const root = findWorkspaceRoot(from) ?? from;
     return changesCommand(args.slice(1), root, workspacePaths(root).dir, (t) => console.log(t));
@@ -267,11 +254,9 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
   if (verb === 'sync') {
     // The sync module moves a repository's work state with push, pull and status; the rest is personal state, here.
     if (['push', 'pull', 'status'].includes(args[1] ?? '')) return runInstalledModule(args, json, VERSION);
-    if (args[1] === '--help' || args[1] === '-h') { console.log(SYNC_HELP); return 0; }
     return syncCommand(args.slice(1), dataHome(), (t) => console.log(t));
   }
   if (verb === 'reliability') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(RELIABILITY_HELP); return 0; }
     if (args[1] === 'roles') {
       const s = storeAt({ root: findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd) });
       const rows = roleReliability(s.runs(), s.items());
@@ -282,12 +267,10 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     return reliabilityCommand(args.slice(1), join(new AgentOpsStore().home, 'reliability.jsonl'), (t) => console.log(t));
   }
   if (verb === 'risk') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(RISK_HELP); return 0; }
     // The record is user-level, next to the other agent state, because the runner writes it.
     return riskCommand(args.slice(1), join(new AgentOpsStore().home, 'approvals.jsonl'), (t) => console.log(t));
   }
   if (verb === 'storage') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(STORAGE_HELP); return 0; }
     return storageCommand(args.slice(1), (t) => console.log(t));
   }
   if (verb === 'trust') {
@@ -297,7 +280,6 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     try { return await trustCommand(args.slice(1), root, loadOptions(root), devCommands(root), { out: (x) => console.log(x), ask: t ? (q) => t.ask(q, 'trust') : null }); } finally { t?.close(); }
   }
   if (verb === 'dev') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(DEV_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     return devCommand(args.slice(1), findWorkspaceRoot(from) ?? from, (t) => console.log(t));
   }
@@ -341,7 +323,6 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     return args[1] ? 2 : 0;
   }
   if (verb === 'search' || verb === 'index') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(SEARCH_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const at = findWorkspaceRoot(from) ?? from;
     const r = verb === 'search' ? searchCommand(json ? [...args.slice(1), '--json'] : args.slice(1), at) : indexCommand(json ? [...args.slice(1), '--json'] : args.slice(1), at);
@@ -349,7 +330,6 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     return r.code;
   }
   if (verb === 'clockin' || verb === 'clockout' || verb === 'timesheet') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(TIME_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const r = timeCommand(verb, json ? [...args.slice(1), '--json'] : args.slice(1), findWorkspaceRoot(from) ?? from);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
@@ -362,21 +342,18 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
     return r.code;
   }
   if (verb === 'devices') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(DEVICES_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const r = devicesCommand(args.slice(1), findWorkspaceRoot(from) ?? from);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
     return r.code;
   }
   if (verb === 'board') {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(BOARD_HELP); return 0; }
     const from = resolve(dir ?? cwd);
     const r = boardCommand(args.slice(1), findWorkspaceRoot(from) ?? from, { gh: ghCli });
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
     return r.code;
   }
-  if (verb === 'projects' && (!args[1] || ['add', 'remove', 'rename', 'list', '--help', '-h'].includes(args[1]))) {
-    if (args[1] === '--help' || args[1] === '-h') { console.log(PROJECTS_HELP); return 0; }
+  if (verb === 'projects' && (!args[1] || ['add', 'remove', 'rename', 'list'].includes(args[1]))) {
     const from = resolve(dir ?? cwd);
     const root = findWorkspaceRoot(from) ?? from;
     try {
@@ -410,7 +387,7 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
   if (verb === 'role') return roleCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'));
   if (verb === 'inbox') return inboxCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'));
   if (verb === 'scope') return switchCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'));
-  if (verb === 'chat') return chatCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'));
+  if (verb === 'chat') return chatCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'), { gh: ghAsync, ...(process.stderr.isTTY ? { live: (t: string) => process.stderr.write(t) } : {}) });
   // A company server's folder is the company repository itself, which may not exist yet.
   if (verb === 'host') return hostCommand(args.slice(1), resolve(dir ?? process.env.ONECREW_HOST_ROOT ?? findWorkspaceRoot(cwd) ?? cwd), (t) => process.stdout.write(t + '\n'));
   if (verb === 'hub') return hubCommand(args.slice(1), findWorkspaceRoot(dir ?? cwd) ?? resolve(dir ?? cwd), (t) => process.stdout.write(t + '\n'));
@@ -468,22 +445,24 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
   if (verb === 'deck' && !process.stdin.isTTY) { console.error('onecrew deck needs a terminal; for scripts use: onecrew status --json or onecrew deck --web'); return 2; }
   if (!root) {
     if (!verb && process.stdin.isTTY) {
-      console.log(`No workspace here yet (no folder with its own scripts above ${from}, and none registered).`);
+      console.log(`${from} is not set up for OneCrew OS yet.`);
       const io = terminalIO();
       const go = (await io.ask('Run the guided setup now? [Y/n] ', 'start')).trim().toLowerCase();
       io.close();
       if (go === '' || go.startsWith('y')) return setup([], from, cwd);
     }
-    console.error(`No workspace here: no folder with a dev-run script above ${from}, and none registered.\nRun \`onecrew init\` in your code repository, or pass -C <dir>.`);
+    console.error(`There is nothing OneCrew OS can open in ${from}: no project, and no repository that was set up. Go to your repository, or name it with -C <folder>, then run: onecrew setup`);
     return 2;
   }
   // A folder that was never set up has no standards, rules or companions. With nothing to run in it either, there is no
   // workspace to open; with projects in it the deck still works, and says plainly what is missing.
   if ((!verb || verb === 'deck' || verb === 'console') && !isSetUp(root)) {
-    const note = `${root} has not been set up for onecrew, so standards, rules and companions are off. \`onecrew setup\` runs the guided setup; \`onecrew init\` takes the defaults.`;
+    const note = `${root} is not set up for OneCrew OS yet: projects run, and rules, work and checks are off. Set it up: onecrew setup`;
     if (discoverProjects(root, {}).length === 0) { console.error(`${note}\nThere is nothing to run here yet either.`); return 2; }
     console.error(note);
   }
+  const slip = verb ? notACommand(verb) : undefined;
+  if (slip) { console.error(slip); return 2; }
   const loading = (!verb || verb === 'deck') && process.stdin.isTTY;
   const loaded = loading ? splash(process.stdout, await graphicsOnce()) : () => undefined;
   const client = await Client.open(root).catch((err: Error) => { loaded(); throw err; });
@@ -495,7 +474,7 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
         if (after !== 'relaunch') return 0;
         // A fresh start, as the first one: a new background service on the current code, which adopts what is running.
         // The service may be the thing that went away; then there is nothing to shut down.
-        if (!client.closed) await shutdownDaemon(client, { stopServices: false });
+        if (!client.closed) await client.shutdown({ stopServices: false });
         client.close();
         const graphics = await graphicsOnce();
         // The old process lets go of the keyboard entirely first: a read left open would take the new one's input.
@@ -506,7 +485,9 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
         splash(process.stdout, graphics, true);
         return spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', env: { ...process.env, ONECREW_GRAPHICS: handOver(graphics) } }).status ?? 0;
       }
-      return await runPiped(client, readFileSync(0, 'utf8'));
+      const typed = readFileSync(0, 'utf8');
+      if (!typed.trim()) { console.error('The workspace opens in a terminal, and there is none here. For scripts: onecrew status --json. Every command: onecrew help'); return 2; }
+      return await runPiped(client, typed);
     }
     if (verb === 'logs' && (args.includes('-f') || args.includes('--follow'))) return await follow(client, args.filter((a) => a !== '-f' && a !== '--follow').slice(1));
     let failed = false;
@@ -531,7 +512,7 @@ function execInProject(args: string[], from: string): number {
   const command = (rest[0] === '--' ? rest.slice(1) : rest).join(' ');
   const root = findWorkspaceRoot(resolve(from));
   if (!name || !command) { console.error('usage: onecrew exec <project> -- <command>'); return 2; }
-  if (!root) { console.error('no workspace here: run onecrew init in your code repository, or pass -C <dir>'); return 2; }
+  if (!root) { console.error('this folder is not in a repository that was set up. Run onecrew setup in yours, or name it with -C <folder>'); return 2; }
   const projects = discoverProjects(root, loadConfig(workspacePaths(root).config));
   const project = projects.find((p) => p.name === name);
   if (!project) { console.error(`unknown project '${name}'; known: ${projects.map((p) => p.name).join(', ')}`); return 2; }
@@ -682,7 +663,9 @@ async function setup(args: string[], root: string, cwd: string): Promise<number>
   const io = screenIO();
   // The answers of an unfinished run are kept for the folder setup starts from, so leaving by mistake loses nothing.
   const run = (...a: string[]): void => { console.log(`\n$ onecrew ${a.join(' ')}`); spawnSync(process.execPath, [onecrewEntry(), ...a], { cwd: root, stdio: 'inherit', windowsHide: true }); };
-  const answering: SetupIO = yes ? { say: io.say, ask: async () => '' } : {
+  // With no questions there is nothing to explain: only the last step is shown, with what was chosen and saved.
+  let last = false;
+  const answering: SetupIO = yes ? { say: (t) => { if (/Step (\d+) of \1:/.test(t)) last = true; else if (last) io.say(t); }, ask: async () => '' } : {
     ...io, progress: fileProgress(dataHome(), root),
     finish: (_root, f) => { if (f.start) run('start', f.start); if (f.check) run('standards', 'check'); },
   };
@@ -691,7 +674,7 @@ async function setup(args: string[], root: string, cwd: string): Promise<number>
     || !!flags.defaults || !!flags.checkCommand || args.includes('--standards') || !!flags.company || !!flags.product || args.includes('--no-company');
   try {
     const r = await runSetup(answering, {
-      cwd: root, yes, ...(whole ? { scope: 'company' as const } : {}),
+      cwd: root, yes, ...(whole ? { scope: 'company' as const } : yes ? { scope: 'repository' as const } : {}),
       preset: { paths: flags.paths, names: flags.names, skip: flags.skip, singleRepo: flags.singleRepo, create: flags.create || yes, ...(args.includes('--no-company') ? { company: null } : flags.company ? { company: flags.company } : {}), ...(flags.product ? { product: flags.product } : {}), ...(flags.defaults ? { defaults: flags.defaults } : {}), ...(flags.checkCommand ? { checkCommand: flags.checkCommand } : {}), ...standardsFlag(args) },
     });
     try {

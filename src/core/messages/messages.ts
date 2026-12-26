@@ -1,5 +1,5 @@
 /**
- * Messages from onecrew to a colleague or a team channel (issue 81): a line about a work item, an issue or a finding,
+ * Messages from onecrew to a colleague or a team channel: a line about a work item, an issue or a finding,
  * sent through the company's own app or bot. The first message to anyone new waits for a person's yes, whoever wrote it;
  * an agent's first message waits in the Inbox. What people answer comes back through the company's hub into the Inbox.
  */
@@ -13,7 +13,7 @@ import { originRepo, secretIn, workspaceName } from '../hub/report.ts';
 import type { Http } from '../hub/signin.ts';
 import { dataHome, workspacePaths } from '../paths.ts';
 import { addNote, RoleStore, type Answerer, type Item } from '../roles/store.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { SecretStore } from '../storage/types.ts';
 import { secretNamed, secretStore } from '../storage/vault.ts';
 import { storeFor } from '../work/brief.ts';
@@ -29,7 +29,7 @@ export interface MessageDesk { root: string; home?: string; now?: () => number; 
 
 const KEEP = 300;
 const file = (d: MessageDesk): string => join(workspacePaths(d.root, d.home).dir, 'messages', 'messages.json');
-const read = (d: MessageDesk): Kept => ({ next: 1, sent: [], known: [], ...readJson<Partial<Kept>>(file(d), {}) });
+const read = (d: MessageDesk): Kept => ({ next: 1, sent: [], known: [], ...readRecord<Partial<Kept>>(file(d), {}) });
 const write = (d: MessageDesk, k: Kept): void => writeJsonAtomic(file(d), { version: 1, ...k, sent: k.sent.slice(-KEEP) }, 0o600);
 const now = (d: MessageDesk): number => d.now?.() ?? Date.now();
 export const messages = (d: MessageDesk): Sent[] => read(d).sent;
@@ -141,7 +141,7 @@ export async function sendMessage(d: MessageDesk, o: Outgoing): Promise<{ is: 's
 // ---- the Inbox -----------------------------------------------------------------------------------------------------
 
 /** What approving a waiting message would send. */
-export const messageLines = (d: MessageDesk, id: string): string[] => { const m = messages(d).find((x) => x.id === id); return m ? [`would send to ${m.to}:`, '', ...whole(m).split('\n')] : []; };
+export const messageLines = (d: MessageDesk, id: string): string[] => { const m = messages(d).find((x) => x.id === id); return m ? [`Sends to ${m.to}:`, '', ...whole(m).split('\n')] : []; };
 
 export async function answerMessage(d: MessageDesk, it: Item, yes: boolean, o: { who?: Answerer; reason?: string } = {}): Promise<Item> {
   const m = messages(d).find((x) => x.id === it.message);

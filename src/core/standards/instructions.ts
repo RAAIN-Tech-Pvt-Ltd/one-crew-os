@@ -1,5 +1,5 @@
 /**
- * The instruction files agents read (ADR 0004): `CLAUDE.md` and `.claude/rules/*.md` hold the rules; `AGENTS.md`,
+ * The instruction files agents read: `CLAUDE.md` and `.claude/rules/*.md` hold the rules; `AGENTS.md`,
  * `GEMINI.md` and `.github/copilot-instructions.md` are pointers that only list paths. `governance files` lists them for
  * the repository and each project folder above a scope; `governance instruction add|remove` changes one line of a rule
  * file, as a dry run unless `--apply`. A pointer is never edited here, a line that looks like a secret is refused, and a
@@ -55,7 +55,7 @@ export function instructionFiles(root: string, scope = ''): InstructionFile[] {
 function editable(root: string, file: string): string {
   const r = inside(root, join(root, file));
   const name = r.split('/').pop()!;
-  if (POINTERS.some((p) => r === p || r.endsWith(`/${p}`))) throw new Error(`${r} is a pointer: it lists paths and holds no rules (ADR 0004). Put the rule in CLAUDE.md or .claude/rules/`);
+  if (POINTERS.some((p) => r === p || r.endsWith(`/${p}`))) throw new Error(`${r} is a pointer: it lists paths and holds no rules. Put the rule in CLAUDE.md or .claude/rules/`);
   if (name === 'CLAUDE.local.md') throw new Error(`${r} is the person's own, uncommitted file; edit it by hand`);
   const ok = name === 'CLAUDE.md' || (/(^|\/)\.claude\/rules\/[a-z0-9][a-z0-9._-]*\.md$/.test(r));
   if (!ok) throw new Error(`${r} is not an instruction file: use CLAUDE.md or .claude/rules/<name>.md`);

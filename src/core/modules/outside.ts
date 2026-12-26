@@ -5,6 +5,7 @@
  *
  * For authors, `modules keygen` makes a key pair and `modules sign` fills in the file hashes and signs a package.
  */
+import { jsonNamed } from '../named-file.ts';
 import { createPrivateKey, generateKeyPairSync, sign as signBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
@@ -46,12 +47,7 @@ function publisherProblem(p: unknown): string | null {
 }
 
 export function readPublisher(file: string): Publisher {
-  let p: unknown;
-  try {
-    p = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (e) {
-    throw new Error(`cannot read ${file}: ${(e as Error).message}`);
-  }
+  const p = jsonNamed(file);
   const problem = publisherProblem(p);
   if (problem) throw new Error(`${file} is not a publisher file: ${problem}`);
   const { kid, publisher, key } = p as Publisher;

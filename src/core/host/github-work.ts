@@ -5,6 +5,7 @@
  * ones they may write to. What it writes names the person, because GitHub shows the server's account. Merging and
  * reviewing stay on GitHub, under the person's own account.
  */
+import { refused } from '../git/refused.ts';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,11 +24,11 @@ import { places, savePlace } from '../release/environments.ts';
 import { chooseKind } from '../roles/github.ts';
 import { ISSUE_TYPES, type IssueType } from '../roles/store.ts';
 
-export type Gh = (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<unknown>;
+export type Gh = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<unknown>;
 
 export const ghAsync: Gh = (method, path, body) => new Promise((ok, no) => {
   const p = execFile('gh', ['api', '-X', method, path, ...(body === undefined ? [] : ['--input', '-'])], { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (e, out, err) => {
-    if (e) return no(new Error(`GitHub refused ${method} ${path.split('?')[0]}: ${(err || out || e.message).trim().slice(0, 300)}`));
+    if (e) return no(refused(`${method} ${path.split('?')[0]}`, err || out || e.message));
     try { ok(out.trim() ? JSON.parse(out) : {}); } catch { no(new Error('GitHub did not answer with data')); }
   });
   if (body !== undefined) p.stdin?.end(JSON.stringify(body));

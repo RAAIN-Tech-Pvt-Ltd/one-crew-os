@@ -50,7 +50,7 @@ export function governanceCommand(sub: string, args: string[], io: GovIO): numbe
   let a: ReturnType<typeof take>;
   try { a = take(args); } catch (e) { io.out((e as Error).message); return 2; }
   try {
-    // A service is a folder, so its rules are that folder's project layer (ADR 0015).
+    // A service is a folder, so its rules are that folder's project layer.
     if (a.service) a.scope = serviceFolder(root, a.service);
     if (sub === 'sync') {
       const plan = planSync(a.company ? resolve(io.cwd, a.company) : companyHome(root), root);

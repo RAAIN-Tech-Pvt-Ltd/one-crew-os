@@ -1,4 +1,7 @@
 /** `onecrew qa`: test cases in plain words, and the runs that carry them out. */
+import { secretLine } from '../storage/secret-line.ts';
+import type { SecretStore } from '../storage/types.ts';
+import { accountStates, removeAccount, setAccount } from './accounts.ts';
 import { join } from 'node:path';
 import { linkedIssues } from '../board/reconcile.ts';
 import { addNote, RoleStore } from '../roles/store.ts';
@@ -11,6 +14,7 @@ import type { ServiceControl } from '../repo/commands.ts';
 import { discoverProjects, loadConfig } from '../workspace.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
 import { parseFlags } from '../flags.ts';
+import { saveApp } from './app.ts';
 import { CASE_SCHEMA, caseText, pick, readCases, TARGETS, type Case, type Target } from './cases.ts';
 import { acceptDraft, dropDraft, readDrafts, type Draft } from './plan.ts';
 import { draftCases, noRoutes } from './draft.ts';
@@ -60,14 +64,18 @@ onecrew qa show <Q-id> [<case>]     what each step showed, what was checked and 
 onecrew qa trace <Q-id> <case>      open a web case's trace in Playwright's viewer
 onecrew qa pause <Q-id> | go <Q-id> | stop <Q-id>
 onecrew qa setup [--yes]            what a run needs on this computer; --yes installs Playwright into onecrew's own folder
+onecrew qa app [<project>] --url <address> [--start "<command>"] [--install "<command>"] [--preview <address>]   where the app answers, and how a pull request's own copy of it is started or where its preview is
+onecrew qa account [list]           the test accounts of each project and environment, and which values are set; no value is ever shown
+onecrew qa account set <account>.<field> [--project <project>] [--on <environment>]   keep one value, such as user.password, in this computer's secret store; it is read from the terminal or a pipe. The field authenticator takes the setup key of an authenticator app, and a test gets its codes
+onecrew qa account remove <account> [--project <project>] [--on <environment>]   forget it
 onecrew qa ready [<project>]        whether a project's app, services and test accounts are ready, as .onecrew/qa.json describes them
 onecrew qa schema                   the JSON schema of a case, for your editor`;
 
-export interface QaIO { out: (t: string) => void; services?: ServiceControl; env?: NodeJS.ProcessEnv; now?: () => number; home?: string; api?: GitHubApi; /** Replaced in tests; the model set for the kind \`test\` otherwise. */ ask?: Ask; agent?: Agent; /** Replaced in tests. */ rework?: ReworkRunner; gh?: Gh; /** Opens a program for the person, such as the trace viewer. */ open?: (cmd: string, args: string[]) => void }
+export interface QaIO { /** Replaced in tests: where the test accounts are kept, and what a person types unseen. */ secrets?: SecretStore; secretLine?: () => Promise<string>; out: (t: string) => void; services?: ServiceControl; env?: NodeJS.ProcessEnv; now?: () => number; home?: string; api?: GitHubApi; /** Replaced in tests; the model set for the kind \`test\` otherwise. */ ask?: Ask; agent?: Agent; /** Replaced in tests. */ rework?: ReworkRunner; gh?: Gh; /** Opens a program for the person, such as the trace viewer. */ open?: (cmd: string, args: string[]) => void }
 
 /** What a run needs to get a project of this workspace ready. */
-export function preparing(root: string, io: Pick<QaIO, 'out' | 'services' | 'env'>): PrepareIO {
-  return { root, settings: qaSettings(root), env: io.env ?? process.env, log: io.out, ...(io.services ? { services: io.services } : {}), folder: (name) => { try { return discoverProjects(root, loadConfig(root)).find((p) => p.name === name)?.dir; } catch { return undefined; } } };
+export function preparing(root: string, io: Pick<QaIO, 'out' | 'services' | 'env' | 'home' | 'secrets'>): PrepareIO {
+  return { root, ...(io.home ? { home: io.home } : {}), ...(io.secrets ? { secrets: io.secrets } : {}), settings: qaSettings(root), env: io.env ?? process.env, log: io.out, ...(io.services ? { services: io.services } : {}), folder: (name) => { try { return discoverProjects(root, loadConfig(root)).find((p) => p.name === name)?.dir; } catch { return undefined; } } };
 }
 
 /** Everything a run takes besides its cases. */
@@ -270,6 +278,33 @@ export async function qaCommand(args: string[], root: string, io: QaIO): Promise
       const phones = (['android', 'ios'] as const).filter((p) => Object.values(qaSettings(root).projects).some((x) => x[p])).map((p) => ({ name: p === 'ios' ? 'iOS' : 'Android', missing: missingForPhone(p, io.env ?? process.env, process.platform, p === 'ios' && selected(root, io.home)?.startsWith('ios-device:')) }));
       for (const p of phones) out(p.missing.length ? p.missing.map((m) => `Missing for ${p.name}: ${m.what}: ${m.how}`).join('\n') : `${p.name} cases can run here.`);
       return missing.length || phones.some((p) => p.missing.length) ? 1 : 0;
+    }
+    if (sub === 'app') {
+      const given = Object.fromEntries((['url', 'start', 'install', 'preview'] as const).flatMap((k) => { const v = f.one(k); return v ? [[k, v]] : []; }));
+      if (Object.keys(given).length) { out(saveApp(root, { ...(rest[0] ? { project: rest[0] } : {}), ...given })); return 0; }
+      const all = Object.entries(qaSettings(root).projects);
+      for (const [name, p] of all) out(`${name}  ${p.url ?? 'no web address'}${p.pulls?.start ? `   a pull request's copy: ${p.pulls.start}` : p.pulls?.preview ? `   previews: ${p.pulls.preview}` : ''}`);
+      if (!all.length) out('No project says where its app answers. Say it: onecrew qa app --url http://localhost:3000');
+      return 0;
+    }
+    if (sub === 'account' || sub === 'accounts') {
+      const [what = 'list', name = ''] = rest, desk = { root, env: io.env ?? process.env, ...(io.home ? { home: io.home } : {}), ...(io.secrets ? { secrets: io.secrets } : {}) };
+      const where = { ...(f.one('project') ? { project: f.one('project')! } : {}), ...(f.one('on') ? { on: f.one('on')! } : {}) };
+      if (what === 'list') {
+        const all = accountStates(desk);
+        if (f.has('json')) { out(JSON.stringify(all, null, 2)); return 0; }
+        for (const a of all) out(`${a.project}${a.on ? ` on ${a.on}` : ''}  ${a.who}: ${a.fields.map((x) => `${x.field} ${x.from === 'here' ? 'kept here' : x.from ? `from ${x.variable}` : 'missing'}`).join(', ')}`);
+        if (!all.length) out('No test account yet. Add one: onecrew qa account set user.email, then onecrew qa account set user.password');
+        return 0;
+      }
+      if (what === 'set') {
+        const [who = '', field = '', more] = name.split('.');
+        if (!who || !field || more !== undefined) throw new Error('name the account and the field, such as user.password');
+        out(`${setAccount(desk, { ...where, who }, { [field]: await (io.secretLine ?? secretLine)() })}.`);
+        return 0;
+      }
+      if (what === 'remove') { out(`${removeAccount(desk, { ...where, who: name })}.`); return 0; }
+      throw new Error('onecrew qa account list, set <account>.<field> or remove <account>');
     }
     if (sub === 'ready') {
       const { name, origins, secrets, close } = await prepare(preparing(root, io), rest[0], [{ id: 'ready', name: 'ready', target: 'web', start: '/', needs: [], steps: [], expect: [], checks: [], tags: [] }]);

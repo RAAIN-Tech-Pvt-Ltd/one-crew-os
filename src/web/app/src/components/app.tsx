@@ -1,5 +1,5 @@
 // Building blocks every page uses, on the shadcn/ui components.
-import type { ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { CircleAlert, RotateCw, type LucideIcon } from 'lucide-react';
 import { Button } from './ui/button.tsx';
@@ -44,6 +44,26 @@ export function LoadingState({ rows = 4 }: { rows?: number }) {
   return <Card className="grid gap-3 p-5" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-4" style={{ width: `${92 - i * 14}%` }} />)}</Card>;
 }
 
+/** A part of the product that could not be loaded: it was replaced by a newer version, or the connection dropped. */
+const NOT_LOADED = /dynamically imported module|module script failed|Failed to fetch|Unable to preload/i, RELOADED = 'onecrew-reloaded';
+
+/** Keeps a fault on one page from emptying the whole window. A page the server has since replaced is loaded anew by itself, once. */
+export class PageBoundary extends Component<{ children: ReactNode }, { failed?: Error }> {
+  override state: { failed?: Error } = {};
+  static getDerivedStateFromError(failed: Error): { failed: Error } { return { failed }; }
+  override componentDidCatch(e: Error): void {
+    if (!NOT_LOADED.test(e.message) || Date.now() - Number(sessionStorage.getItem(RELOADED) ?? 0) < 60_000) return;
+    sessionStorage.setItem(RELOADED, String(Date.now()));
+    location.reload();
+  }
+  override render(): ReactNode {
+    const e = this.state.failed;
+    if (!e) return this.props.children;
+    return <EmptyState icon={CircleAlert} title="This page stopped working" action={<Button onClick={() => location.reload()}>Load it again</Button>}>
+      {NOT_LOADED.test(e.message) ? 'It could not be loaded. The connection may have dropped, or a newer version was installed.' : `Your work is safe. If it happens again, tell us with onecrew feedback: ${e.message.slice(0, 200)}`}</EmptyState>;
+  }
+}
+
 /** Shows the page's data once read, a loading state before, and the error with a retry when reading failed. */
 export function Loader<T>({ loaded, children }: { loaded: Loaded<T>; children: (data: T) => ReactNode }) {
   if (loaded.error) return <ErrorState message={loaded.error} onRetry={loaded.reload} />;
@@ -64,10 +84,11 @@ export function StatCard({ label, value, hint, tone, icon: Icon }: { label: stri
 export const Stats = ({ children }: { children: ReactNode }) => <div className="mb-6 grid grid-cols-2 gap-3 @3xl:grid-cols-4">{children}</div>;
 
 /** Runs an action, says what happened, and reloads the page's data. */
-export async function perform(run: () => Promise<{ said?: string; result?: string } | undefined | void>, after?: () => void): Promise<boolean> {
+export async function perform(run: () => Promise<{ said?: string; result?: string; url?: string } | undefined | void>, after?: () => void): Promise<boolean> {
   try {
     const r = await run();
-    toast.success((r && (r.said || r.result)) || 'Done');
+    const url = r && r.url;
+    toast.success((r && (r.said || r.result)) || 'Done', url ? { action: { label: 'Open it', onClick: () => { window.open(url, '_blank', 'noreferrer'); } } } : undefined);
     after?.();
     return true;
   } catch (e) { toast.error('Not done', { description: (e as Error).message }); return false; }
@@ -80,6 +101,8 @@ export const Notice = ({ tone = 'warning', children }: { tone?: 'warning' | 'inf
   <div className={cn('flex items-start gap-2 rounded-lg px-3 py-2 text-sm', tone === 'warning' ? 'bg-warning/10 text-warning' : 'bg-info/10 text-info')}><CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /><div>{children}</div></div>
 );
 
-export const Section = ({ title, children }: { title: string; children: ReactNode }) => (
-  <section className="grid gap-2"><h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h3>{children}</section>
-);
+/** A titled part of a page; `level` is 3 inside something that has a heading of its own. */
+export const Section = ({ title, level = 2, children }: { title: string; level?: 2 | 3; children: ReactNode }) => {
+  const H = `h${level}` as const;
+  return <section className="grid gap-2"><H className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</H>{children}</section>;
+};

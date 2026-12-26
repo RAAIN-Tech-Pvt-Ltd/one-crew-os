@@ -1,6 +1,6 @@
 /**
  * A throwaway copy of a project, for work that only reads but runs on an agent onecrew cannot hold to read-only: OpenCode,
- * as the free fallback or when a person names it (#82). Claude Code, Codex and Gemini have a read-only mode; OpenCode's
+ * as the free fallback or when a person names it. Claude Code, Codex and Gemini have a read-only mode; OpenCode's
  * permission settings differ between its versions, so the copy is what keeps the person's files as they were. Whatever
  * the agent changes stays in the copy, which is removed when the run ends.
  *

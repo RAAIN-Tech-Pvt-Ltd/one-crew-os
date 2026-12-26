@@ -1,18 +1,17 @@
 /**
- * The Google Drive adapter (issue 171). The company connects once: it makes a Google service account, shares only the
+ * The Google Drive adapter. The company connects once: it makes a Google service account, shares only the
  * chosen folders or Shared Drive with that account's address, and gives OneCrew the account's key file through the
  * ONECREW_DRIVE_KEY environment variable (a path; the key itself never goes into the repository or a OneCrew file). No
  * domain-wide delegation: the account sees what was shared with it and nothing else. On a company server an owner can
  * instead sign in on Google's page, and the same file then holds that lasting access. People never connect their own
  * Drive; access.ts decides what each person may open through it.
  *
- * Only the calls on the port exist here. Requests are GET, POST (create) and PATCH of a file's content; a PATCH never
- * carries addParents or removeParents, and no DELETE is ever sent.
+ * Only the calls on the port exist here. The one DELETE it sends ends a share; no request deletes or trashes a file.
  */
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
-import { DOC, FOLDER, SHEET, SLIDES } from './api.ts';
+import { DOC, EXPORTS, FOLDER, SHEET, SLIDES } from './api.ts';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -26,7 +25,7 @@ export interface ServiceKey { client_email: string; private_key: string; token_u
 export interface OAuthKey { type: 'oauth'; client_id: string; client_secret: string; refresh_token: string; account: string; /** The employee who signed in as that account. */ by?: string }
 const signedIn = (k: ServiceKey | OAuthKey): k is OAuthKey => 'refresh_token' in k;
 const TOKEN = 'https://oauth2.googleapis.com/token';
-type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
 const b64 = (s: string | Buffer): string => Buffer.from(s).toString('base64url');
 
@@ -89,6 +88,15 @@ export class GoogleDrive implements DriveApi {
     await this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(permissionId)}?${ALL}`, { method: 'DELETE' });
   }
 
+  async grant(fileId: string, permission: Omit<DrivePermission, 'id'>): Promise<void> {
+    await this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false&${ALL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(permission) });
+  }
+  async place(fileId: string, to: { name?: string; folder?: string }): Promise<DriveFile> {
+    const from = to.folder ? (await this.file(fileId))?.parents ?? [] : [];
+    const move = to.folder ? `&addParents=${encodeURIComponent(to.folder)}&removeParents=${encodeURIComponent(from.join(','))}` : '';
+    return JSON.parse(await this.call(`${API}/files/${encodeURIComponent(fileId)}?fields=${FIELDS}&${ALL}${move}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(to.name ? { name: to.name } : {}) })) as DriveFile;
+  }
+
   private async search(query: string): Promise<DriveFile[]> {
     const out: DriveFile[] = [], q = encodeURIComponent(query);
     let page = '';
@@ -123,6 +131,13 @@ export class GoogleDrive implements DriveApi {
     if (f.mimeType === SHEET) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/csv`);
     if (f.mimeType === DOC || f.mimeType === SLIDES) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`);
     return this.call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&${ALL}`);
+  }
+
+  async bytes(file: Pick<DriveFile, 'id' | 'mimeType'>): Promise<Buffer> {
+    const as = EXPORTS[file.mimeType], id = encodeURIComponent(file.id);
+    const r = await this.fetcher(`${API}/files/${id}${as ? `/export?mimeType=${encodeURIComponent(as)}` : `?alt=media&${ALL}`}`, { headers: { authorization: `Bearer ${await this.bearer()}` } });
+    if (!r.ok) throw new Error(r.status === 403 && as ? 'it is too large for Google to export' : `Google Drive answered ${r.status}`);
+    return Buffer.from(await r.arrayBuffer!());
   }
 
   async create(parentId: string, name: string, mimeType: string, body?: { text: string; type: string }): Promise<DriveFile> {

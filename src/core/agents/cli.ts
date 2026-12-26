@@ -62,15 +62,15 @@ async function probeOllama(host: string): Promise<{ installed: boolean; local: O
   return { installed: Boolean(await which('ollama')), local: await ollamaState(fetch, host) };
 }
 
-const USAGE = `onecrew agent                      the supported agents: installed or not, version, key variable set, instruction file
+export const USAGE = `onecrew agent                      the supported agents: installed or not, version, key variable set, instruction file
 onecrew agent use <provider> [cli|apikey|later]   the agent this workspace uses (claude, gemini, codex; also chatgpt, openai)
 onecrew agent start <agent|any command> [project] [--account <id>|auto|none] [--local [model]] [--endpoint <host>] [-- args]   open its own screen
                                                 --local runs it against the Ollama server on this machine; no account, no key
 onecrew agent login <agent>                     start its sign-in
 onecrew agent ollama [pull <model>]             the local model server: what it holds; pull a model
-onecrew agent add <id> --command <program> [--acp "<args>"]  add a tool of your own    onecrew agent remove <id>
+onecrew agent add <id> --command <program> [--name <name>] [--acp "<args>"]  add a tool of your own    onecrew agent remove <id>
 ${TASK_USAGE}
-onecrew agent review ["what to look at"] [--by claude|codex|gemini] [--base <ref>] [--project p] [--account <id>]
+onecrew agent review ["what to look at"] [--by claude|codex|gemini] [--author <agent>] [--base <ref>] [--project p] [--account <id>]
                                                 another agent reads your changes, without editing them
 onecrew agent registry [word]                   agents in the public ACP registry
 onecrew agent install <id>                      record one, after showing its command
@@ -136,6 +136,9 @@ export async function runAgentVerb(args: string[], json: boolean, from: string, 
     const localWanted = localAt >= 0 || endpointAt >= 0;
     const extra = split >= 0 ? rest.slice(split + 1) : [];
     const [first, second] = words;
+    const option = words.find((w) => w.startsWith('--'));
+    if (option === '--help') { io.out(USAGE); return 0; }
+    if (option) { io.out(`agent ${sub} has no option '${option}'. An option for the agent itself goes after --, for example: onecrew agent ${sub} ${words.find((w) => !w.startsWith('--')) ?? 'claude'} -- ${option}`); return 2; }
     // A known agent, else a project name (for the chosen agent), else any command you have on PATH.
     const known = first ? findTool(first) : undefined;
     const isProject = !known && first !== undefined && projects.some((p) => p.name === first);
@@ -281,7 +284,7 @@ export async function runAgentVerb(args: string[], json: boolean, from: string, 
   if (sub === 'use') {
     const [name, auth] = rest;
     if (!name) { io.out(USAGE); return 2; }
-    if (!root) { io.out('No workspace here: run onecrew init or onecrew setup first, or pass -C <dir>.'); return 2; }
+    if (!root) { io.out('This folder is not in a repository that was set up. Run onecrew setup in yours, or name it with -C <folder>.'); return 2; }
     const p = findProvider(name);
     // Validate here first so a mistake never reaches the daemon; the daemon validates again.
     const setting = parseAgentSetting(p && auth ? `${p.id}:${auth}` : name, current);

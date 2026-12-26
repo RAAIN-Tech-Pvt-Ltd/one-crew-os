@@ -5,7 +5,7 @@
  * (an approval whose artifact changed since is `stale`) and who may approve it, and approves or rejects through the same
  * `approve` and `reject` the terminal calls, so every rule there holds here: an agent never approves, the proposer never
  * approves their own, an auditor never decides, and with a registry the authority is the registry's. Where the company
- * requires the sign-in, the person deciding is this computer's GitHub sign-in, whatever was typed (#215).
+ * requires the sign-in, the person deciding is this computer's GitHub sign-in, whatever was typed.
  * People are added, teams read from GitHub and onboarding carried out through `hire`, `importSnapshot` and `onboard`, and
  * proposals made through `propose`, so what those refuse is refused here. Email addresses are taken, never shown.
  */
@@ -187,7 +187,7 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
       'hiring-rule': {
         confirm: true,
         run: (b) => {
-          const n = text(b.approvals, 'how many people a hire needs');
+          const n = text(b.approvals, 'the number of people a hire needs');
           if (n !== '1' && n !== '2') throw new Error('a hire needs 1 or 2 people');
           setHiringApprovals(root, n === '1' ? 1 : 2, actor(b).id);
           return { said: n === '1' ? 'Any one company owner may now add people.' : 'A hire now needs two people: one proposes it and another approves it.' };
@@ -195,7 +195,7 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
       },
       'decision-propose': {
         run: (b) => {
-          const action = text(b.action, 'what kind of decision it is');
+          const action = text(b.action, 'the kind of decision');
           // Read before recording, so a broken company file refuses the proposal instead of failing after it is stored.
           const needs = authorityFor(root, action), artifact = optional(b.artifact);
           const d = propose(root, { title: text(b.title, 'a title'), action, ...(artifact ? { artifact } : {}), sources: lines(b.sources), by: actor(b) });

@@ -3,6 +3,7 @@
  * environment it was made on, and nothing is sent: publishing is the person opening the printed public form
  * themselves, where they give consent. Status changes stay manual; thresholds only flag.
  */
+import { jsonNamed } from './named-file.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { release } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +52,7 @@ export function localReports(home: string): LocalReport[] {
   const path = storePath(home);
   if (!existsSync(path)) return [];
   // A damaged file is reported, never read as empty: the next report would overwrite what is there.
-  const list: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  const list: unknown = jsonNamed(path);
   if (!Array.isArray(list)) throw new Error(`${path} is not a list of reports`);
   return list as LocalReport[];
 }

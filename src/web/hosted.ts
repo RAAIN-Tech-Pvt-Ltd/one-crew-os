@@ -8,6 +8,7 @@
  * Terminals here run one named thing each: a coding agent's or GitHub's own sign-in, so nobody has to log in to the
  * server for it, and onecrew's own screen for a company owner or administrator who signed in within ten minutes.
  */
+import { BAD_ADDRESS, refusalStatus, requestAddress } from '../core/request-address.ts';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -17,31 +18,35 @@ import { resolve as personOf, type Resolved } from '../core/company/people.ts';
 import { adoptCompany, codeMatches, firstRun, hostState } from '../core/host/first-run.ts';
 import { Assistants, type RunCrew } from '../core/host/assistants.ts';
 import { useDriveKey } from '../core/host/drive-key.ts';
-import { GitHubWork, type Gh } from '../core/host/github-work.ts';
+import { ghAsync, GitHubWork, type Gh } from '../core/host/github-work.ts';
 import { Members, members as memberList, type Launch } from '../core/host/members.ts';
 import { Results } from '../core/results/server.ts';
 import { packsAt, storeAt } from '../core/roles/service.ts';
 import { SignIns } from '../core/host/sign-in.ts';
 import { repoCopies } from '../core/host/repos.ts';
 import { appendAudit, auditFile } from '../core/hub/audit.ts';
-import { createHubHandler, type HubContext } from '../core/hub/server.ts';
+import { createHubHandler, SIGN_IN_STATE, type HubContext, type OneClick } from '../core/hub/server.ts';
+import { sessionRule } from '../core/hub/session-rule.ts';
+import { brandPage } from '../core/brand-page.ts';
+import { personAt, personToken, readApp } from '../core/host/github-app.ts';
 import { checkSession, COOKIE_NAME, RateLimit, sameOrigin, sessionPerson, sessionsFile, sessionStart } from '../core/hub/sessions.ts';
 import { Computers } from '../core/host/remote-runs.ts';
 import { hostedApi, manages, type HostedApi } from './hosted-api.ts';
-import { appFile, sendFile, type WebAction } from './server.ts';
+import { appFile, NOT_BUILT, sendFile, type WebAction } from './server.ts';
 import { whereBadge } from '../core/places.ts';
 import { newest } from '../core/update/releases.ts';
 import { GitHubKeeper, type GiveToken } from '../core/host/github-app.ts';
 import type { Fetch } from '../core/delivery/services.ts';
 import { hookEnv } from '../core/host/chat-apps.ts';
 import { useServerSecrets } from '../core/host/org-services.ts';
+import type { DriveApi } from '../core/drive/api.ts';
 import { ConnectDesk } from './connect.ts';
 import { WebTerminal } from './terminal.ts';
 
 const SETUP_COOKIE = '__Host-onecrew-setup';
 const SETUP_MS = 60 * 60_000;
-/** ADR 0013: a terminal needs a sign-in this recent. */
-const FRESH_MS = 10 * 60_000;
+/** The terminal waits for a newer sign-in; the page offers one, and nobody is signed out for it. */
+class ConfirmFirst extends Error {}
 const MAX_BODY = 64 * 1024;
 const SIGN_IN = /^\/api\/sign-in\/(view|start|code|cancel)$/;
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
@@ -49,14 +54,16 @@ const HEADERS = {
   'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin',
   'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'",
 };
-const PAGES = ['/inbox', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/connections', '/briefings', '/jobs', '/agent-runs', '/settings', '/server'];
+const PAGES = ['/inbox', '/documents', '/access', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/connections', '/briefings', '/jobs', '/agent-runs', '/settings', '/server'];
 /** The assistants' records in the company repository: for those who run the company or audit it. */
 const RECORDS = ['/roles', '/runs'];
-/** In the menu, and opened on each person's own computer: the accounts it posts to are signed in there. The other pages show what GitHub and the server hold; code and live agent sessions are never here (ADR 0024). */
+/** In the menu, and opened on each person's own computer: the accounts it posts to are signed in there. The other pages show what GitHub and the server hold; code and live agent sessions are never here. */
 /** How a workspace stands, with its cases, environments and open bugs. */
 const MAX_REPORT = 512 * 1024;
 
 export interface HostedOptions extends HubContext {
+  /** Replaced in tests: the company Drive. */
+  drive?: () => DriveApi;
   /** Where people's own server accounts live, for their unattended jobs. */
   people: string;
   appDirs?: string[];
@@ -82,7 +89,11 @@ export interface Hosted { assistants: Assistants; handle: (req: IncomingMessage,
 export function createHosted(o: HostedOptions): Hosted {
   const now = o.now ?? Date.now;
   const host = new URL(o.origin).host;
-  const hub = createHubHandler({ ...o, get env() { return hookEnv(o.home, o.env); }, linked: (who, via) => { const p = personOf(o.root, who); if (p) api.save(p, `Linked ${who} in ${via}`); } });
+  const oneClick = (): OneClick | undefined => {
+    const a = readApp(o.home);
+    return a && { at: (state, challenge) => personAt(a, o.origin, state, challenge), token: async (code, verifier) => (await personToken(a, o.origin, code, verifier, o.http, now())).token };
+  };
+  const hub = createHubHandler({ ...o, oneClick, get env() { return hookEnv(o.home, o.env); }, linked: (who, via) => { const p = personOf(o.root, who); if (p) api.save(p, `Linked ${who} in ${via}`); } });
   const audit = auditFile(o.home), sessions = sessionsFile(o.home);
   const secret = randomBytes(32);
   const csrfOf = (id: string): string => createHmac('sha256', secret).update(id).digest('base64url');
@@ -90,7 +101,7 @@ export function createHosted(o: HostedOptions): Hosted {
   const note = (who: string, what: string, outcome: 'ok' | 'refused', at: string, detail?: string): void => { appendAudit(audit, { who, what, scope: 'company', outcome, from: at, ...(detail ? { detail } : {}) }, now()); };
 
   // The copies are listed again for every question, so one added on the page is searched at once.
-  const chat = new ChatService({ root: o.root, home: o.home, server: true, reports: o.folder, clock: now, get repos() { return repoCopies(o.home); }, ...o.chat });
+  const chat = new ChatService({ root: o.root, home: o.home, server: true, reports: o.folder, clock: now, gh: o.gh ?? ghAsync, get repos() { return repoCopies(o.home); }, ...o.chat });
   const members = o.members ?? new Members({ root: o.root, home: o.home, people: o.people, ...(o.log ? { log: o.log } : {}) });
   const computers = new Computers(now);
   useDriveKey(o.home);
@@ -108,13 +119,13 @@ export function createHosted(o: HostedOptions): Hosted {
     issue: (p, repo, title, body) => github.openIssue(p, { repo, title: title.slice(0, 250), body, type: 'task' }),
     ...(o.log ? { log: o.log } : {}), desk: { ...(o.chatFetch ? { fetch: o.chatFetch } : {}), get env() { return hookEnv(o.home, o.env); } },
   });
-  const api: HostedApi = hostedApi({ desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, results, people: o.people, now, ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
+  const api: HostedApi = hostedApi({ desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, results, people: o.people, now, ...(o.gh ? { gh: o.gh } : {}), ...(o.drive ? { drive: o.drive } : {}), ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
 
   // ---- terminals ----------------------------------------------------------------------------------------------------
   const terminals = new Map<string, WebTerminal>();
   /** Whether whoever opened a terminal may still use it: signed in, still working here, and for the server's own still running it. */
   function stillOpen(key: string): boolean {
-    const at = key.lastIndexOf(':'), id = key.slice(0, at), who = sessionPerson(sessions, id, now());
+    const at = key.lastIndexOf(':'), id = key.slice(0, at), who = sessionPerson(sessions, o.root, id, now());
     if (now() - (setupSessions.get(id) ?? -Infinity) < SETUP_MS) return true;
     const p = who === undefined ? undefined : personOf(o.root, who);
     return p !== undefined && p.employee.status === 'active' && (key.startsWith('my-', at + 1) || manages(p));
@@ -128,7 +139,7 @@ export function createHosted(o: HostedOptions): Hosted {
     if (own && manages(p)) return api.agentSignIn(own);
     if (what === 'my-github' || what === 'my-claude' || what === 'my-codex') return members.signIn(p.employee.id, what.slice(3));
     if ((what === 'screen' || what === 'panel') && manages(p) && o.terminal !== false) {
-      if (now() - (sessionStart(sessions, session, now()) ?? 0) > FRESH_MS) throw new Error('The terminal needs a sign-in from the last 10 minutes. Sign out, sign in again, and open it.');
+      if (now() - (sessionStart(sessions, o.root, session, now()) ?? -Infinity) > sessionRule(o.root).fresh) throw new ConfirmFirst('It has been a while since you signed in. Confirm it is you, and the terminal opens. You stay signed in.');
       const l = (o.screen ?? api.screen)();
       // Under a page the screen leaves out the menu the page already has.
       return what === 'panel' ? { ...l, env: { ...l.env, ONECREW_EMBEDDED: '1' } } : l;
@@ -165,7 +176,7 @@ export function createHosted(o: HostedOptions): Hosted {
   function serveApp(path: string, res: ServerResponse, terminal: boolean): void {
     let f: ReturnType<typeof appFile>;
     try { f = appFile(path, o.appDirs); } catch { return plain(res, 400, 'bad address'); }
-    if (f === 'not-built') return plain(res, 503, 'the web app is not built; run: npm run web:build');
+    if (f === 'not-built') return plain(res, 503, NOT_BUILT);
     const type = TYPES[extname(f.file)] ?? 'application/octet-stream';
     if (f.index) return reply(res, 200, readFileSync(f.file, 'utf8').replace('<html lang="en">', `<html lang="en" data-host="1" data-terminal="${terminal ? '1' : '0'}">`), type);
     reply(res, 200, readFileSync(f.file), type, { 'cache-control': path.startsWith('/app/assets/') ? 'max-age=31536000, immutable' : 'no-cache' });
@@ -179,7 +190,7 @@ export function createHosted(o: HostedOptions): Hosted {
       return { code: 200, body: { ok: true, result: result ?? null } };
     } catch (e) {
       note(who, `web ${name}`, 'refused', at, (e as Error).message);
-      return { code: 500, body: { error: (e as Error).message } };
+      return { code: refusalStatus(e), body: { error: (e as Error).message } };
     }
   }
 
@@ -202,7 +213,7 @@ export function createHosted(o: HostedOptions): Hosted {
     const person = session ? checkSession(sessions, o.root, session, now()) : undefined;
     if (req.method === 'GET' && (path === '/app' || path.startsWith('/app/'))) {
       // The built script and style hold nothing about the company; every page of it needs the sign-in.
-      if (ready && !person && !path.startsWith('/app/assets/')) return reply(res, 303, '', 'text/plain', { location: '/' });
+      if (ready && !person && !path.startsWith('/app/assets/')) return reply(res, 303, '', 'text/plain', { location: path.length > 5 ? `/?back=${encodeURIComponent(path + url.search)}` : '/' });
       return serveApp(path === '/app' ? '/app/' : path, res, Boolean(person && manages(person) && o.terminal !== false));
     }
     if (!ready) {
@@ -235,7 +246,7 @@ export function createHosted(o: HostedOptions): Hosted {
       if (kept) return sendFile(req, res, kept, HEADERS);
       const read = Object.hasOwn(mine.endpoints, name) ? mine.endpoints[name] : undefined;
       if (!read) return plain(res, 404, 'This is not on the company server. Open it on your own computer.');
-      try { return reply(res, 200, await read(url.searchParams)); } catch (e) { return plain(res, 500, (e as Error).message); }
+      try { return reply(res, 200, await read(url.searchParams)); } catch (e) { return plain(res, refusalStatus(e), (e as Error).message); }
     }
     if (!allowedWrite(req, res, session)) return;
     const name = path.slice('/api/action/'.length), key = String(req.headers['idempotency-key'] ?? '');
@@ -244,7 +255,7 @@ export function createHosted(o: HostedOptions): Hosted {
     const action = Object.hasOwn(mine.actions, name) ? mine.actions[name] : undefined;
     if (!action) { note(me, `web ${name}`, 'refused', at, 'not open to them'); return reply(res, 404, { error: 'You cannot do that on the company server.' }); }
     let body: Record<string, unknown>;
-    try { body = await readBody(req); } catch (e) { return plain(res, 400, (e as Error).message); }
+    try { body = await readBody(req, name === 'document-save' ? 1_000_000 : undefined); } catch (e) { return plain(res, 400, (e as Error).message); }
     const replay = `${session}:${name}:${key}`;
     let r = replays.get(replay);
     if (!r) {
@@ -265,7 +276,7 @@ export function createHosted(o: HostedOptions): Hosted {
       try { l = launchFor(kind, person, session); } catch (e) {
         note(who, `terminal ${kind}`, 'refused', at, (e as Error).message);
         res.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
-        res.end(`event: ended\ndata: ${JSON.stringify((e as Error).message)}\n\n`);
+        res.end(`event: ${e instanceof ConfirmFirst ? 'confirm' : 'ended'}\ndata: ${JSON.stringify((e as Error).message)}\n\n`);
         return;
       }
       let t = terminals.get(key);
@@ -347,7 +358,7 @@ export function createHosted(o: HostedOptions): Hosted {
       reply(res, 200, { ok: true, result: { said: s.ready ? 'The server is set up. Sign in with GitHub.' : 'The company repository is here.' } });
     } catch (e) {
       note('setup', what, 'refused', at, (e as Error).message);
-      reply(res, 500, { error: (e as Error).message });
+      reply(res, refusalStatus(e), { error: (e as Error).message });
     }
   }
 
@@ -403,8 +414,9 @@ export function createHosted(o: HostedOptions): Hosted {
     if (url.searchParams.get('here') !== '1') {
       url.searchParams.set('here', '1');
       const again = `${url.pathname}${url.search}`.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-      return reply(res, 200, `<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${again}"><title>Connecting</title><p>Connecting… <a href="${again}">Continue</a></p></html>`, 'text/html; charset=utf-8', { 'referrer-policy': 'no-referrer' });
+      return reply(res, 200, brandPage({ title: 'One moment', body: `<h1>One moment</h1><p class="muted">You are back from the other page, and this finishes by itself.</p><p><a class="button secondary" href="${again}">Continue</a></p>`, icon: '/favicon.ico', head: `<meta http-equiv="refresh" content="0;url=${again}">` }), 'text/html; charset=utf-8', { 'referrer-policy': 'no-referrer' });
     }
+    if (url.pathname === '/connect/person' && url.searchParams.get('state')?.startsWith(SIGN_IN_STATE)) return hub(req, res);
     const session = cookie(req, COOKIE_NAME), person = session ? checkSession(sessions, o.root, session, now()) : undefined;
     if (!person || !session) return reply(res, 303, '', 'text/plain', { location: '/' });
     if (url.pathname === '/connect/social') {
@@ -421,7 +433,9 @@ export function createHosted(o: HostedOptions): Hosted {
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
-      const url = new URL(req.url ?? '/', o.origin), path = url.pathname;
+      const url = requestAddress(req, o.origin);
+      if (!url) return plain(res, 400, BAD_ADDRESS);
+      const path = url.pathname;
       if (path === '/healthz') return plain(res, 200, 'ok');
       if (req.headers.host !== host) return plain(res, 421, 'wrong Host header');
       if (path === '/favicon.ico' && req.method === 'GET') return reply(res, 200, readFileSync(new URL('../../brand-icon.png', import.meta.url)), 'image/png');
@@ -455,7 +469,7 @@ export function createHosted(o: HostedOptions): Hosted {
       keeper.start();
       timer = setInterval(() => {
         try { api.refresh(); } catch (e) { o.log?.(`bringing the copies up to date failed: ${(e as Error).message}`); }
-        signIns.keep((k) => { const id = k.slice(0, k.lastIndexOf(':')); return setupSessions.has(id) || sessionStart(sessions, id, now()) !== undefined; });
+        signIns.keep((k) => { const id = k.slice(0, k.lastIndexOf(':')); return setupSessions.has(id) || sessionStart(sessions, o.root, id, now()) !== undefined; });
       }, 15 * 60_000);
       timer.unref();
       // A terminal ends with the sign-in it was opened with, and with the permission it needs, also while nobody types.

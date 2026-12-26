@@ -40,7 +40,7 @@ export function readIds(gh: Gh, project: ProjectRef, field: string): BoardIds {
 
 /**
  * GitHub's own project workflows that set Status. With one of them on, two writers fight over the same field, so the
- * owner decided (2026-12-14) that onecrew is the only one: they are named here and the write is refused until they are
+ * rule is that onecrew is the only one: they are named here and the write is refused until they are
  * off. Turning them off is done by a person, in the project's settings.
  */
 const STATUS_WORKFLOWS = ['Item added to project', 'Item reopened', 'Item closed', 'Pull request merged', 'Code changes requested', 'Code review approved', 'Pull request linked to issue'];

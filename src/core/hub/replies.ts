@@ -1,10 +1,10 @@
 /**
- * Replies to messages sent from onecrew (issue 81). A computer that sent someone a message tells the hub; when that
+ * Replies to messages sent from onecrew. A computer that sent someone a message tells the hub; when that
  * person writes back to the company's app or bot, the hub keeps their words for that computer until it fetches them. The
  * hub never holds the message itself, and words from someone nobody wrote to are not kept.
  */
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export interface SentNote { workspace: string; message: string; to: string; by: string; at: number }
 export interface Reply { id: string; workspace: string; message: string; for: string; from: string; via: string; words: string; at: number }
@@ -15,7 +15,7 @@ export const ANSWERS_MS = 14 * 86_400_000;
 const KEEP = 500;
 const NAME = /^[A-Za-z0-9][\w.-]{0,62}$/;
 const file = (home: string): string => join(home, 'hub', 'messages.json');
-const read = (home: string): Kept => ({ sent: [], replies: [], seen: [], ...readJson<Partial<Kept>>(file(home), {}) });
+const read = (home: string): Kept => ({ sent: [], replies: [], seen: [], ...readRecord<Partial<Kept>>(file(home), {}) });
 const write = (home: string, k: Kept): void => writeJsonAtomic(file(home), { version: 1, sent: k.sent.slice(-KEEP), replies: k.replies.slice(-KEEP), seen: k.seen.slice(-KEEP) }, 0o600);
 
 export function noteSent(home: string, by: string, raw: Record<string, unknown>, now: number): void {

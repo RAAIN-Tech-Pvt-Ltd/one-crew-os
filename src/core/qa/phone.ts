@@ -1,5 +1,5 @@
 /**
- * The phone a run uses (issues 398 and 399): the Android device or emulator, or the iOS simulator, chosen with `onecrew
+ * The phone a run uses: the Android device or emulator, or the iOS simulator, chosen with `onecrew
  * devices select`. This starts it when it is off, puts the project's build on it, opens the app for each case, and takes
  * its pictures and its log, with the platform's own tools. What the run started it stops again.
  */

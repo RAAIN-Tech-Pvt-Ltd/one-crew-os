@@ -80,11 +80,20 @@ the server does.
 | Permission on GitHub | Why |
 | --- | --- |
 | Members: write | reading teams, inviting people |
+| Administration: write, for repositories and the organization | choosing who can open a repository, and removing someone who leaves |
 | Contents and Workflows: write | the company's records, releases, the test workflow you ask for |
 | Pull requests and Issues: write | opening issues, writing results |
 | Actions and Commit statuses: write | starting a workflow, showing a test's result |
 | Projects: write | moving a card on your board |
 | Checks, Deployments, Dependabot alerts and Metadata: read | the pages that show them |
+
+### An app made before this version
+
+It lacks **Administration**, and GitHub lets only an organization owner add it, once:
+
+1. Open `https://github.com/organizations/<name>/settings/apps/<app>/permissions`. OneCrew shows the exact address when it needs it.
+2. Set **Administration** to **Read and write** under **Repository permissions** and under **Organization permissions**, and save.
+3. Accept the new permissions for the installed app.
 
 ### Check it
 

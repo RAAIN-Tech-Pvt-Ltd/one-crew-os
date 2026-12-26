@@ -1,4 +1,4 @@
-/** The order across providers (#375): the first route that can run does the work, and the run says why the others were passed over. */
+/** The order across providers: the first route that can run does the work, and the run says why the others were passed over. */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

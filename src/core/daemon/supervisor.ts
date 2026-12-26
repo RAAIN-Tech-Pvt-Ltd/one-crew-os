@@ -25,7 +25,7 @@ import type { Config, ProjectInfo } from '../workspace.ts';
 import type { DaemonEvent, Described, EntryView, GitView, RepoView, StartParams, StatusView, TaskParams } from '../protocol.ts';
 import { stripAnsi } from '../../ui/ansi.ts';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 const TAIL_LINES = 200;
 const SHIM_PATH = fileURLToPath(new URL('./shim.ts', import.meta.url));
 
@@ -147,7 +147,7 @@ export class Supervisor {
         const match = sameProcess(table, { pid: e.pid ?? -1, created: e.created, marker: e.marker });
         if (match) {
           rec.verified = true;
-          rec.note = 'adopted after a daemon restart; input still works, the exit code is read when it ends';
+          rec.note = 'kept running while OneCrew OS restarted';
         } else {
           const exit = readExit(e.exitFile);
           if (exit) {
@@ -224,7 +224,7 @@ export class Supervisor {
     if (existing && existing.state === 'running') throw new Error(`${p.name} is already running (pid ${existing.pid}).`);
     const answers = params.answers ?? [];
     this.links.delete(p.name);
-    // On a shared server each person's projects get a PORT from their own range (#267); elsewhere env is unchanged.
+    // On a shared server each person's projects get a PORT from their own range; elsewhere env is unchanged.
     const { env, note } = await withPort(params.env ?? process.env, `${this.paths.id}/${p.name}`, dirname(dirname(this.paths.dir)), currentPerson()?.uid ?? null);
     const told = (rec: Rec): Rec => { if (note) this.activity(rec.logFile, note); return rec; };
     if (p.kind === 'scripts' && p.command) {
@@ -344,7 +344,7 @@ export class Supervisor {
 
   async runCheck(flags: string[], env?: Record<string, string | undefined>): Promise<EntryView> {
     const command = this.config.checkCommand;
-    if (!command) throw new Error("no check command configured. Set one with: onecrew config set checkCommand \"python -m tools.check\"");
+    if (!command) throw new Error("no check command is set. onecrew tests runs the tests found here, and onecrew standards check the repository's checks. To give check a command of your own: onecrew config set checkCommand \"npm test\"");
     const existing = this.entries.get('repo:check');
     if (existing && existing.state === 'running') throw new Error('repo:check is already running.');
     const rec = this.launch({
@@ -414,7 +414,9 @@ export class Supervisor {
       const exit = readExit(exitFile);
       rec.state = rec.stopRequested ? 'stopped' : 'exited';
       rec.exitCode = exit ? exit.code : shimCode;
-      const reason = exit?.error ?? exit?.signal ?? signal;
+      // How it was made to stop is news only when nobody asked for it.
+      const reason = exit?.error ?? (rec.stopRequested ? undefined : exit?.signal ?? signal);
+      if (rec.stopRequested) rec.note = undefined;
       if (reason) rec.note = exit?.error ? `could not run: ${exit.error}` : `ended by ${reason}`;
       else if (rec.state === 'exited' && rec.exitCode !== 0) rec.note = failureReason(rec.tail) ?? rec.note;
       rec.verified = true;
@@ -783,7 +785,7 @@ export class Supervisor {
         const exit = readExit(rec.exitFile);
         rec.state = 'exited';
         rec.exitCode = exit ? exit.code : null;
-        rec.note = exit ? 'ended while adopted' : 'ended while adopted; it left no exit record, so its exit code is unknown';
+        rec.note = exit ? undefined : 'it ended while OneCrew OS was restarting, so its exit code is not known';
         this.changed(rec);
       }
     }

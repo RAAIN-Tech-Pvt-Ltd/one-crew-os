@@ -13,7 +13,7 @@ import { BUILT_IN } from '../src/core/roles/builtin.ts';
 import { loadPacks } from '../src/core/roles/pack.ts';
 import { rolePagesApi } from '../src/web/pages.ts';
 
-// A role's matters are answered by the people who own that role (ADR 0014, issue 274).
+// A role's matters are answered by the people who own that role.
 
 const where = (): Where => ({ root: mkdtempSync(join(tmpdir(), 'crew-owners-root-')), home: mkdtempSync(join(tmpdir(), 'crew-owners-home-')) });
 const pack = (name: string) => ({ name, outputs: ['inbox'] as Pack['outputs'], autonomy: { inbox: 'act' } as Pack['autonomy'], runner: 'builtin:x', reportsTo: [] as string[] });
@@ -125,7 +125,7 @@ test('a copy based on an older built-in keeps the owners named for its role in t
   assert.equal((await answerItem(w, id, 'done', { as: { id: 'dana', authority: 'company_owner' } })).status, 'read');
 });
 
-// Sending a matter back (issue 278) is answered by the same owners as approving and rejecting.
+// Sending a matter back is answered by the same owners as approving and rejecting.
 test('sending back needs a reason, from an owner of that assistant, of 200 characters at most', async () => {
   const w = where();
   owners(w.root, { 'role-cfo': ['company_owner'] });
@@ -196,7 +196,7 @@ test('answering a matter from the CTO roll-up checks the owners of the role that
   const st = storeAt(w);
   recordRun(st, { ...pack('security'), reportsTo: ['cto'] }, { findings: [{ subject: 'login', kind: 'auth', title: 'Login has no rate limit', severity: 'high', evidence: [{ source: 'repository', ref: 'auth.ts' }] }] }, { roles: ['security', 'cto', 'ceo'], now: 1 });
   recordRun(st, { ...pack('cto'), reportsTo: ['ceo'] }, { findings: [] }, { roles: ['security', 'cto', 'ceo'], now: 2, rollup: true });
-  const line = st.items().find((i) => i.to === 'ceo' && i.title === 'cto briefing')!.text![1]!;
+  const line = st.items().find((i) => i.to === 'ceo' && i.title === 'CTO briefing')!.text![1]!;
   const id = /I-\d+/.exec(line)![0];
   assert.equal(st.items().find((i) => i.id === id)!.to, undefined, 'the roll-up names the person\'s Inbox item');
   await assert.rejects(answerItem(w, id, 'done', { as: { id: 'lee', authority: 'employee' } }), /security matters are answered by department_lead; lee is employee/);

@@ -1,20 +1,27 @@
 # One engine, many clients
 
-How the terminal and the local web share one engine, and why.
+How the terminal, the browser and a self-hosted company server share one engine, and why.
 
-onecrew is built as an **engine** with **clients**, so a feature is written once and appears everywhere. The terminal you use today is the first interface, and the local web interface is the second. There is no desktop app, mobile app, editor extension or SDK. See [what is available and planned](clients-and-integrations.md).
+onecrew is built as an **engine** with **clients**, so a feature is written once and appears everywhere. The terminal and the web pages are its interfaces: the pages open on your own computer, or on your company's server for everyone in it, phones included. See [where you can use it](clients-and-integrations.md).
 
 ```
-   terminal (today)               local web (available)   
-          \                         |                            /
-           \                        |                           /
-                +------ one service interface (JSON-RPC, versioned) ------+
-                |                                                          |
-                |   engine: processes · git and GitHub · tests · standards |
-                |   session handoff · toolbox · business and assets        |
-                +----------------------------------------------------------+
-                      your repositories · your tools · your own accounts
+  YOUR COMPUTER                              COMPANY SERVER (self-hosted, optional)
+
+  terminal          browser                  browser              phone
+  onecrew           onecrew ui               any computer         home screen
+      |                |                          |                 |
+  +---+----------------+---------+           +----+-----------------+---------+
+  |  engine                      |           |  the same engine               |
+  |  projects, tests, git        |  connect  |  people, decisions, hours      |
+  |  coding agents, handoff      | <-------> |  chat, assistants, jobs        |
+  |  standards, business files   |           |  sign-in with GitHub, by role  |
+  +------------------------------+           +--------------------------------+
+   your repositories and accounts             your company's records
 ```
+
+Your computer works on its own. A company that wants one place for everyone runs the same product on a server of its own:
+[the company server](company-server.md). Your computer can then be [connected to it](connect-your-computer.md), and your
+projects and coding agents stay where they are.
 
 ## What lives where
 
@@ -30,15 +37,13 @@ Every command in the terminal is a thin call into the engine. Today's engine run
 
 | Option | Verdict |
 | --- | --- |
-| **One engine, two thin interfaces** | Chosen. A feature is built once; the interfaces stay small; the terminal and the local web agree by construction |
+| **One engine, thin interfaces** | Chosen. A feature is built once; the interfaces stay small; the terminal and the web agree by construction |
 | Separate products per surface | Rejected: duplicated logic drifts, and every fix is made three times |
 | Web-first, terminal as a wrapper | Rejected: a local-first tool needs local process control, which a browser cannot do on its own |
 
 ## The local web interface
 
-A browser cannot control processes on your computer, so the local web interface is served by the engine on your machine (`onecrew ui`), with a secure browser session. It adds no logic of its own: it shows the same state and runs the same commands as the terminal. It is **in development**.
-
-There is no desktop app, mobile app, editor extension or SDK, and none is planned.
+A browser cannot control processes on your computer, so the local web interface is served by the engine on your machine (`onecrew ui`), with a secure browser session. It adds no logic of its own: it shows the same state and runs the same commands as the terminal. It is in pre-release.
 
 ## Platform and language independence
 

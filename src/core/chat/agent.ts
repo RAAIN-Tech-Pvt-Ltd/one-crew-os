@@ -10,21 +10,22 @@ import { join } from 'node:path';
 import { companyReady, SERVER_ARGS, serverSpawner, whyNotApart } from './apart.ts';
 import { machineName } from '../agentops/ask.ts';
 import { READ_ONLY_ARGS } from '../agentops/review.ts';
+import type { Live } from '../agentops/providers.ts';
 import { runTask, type Deps } from '../agentops/runner.ts';
 import { AgentOpsStore } from '../agentops/store.ts';
 import type { Provider } from '../capacity/accounts.ts';
 import { LedgerStore } from '../ledger/store.ts';
 import { forbiddenProviders } from '../routing/policy.ts';
 import type { Effort } from '../routing/router.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
-export type Answerer = (prompt: string) => Promise<string>;
+export type Answerer = (prompt: string, live?: Live) => Promise<string>;
 
 /** What the chat answers with; anything unset is chosen as for any other question. */
 export interface ChatAgent { account?: string; model?: string; effort?: Effort }
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high'];
 const settingsFile = (home: string): string => join(home, 'chat', 'agent.json');
-export const chatAgent = (home: string): ChatAgent => readJson<ChatAgent>(settingsFile(home), {});
+export const chatAgent = (home: string): ChatAgent => readRecord<ChatAgent>(settingsFile(home), {});
 
 /** Agents that can be kept from what a server holds: with no tools, or as an account that opens nothing (`apart.ts`). */
 export const toolFree = (p: string): boolean => SERVER_ARGS[p as Provider] !== undefined && (p !== 'codex' || whyNotApart() === undefined);
@@ -54,12 +55,12 @@ export function setChatAgent(root: string, home: string, next: { account?: strin
 export function answererFor(root: string, home: string, server: boolean, over: Partial<Deps> = {}): Answerer | undefined {
   const usable = chatAccounts(root, home, server);
   if (!usable.length) return undefined;
-  return async (prompt) => {
+  return async (prompt, live) => {
     const set = chatAgent(home), account = usable.some((a) => a.id === set.account) ? set.account : undefined;
     return (await askApart(home, usable, server, prompt, {
       itemId: 'chat', title: 'Answer a question', signals: { kind: 'chat' }, brief: true,
       ...(account ? { account } : {}), ...(account && set.model ? { model: set.model } : {}), ...(set.effort ? { effort: set.effort } : {}),
-    }, over)).text;
+    }, live ? { ...over, live } : over)).text;
   };
 }
 

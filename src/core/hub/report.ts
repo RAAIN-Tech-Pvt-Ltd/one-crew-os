@@ -1,10 +1,9 @@
 /**
- * What a workspace sends the hub (#256): counts, states and names, never source code, file paths, requests, commands,
+ * What a workspace sends the hub: counts, states and names, never source code, file paths, requests, commands,
  * errors or secrets. The report is built from an allow-list, field by field, and the finished text is scanned once more
  * for secret shapes, so a field added later cannot carry one by accident. The hub re-checks every report it reads.
  *
- * Reports travel through a folder both machines reach (a shared drive), the same way role results do; the hub's own
- * listener comes later and waits for ADR 0013.
+ * Reports travel through a folder both machines reach (a shared drive), the same way role results do.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';

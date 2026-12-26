@@ -1,5 +1,5 @@
-// The document output (issue 229): an approved repo-doc finding becomes one file on its own branch with one draft pull
-// request, a later approval updates that pull request, and a Drive document is refused until Drive can be connected.
+// The document output: an approved repo-doc finding becomes one file on its own branch with one draft pull
+// request, a later approval updates that pull request, and what a person makes of an item goes where they say.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import type { GitHubApi } from '../src/core/roles/github.ts';
 import { parsePack } from '../src/core/roles/pack.ts';
 import { answerItem, inboxEntries, type Where } from '../src/core/roles/service.ts';
-import { recordRun, RoleStore, type RawFinding } from '../src/core/roles/store.ts';
+import { addNote, recordRun, RoleStore, type RawFinding } from '../src/core/roles/store.ts';
 
 const pack = (outputs: string, extra: string): string => `---
 name: planner
@@ -76,9 +76,9 @@ test('an approved document opens one draft pull request with the file in the pac
   const w = workspace(REPO_DOC, ['repo-doc']);
   const gh = fakeRepo();
   const id = run(w, REPO_DOC);
-  assert.match(inboxEntries(w)[0]!.wouldWrite[0]!, /would open a draft pull request in o\/r: Q1 plan/);
+  assert.match(inboxEntries(w)[0]!.wouldWrite[0]!, /Opens a draft pull request in o\/r that adds the document: Q1 plan/);
   const done = await answerItem(w, id, 'approve', { api: gh });
-  assert.match(done.result!, /opened draft o\/r#40 with \.docs\/plans\/q1-plan\.md/);
+  assert.match(done.result!, /Opened the draft pull request o\/r#40 with \.docs\/plans\/q1-plan\.md/);
   assert.equal(gh.pulls.length, 1);
   assert.equal(gh.pulls[0]!.draft, true);
   const text = gh.files.get(`${gh.pulls[0]!.head}:.docs/plans/q1-plan.md`)!;
@@ -92,22 +92,25 @@ test('approving the same document again updates the open pull request instead of
   await answerItem(w, run(w, REPO_DOC), 'approve', { api: gh });
   // The role finds the same plan again with a change; its new Inbox item is approved too.
   const again = run(w, REPO_DOC, { title: 'The Q1 plan, revised', proposal: { output: 'repo-doc', repo: 'o/r', title: 'Q1 plan', sections: { Goals: 'Ship the web pages and the documents.' } } });
-  assert.match(inboxEntries(w).find((i) => i.id === again)!.wouldWrite[0]!, /would update the document in o\/r#40/);
+  assert.match(inboxEntries(w).find((i) => i.id === again)!.wouldWrite[0]!, /Updates the document in o\/r#40/);
   const done = await answerItem(w, again, 'approve', { api: gh });
-  assert.match(done.result!, /updated \.docs\/plans\/q1-plan\.md in the open draft o\/r#40/);
+  assert.match(done.result!, /Updated \.docs\/plans\/q1-plan\.md in the draft pull request o\/r#40/);
   assert.equal(gh.pulls.length, 1);
   assert.match(gh.files.get(`${gh.pulls[0]!.head}:.docs/plans/q1-plan.md`)!, /and the documents\./);
 });
 
-test('a Drive document is refused with the reason, and a document needs its output connected and a folder', async () => {
+test('a Drive document goes to the folder the person chooses, and a document output needs a folder in its pack', async () => {
   const drive = pack('inbox, drive-doc', '  drive-doc: propose\n');
   const w = workspace(drive, ['drive-doc']);
   const id = run(w, drive, { proposal: { output: 'drive-doc', title: 'Q1 plan' } });
-  await assert.rejects(answerItem(w, id, 'approve', { api: fakeRepo() }), /cannot write documents to Google Drive yet/);
+  await assert.rejects(answerItem(w, id, 'approve', { api: fakeRepo() }), /choose the Google Drive folder/);
+  assert.equal(inboxEntries(w).find((i) => i.id === id)!.status, 'open', 'nothing was tried yet');
+  await assert.rejects(answerItem(w, id, 'approve', { change: { folder: 'reports' } }), /that folder is not set up in the company Drive/);
   assert.equal(inboxEntries(w).find((i) => i.id === id)!.status, 'failed', 'the finding stays in the Inbox');
-
-  const off = workspace(REPO_DOC, []);
-  await assert.rejects(answerItem(off, run(off, REPO_DOC), 'approve', { api: fakeRepo() }), /repo-doc is not connected here/);
+  const got: string[] = [];
+  const done = await answerItem(w, id, 'approve', { change: { folder: 'reports', text: 'The plan, in my words.' }, hands: { drive: async (...a) => { got.push(a.join('|')); return 'Written to Reports in Google Drive: https://docs.google.com/document/d/1'; } } });
+  assert.deepEqual(got, ['reports|Q1 plan|The plan, in my words.']);
+  assert.deepEqual([done.status, done.result, done.url], ['done', 'Written to Reports in Google Drive', 'https://docs.google.com/document/d/1']);
 
   const noFolder = parsePack(pack('inbox, repo-doc', '  repo-doc: propose\n'), 'repository');
   assert.ok('errors' in noFolder && noFolder.errors.some((e) => /names the folder its documents go to/.test(e)));
@@ -115,4 +118,20 @@ test('a Drive document is refused with the reason, and a document needs its outp
     const r = parsePack(pack('inbox, repo-doc', `  repo-doc: propose\nfolders:\n  repo-doc: ${bad}\n`), 'repository');
     assert.ok('errors' in r && r.errors.some((e) => /must be a folder inside the repository/.test(e)), bad);
   }
+});
+
+test('a person makes an issue of a report nobody proposed anything for, once, and only where they may write', async () => {
+  const w = workspace(REPO_DOC, []), store = new RoleStore(w.root, w.home), made: { body: string; title: string }[] = [];
+  const it = addNote(store, 'chief-of-staff', 'Monday report', ['Two pull requests wait for a review.']);
+  const [entry] = inboxEntries(w);
+  assert.deepEqual([entry!.draft!.to, entry!.draft!.title, entry!.draft!.text, entry!.proposed], ['issue', 'Monday report', 'Two pull requests wait for a review.', undefined]);
+  const api: GitHubApi = { call: (m, p, b) => { if (p.startsWith('search/')) return { items: [] }; if (m === 'POST') { made.push(b as { body: string; title: string }); return { number: 9, html_url: 'https://github.test/o/r/issues/9' }; } return []; } };
+  await assert.rejects(answerItem(w, it.id, 'approve', { api }), /proposes nothing/);
+  await assert.rejects(answerItem(w, it.id, 'approve', { api, change: { to: 'issue' } }), /choose the repository/);
+  await assert.rejects(answerItem(w, it.id, 'approve', { api, change: { to: 'issue', repo: 'o/r' }, mayWrite: () => { throw new Error('you may not write to o/r'); } }), /may not write/);
+  await assert.rejects(answerItem(w, it.id, 'approve', { api, change: { to: 'issue', repo: 'o/r', text: `key ghp_${'a1B2'.repeat(9)}` } }), /holds a secret/);
+  assert.equal(inboxEntries(w)[0]!.status, 'open');
+  const done = await answerItem(w, it.id, 'approve', { api, change: { to: 'issue', repo: 'o/r', title: 'Review the two pull requests' } });
+  assert.deepEqual([done.status, done.url, made.map((x) => x.title)], ['done', 'https://github.test/o/r/issues/9', ['Review the two pull requests']]);
+  await assert.rejects(answerItem(w, it.id, 'approve', { api, change: { to: 'issue', repo: 'o/r' } }), /already done/);
 });

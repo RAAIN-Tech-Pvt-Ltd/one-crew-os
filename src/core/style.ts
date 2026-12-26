@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { findStandardsRoot } from './standards/checks.ts';
 import { foldersUp } from './standards/layers.ts';
 import { dataHome, workspaceId } from './paths.ts';
-import { readJson, writeJsonAtomic } from './state.ts';
+import { readRecord, writeJsonAtomic } from './state.ts';
 
 export type StyleId = 'concise' | 'balanced' | 'explain' | 'learn';
 
@@ -73,7 +73,7 @@ function topOf(from: string): string {
 
 /** The settings file's own convention, if the folder has one. */
 function shared(folder: string): string | undefined {
-  return readJson<{ style?: string }>(join(folder, '.onecrew', 'standards.json'), {}).style;
+  return readRecord<{ style?: string }>(join(folder, '.onecrew', 'standards.json'), {}).style;
 }
 
 /**
@@ -81,7 +81,7 @@ function shared(folder: string): string | undefined {
  * that folder before the one its settings file shares. Then yours everywhere, then balanced.
  */
 export function currentStyle(from: string | null, env: NodeJS.ProcessEnv = process.env, home: string = dataHome()): Current {
-  const saved = readJson<Saved>(file(home), {});
+  const saved = readRecord<Saved>(file(home), {});
   const top = from ? topOf(from) : null;
   const picks: [Current['from'], string | undefined][] = [
     ['this session', env.ONECREW_STYLE],
@@ -100,7 +100,7 @@ export function currentStyle(from: string | null, env: NodeJS.ProcessEnv = proce
 
 /** Null clears the choice at that level. `root` null means everywhere. */
 export function setStyle(style: StyleId | null, root: string | null, home: string = dataHome()): void {
-  const saved = readJson<Saved>(file(home), {});
+  const saved = readRecord<Saved>(file(home), {});
   if (!root) {
     if (style) saved.everywhere = style;
     else delete saved.everywhere;
@@ -115,11 +115,11 @@ export function setStyle(style: StyleId | null, root: string | null, home: strin
 
 /** What a session was last told, so a switch is announced once and an unchanged style costs nothing. */
 export function toldStyle(session: string, home: string = dataHome()): string | undefined {
-  return readJson<Record<string, string>>(toldFile(home), {})[session];
+  return readRecord<Record<string, string>>(toldFile(home), {})[session];
 }
 
 export function markStyleTold(session: string, style: StyleId, home: string = dataHome()): void {
-  const told = readJson<Record<string, string>>(toldFile(home), {});
+  const told = readRecord<Record<string, string>>(toldFile(home), {});
   delete told[session];
   told[session] = style;
   writeJsonAtomic(toldFile(home), Object.fromEntries(Object.entries(told).slice(-200)));

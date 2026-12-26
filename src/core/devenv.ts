@@ -5,6 +5,7 @@
  * a discovered command is `unverified` until it has run.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readRecord } from './state.ts';
 import { delimiter, dirname, join } from 'node:path';
 import { allow, allowed } from './trust.ts';
 
@@ -91,7 +92,7 @@ export class ToolchainAdapter implements DevEnvironmentPort {
   private cfg(): Config { try { return JSON.parse(readFileSync(this.cfgPath(), 'utf8')) as Config; } catch { return {}; } }
   private save(c: Config): void {
     const p = this.cfgPath();
-    const prev = existsSync(p) ? (JSON.parse(readFileSync(p, 'utf8')) as object) : {};
+    const prev = existsSync(p) ? readRecord<object>(p, {}) : {};
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, `${JSON.stringify({ ...prev, ...c }, null, 2)}\n`);
   }

@@ -1,4 +1,4 @@
-// A deck session at its account's limit is offered a free model, and `continue free` carries it on (#82).
+// A deck session at its account's limit is offered a free model, and `continue free` carries it on.
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

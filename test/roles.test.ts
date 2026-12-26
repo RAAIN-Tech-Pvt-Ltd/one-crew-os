@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import { ROLES as COMPANY_ROLES, report } from '../src/core/company/roles.ts';
 import { BUILT_IN, READERS } from '../src/core/roles/builtin.ts';
 import { INBOX_HELP, inboxCommand, ROLE_HELP, roleCommand } from '../src/core/roles/cli.ts';
-import { PAGES } from '../src/web/pages.ts';
-import { DEFAULT_MAPPING, fileIssue, issueBody, marker, type GitHubApi } from '../src/core/roles/github.ts';
+import { PLACES } from '../src/core/places.ts';
+import { DEFAULT_MAPPING, fileIssue, issueText, marker, type GitHubApi } from '../src/core/roles/github.ts';
 import { behindNote, loadPacks, parsePack, unconnected, type Pack } from '../src/core/roles/pack.ts';
 import { buildPrompt, quote, screen } from '../src/core/roles/prompt.ts';
 import { companyBrief } from '../src/core/roles/short.ts';
@@ -43,7 +43,7 @@ const run = async (fn: typeof roleCommand, args: string[], root: string, extra: 
 const pack = (p = PACK): Pack => { const r = parsePack(p, 'repository'); if ('errors' in r) throw new Error(r.errors.join('; ')); return r.pack; };
 const finding = (o: Partial<RawFinding> = {}): RawFinding => ({ subject: 'app', kind: 'broken', title: 'The app is broken', severity: 'medium', evidence: [{ source: 'issues', ref: 'o/r#1' }], ...o });
 
-// Packs (issue 223)
+// Packs
 
 test('a valid pack in the repository loads and lists', async () => {
   const { root, home } = dirs();
@@ -89,7 +89,7 @@ test('the five company roles load as packs and their briefs are their reports, k
     assert.ok(names.includes(r), r);
     const out = await run(roleCommand, ['run', r], root, { home });
     assert.equal(out.code, 0);
-    // The chief of staff writes the daily report (issues 233 and 273); the other reports reach it as notes (ADR 0014).
+    // The chief of staff writes the daily report; the other reports reach it as notes.
     if (r === 'chief-of-staff') assert.ok(out.text.startsWith('Daily report'), r);
     else assert.ok(out.text.startsWith(companyBrief(r, report(r, root)).join('\n')), r);
   }
@@ -108,7 +108,7 @@ test('a pack that writes to something this workspace has not connected cannot be
   assert.match((await run(roleCommand, ['off', 'cto'], root, { home })).text, /findings stay/);
 });
 
-// Findings (issue 224)
+// Findings
 
 test('a run that returns two findings stores two records with their evidence', () => {
   const { root, home } = dirs();
@@ -156,7 +156,7 @@ test('an output that breaks the schema is stored as a failed run with the reason
   assert.equal(store.runs()[0]!.outcome, 'failed');
 });
 
-// The Inbox (issue 226)
+// The Inbox
 
 test('the Inbox lists the most severe first, then the newest', async () => {
   const { root, home } = dirs();
@@ -189,7 +189,7 @@ test('approving without --yes writes nothing and shows what would be filed', asy
   const api: GitHubApi = { call: () => { throw new Error('no call expected'); } };
   const r = await run(inboxCommand, ['approve', inbox(store)[0]!.id], root, { home, api });
   assert.equal(r.code, 0);
-  assert.match(r.text, /would file in o\/r: fix: the app[\s\S]*### Acceptance criteria[\s\S]*Nothing was written/);
+  assert.match(r.text, /Creates an issue in o\/r: fix: the app[\s\S]*### Acceptance criteria[\s\S]*Nothing was written/);
 });
 
 test('a rejected item records the reason and its finding does not come back as new', () => {
@@ -204,7 +204,7 @@ test('a rejected item records the reason and its finding does not come back as n
   assert.equal(inbox(store).length, 0);
 });
 
-// GitHub issues (issue 228)
+// GitHub issues
 
 const fake = (issues: { number: number; state: string; body: string }[] = []): GitHubApi & { calls: [string, string, unknown][] } => {
   const calls: [string, string, unknown][] = [];
@@ -231,7 +231,7 @@ test('an approved finding creates one issue with every heading of the form and n
   const f = stored();
   const api = fake();
   const map = { headings: ['Summary', 'Context', 'Evidence', 'Acceptance criteria'], type: 'Task', labels: ['bug'], milestone: 3 };
-  const r = fileIssue(api, f, map);
+  const r = fileIssue(api, f, { repo: 'o/r', title: 'fix: the app starts again', text: issueText(f, map) }, map);
   assert.equal(r.ref, 'o/r#42');
   const create = api.calls.find(([m, p]) => m === 'POST' && p === 'repos/o/r/issues')!;
   const body = (create[2] as { body: string }).body;
@@ -257,13 +257,13 @@ test('a finding made before a repository was named can be approved once one is',
 test('a finding whose issue is open gets a comment, not a second issue', () => {
   const f = stored();
   const api = fake([{ number: 7, state: 'open', body: `x\n${marker(f)}` }]);
-  const r = fileIssue(api, f);
-  assert.equal(r.note, 'commented on o/r#7');
+  const r = fileIssue(api, f, { repo: 'o/r', title: f.title, text: issueText(f, DEFAULT_MAPPING) });
+  assert.equal(r.note, 'Commented on o/r#7');
   assert.ok(!api.calls.some(([m, p]) => m === 'POST' && p === 'repos/o/r/issues'));
   assert.ok(api.calls.some(([m, p]) => m === 'POST' && p === 'repos/o/r/issues/7/comments'));
 });
 
-test('a closed issue for the finding is reported, not reopened, and the Inbox item shows it', async () => {
+test('a closed issue for the finding stays closed, and the new one names it', async () => {
   const { root, home } = dirs();
   const store = new RoleStore(root, home);
   mkdirSync(join(root, '.onecrew'), { recursive: true });
@@ -273,19 +273,18 @@ test('a closed issue for the finding is reported, not reopened, and the Inbox it
   const api = fake([{ number: 5, state: 'closed', body: marker(f) }]);
   const id = inbox(store)[0]!.id;
   const r = await run(inboxCommand, ['approve', id, '--yes'], root, { home, api });
-  assert.equal(r.code, 1);
-  assert.match(r.text, /o\/r#5 was closed for this finding; it is not reopened/);
-  assert.ok(!api.calls.some(([m, p]) => m === 'PATCH' || (m === 'POST' && p === 'repos/o/r/issues')));
-  assert.equal(inbox(store)[0]!.status, 'failed');
+  assert.equal(r.code, 0);
+  assert.match(r.text, /Created o\/r#42/);
+  assert.ok(!api.calls.some(([m]) => m === 'PATCH'));
+  assert.match((api.calls.find(([m, p]) => m === 'POST' && p === 'repos/o/r/issues')![2] as { body: string }).body, /Came back after #5 was closed/);
 });
 
 test('a proposal that leaves a heading of the form empty is not filed', () => {
   const f = stored();
-  assert.throws(() => issueBody({ ...f, proposal: { ...f.proposal!, sections: { Context: ' ' } } }, { headings: ['Context'] }), /leaves Context empty/);
-  assert.ok(issueBody(f, DEFAULT_MAPPING).endsWith(marker(f)));
+  assert.throws(() => issueText({ ...f, proposal: { ...f.proposal!, sections: { Context: ' ' } } }, { headings: ['Context'] }), /leaves Context empty/);
 });
 
-// Untrusted input (issue 241)
+// Untrusted input
 
 test('fetched text reaches the agent only inside a quoted evidence block it cannot close', () => {
   const p = pack();
@@ -315,7 +314,7 @@ test('a run that tries to change its own pack or connections is refused and logg
   assert.equal(store.runs()[0]!.outcome, 'refused');
 });
 
-// The first role packs' readers (issues 230 and 231)
+// The first role packs' readers
 
 const runsOf = (conclusions: string[]): GitHubApi => ({ call: () => ({ workflow_runs: conclusions.map((c, i) => ({ conclusion: c, html_url: `https://github.test/runs/${i}` })) }) });
 const settings = { connections: ['ci', 'pull-requests', 'releases', 'github-issue'], enabled: [], repositories: ['o/app'] };
@@ -390,11 +389,10 @@ test('every built-in assistant\'s title ends in assistant, and the command outpu
   assert.match(buildPrompt(packs.find((p) => p.name === 'qa')!, []), /^You are the QA assistant\. /);
   assert.match(ROLE_HELP, /every role assistant:/);
   assert.match(INBOX_HELP, /what the role assistants found/);
-  assert.equal(PAGES.find((p) => p.path === '/roles')!.title, 'Role assistants');
-  assert.doesNotMatch([ROLE_HELP, INBOX_HELP, ...PAGES.map((p) => p.lead)].join('\n'), /role (pack|kit)s?\b/i);
+  assert.doesNotMatch([ROLE_HELP, INBOX_HELP, JSON.stringify(PLACES)].join('\n'), /role (pack|kit)s?\b/i);
 });
 
-// Copies of built-in assistants (issue 280)
+// Copies of built-in assistants
 
 const builtInAt = (name: string, version: number): string[] => BUILT_IN.map((t) => (new RegExp(`^name: ${name}$`, 'm').test(t) ? t.replace(/^version: \d+$/m, `version: ${version}`) : t));
 const copyOf = (root: string, name: string, extra: string): void => {

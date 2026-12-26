@@ -1,4 +1,4 @@
-/** What is checked before anyone is asked to approve a post (#383). */
+/** What is checked before anyone is asked to approve a post. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { archive, list, propose } from '../src/core/company/decisions.ts';

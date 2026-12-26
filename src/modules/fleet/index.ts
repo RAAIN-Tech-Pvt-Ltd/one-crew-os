@@ -21,23 +21,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { type Ctx, args, command, onecrewArgv, onecrewJson, dataHome, git, out, readJson, repoRoot, sh, sha256, table, UsageError, writeJson, writeText, workDir } from '../_shared/kit.ts';
+import { readJson } from '../../core/state.ts';
+import { type Ctx, args, command, onecrewArgv, onecrewJson, dataHome, git, out, repoRoot, sh, sha256, table, UsageError, writeJson, writeText, workDir } from '../_shared/kit.ts';
+import type { Item } from '../../core/work/model.ts';
+import { readQueueFile } from '../../core/work/queue-file.ts';
 import { sparesTemplate } from '../../core/standards/env-files.ts';
-
-interface WorkItem {
-  id: string;
-  title: string;
-  status: string;
-  priority: number;
-  dependsOn: string[];
-  claim?: { session: string };
-  labels?: string[];
-}
-
-interface Queue {
-  order: string[];
-  items: Record<string, WorkItem>;
-}
 
 interface Job {
   repo: string;
@@ -65,15 +53,15 @@ interface Run {
 
 const runsDir = () => join(dataHome(), 'fleet', 'runs');
 
-function readyItems(root: string, workDir: string): WorkItem[] {
-  const q = readJson<Queue | null>(join(root, workDir, 'queue.json'), null);
+function readyItems(root: string, workDir: string): Item[] {
+  const q = readQueueFile(join(root, workDir, 'queue.json'));
   if (!q) return [];
   const done = new Set(Object.values(q.items).filter((i) => i.status === 'done' || i.status === 'dropped').map((i) => i.id));
-  return q.order.map((id) => q.items[id]).filter((i): i is WorkItem => !!i && i.status === 'todo' && !i.claim && i.dependsOn.every((d) => done.has(d)));
+  return q.order.map((id) => q.items[id]).filter((i): i is Item => !!i && i.status === 'todo' && !i.claim && i.dependsOn.every((d) => done.has(d)));
 }
 
-function itemById(root: string, workDir: string, id: string): WorkItem | undefined {
-  return readJson<Queue | null>(join(root, workDir, 'queue.json'), null)?.items[id];
+function itemById(root: string, workDir: string, id: string): Item | undefined {
+  return readQueueFile(join(root, workDir, 'queue.json'))?.items[id];
 }
 
 function prepareWorktree(root: string, item: string, base: string): { branch: string; worktree: string } {
@@ -213,8 +201,8 @@ function openPullRequest(job: Job, base: string, remote: string, v: Verdict): st
   return r.stdout.trim().split(/\r?\n/).at(-1) ?? 'opened';
 }
 
-function findings(root: string, r: Rules, label: string, ids: string[]): WorkItem[] {
-  if (ids.length) return ids.map((id) => itemById(root, r.workDir, id)).filter((i): i is WorkItem => !!i);
+function findings(root: string, r: Rules, label: string, ids: string[]): Item[] {
+  if (ids.length) return ids.map((id) => itemById(root, r.workDir, id)).filter((i): i is Item => !!i);
   return readyItems(root, r.workDir).filter((i) => (i.labels ?? []).includes(label));
 }
 
@@ -324,7 +312,7 @@ export function activate(ctx: Ctx): void {
     const candidates = findings(root, r, p.str('label') ?? 'schedule', ids);
     if (ids.length && !candidates.length) throw new Error(`none of ${ids.join(', ')} is in the work map`);
     // A finding with a branch already carrying commits was proposed before; do not spend on it again.
-    const proposed = (i: WorkItem) => !!git(root, ['log', '-1', '--format=%h', `${baseCommit}..onecrew/fleet/${i.id}`], { allowFail: true }).trim();
+    const proposed = (i: Item) => !!git(root, ['log', '-1', '--format=%h', `${baseCommit}..onecrew/fleet/${i.id}`], { allowFail: true }).trim();
     const fresh = candidates.filter((i) => p.has('retry') || !proposed(i)).slice(0, max);
     if (!fresh.length) {
       out(candidates.length ? 'Every finding already has a branch with a fix; review them, or pass --retry.' : 'No findings to fix.');
@@ -382,7 +370,7 @@ export function activate(ctx: Ctx): void {
     const mapOf = (repo: string) => p.str('work-dir') ?? workDir(repo);
     const parallel = p.num('parallel') ?? 4;
     if (!Number.isInteger(parallel) || parallel < 1 || parallel > 64) throw new UsageError('--parallel 1..64');
-    const picked: { repo: string; item: WorkItem }[] = [];
+    const picked: { repo: string; item: Item }[] = [];
     const ids = p.list('item');
     for (const repo of repos) {
       if (ids.length) {

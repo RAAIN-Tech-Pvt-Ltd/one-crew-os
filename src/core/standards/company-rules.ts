@@ -1,5 +1,5 @@
 /**
- * Organization rules (ADR 0015). A rule for a whole scope of the company tree lives in the company repository, under
+ * Organization rules. A rule for a whole scope of the company tree lives in the company repository, under
  * `.onecrew/company/rules/`: the settings kinds in `<scope>.json`, rule documents in `<scope>/<name>.md`, where `<scope>`
  * is `company` or `<kind>-<id>` (`department-eng`; a colon is not allowed in a Windows file name). `governance sync`
  * writes the rules in force for one repository into it, so an agent started anywhere reads them: the settings into

@@ -1,5 +1,5 @@
 /**
- * Filling in the scope tree from what the company records already say (ADR 0012): departments from the people registry,
+ * Filling in the scope tree from what the company records already say: departments from the people registry,
  * and a project for each known repository whose product is certain. Kept apart from scopes.ts, so the tree and its
  * policy do not depend on the people registry, which itself reads the policy.
  */

@@ -11,7 +11,7 @@ import { hubAddress, remoteSession, reportComputer, settleTask } from '../hub/cl
 import { httpFetch, type Http } from '../hub/signin.ts';
 import * as flow from '../release/flow.ts';
 import { repoRoot } from '../repo/api.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export const ALLOWS = ['off', 'tests', 'all'] as const;
 export type Allows = (typeof ALLOWS)[number];
@@ -30,7 +30,7 @@ export const REMOTE = [...TESTS, 'release-step', ...PRODUCTION];
 
 const file = (home: string): string => join(home, 'host', 'runs.json');
 interface Kept { allows: Allows; id: string }
-const kept = (home: string): Kept => { const k = readJson<Partial<Kept>>(file(home), {}); return { allows: ALLOWS.includes(k.allows!) ? k.allows! : 'off', id: k.id ?? '' }; };
+const kept = (home: string): Kept => { const k = readRecord<Partial<Kept>>(file(home), {}); return { allows: ALLOWS.includes(k.allows!) ? k.allows! : 'off', id: k.id ?? '' }; };
 export const allows = (home: string): Allows => kept(home).allows;
 export function setAllows(home: string, to: string): string {
   if (!(ALLOWS as readonly string[]).includes(to)) throw new Error(`choose ${ALLOWS.join(', ')}`);

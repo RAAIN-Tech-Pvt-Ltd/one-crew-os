@@ -1,5 +1,5 @@
 /**
- * A person's Inbox, as the hub may hold it (#261, route A in the mobile plan). A workspace sends a summary of its Inbox
+ * A person's Inbox, as the hub may hold it (route A in the mobile plan). A workspace sends a summary of its Inbox
  * through the person's signed-in session: each item's title, role, severity, state and the one line that says where approving
  * would write and under what title; the newest briefings' titles and first lines; each role's name and whether it is on; and
  * each scheduled job's name, kind, time and whether it is paused (stage 4); and which connections are there and each role
@@ -85,7 +85,7 @@ export function sanitizeInbox(raw: unknown): InboxSummary {
     // The origin repository, from which the hub places the summary in its own scope tree; a summary without one sits under the company.
     ...(typeof r.repo === 'string' && REPO.test(r.repo) ? { repo: r.repo } : {}),
     at: new Date(Date.parse(r.at)).toISOString(),
-    // Before issue 254's last step a summary had no spend totals; it reads as none.
+    // A summary from an older version has no spend totals; it reads as none.
     spend: list(r.spend).slice(0, 100).map(obj).filter((x) => typeof x.role === 'string' && NAME.test(x.role)).map((x) => ({ role: x.role as string, month: typeof x.month === 'string' && MONTH.test(x.month) ? x.month : '', spent: num(x.spent), budget: num(x.budget), runs: num(x.runs), ok: num(x.ok), failed: num(x.failed), refused: num(x.refused) })),
     items: list(r.items).slice(0, MAX_ITEMS).map(obj).filter((i) => typeof i.id === 'string' && ID.test(i.id) && typeof i.role === 'string' && NAME.test(i.role)).map((i) => {
       const would = i.wouldWrite === undefined ? '' : line(i.wouldWrite, LINE);
@@ -101,7 +101,7 @@ export function sanitizeInbox(raw: unknown): InboxSummary {
     // Before stage 5 a summary had no connections or runs; they read as none.
     connections: list(r.connections).slice(0, 50).map(obj).filter((x) => typeof x.name === 'string' && JOB.test(x.name)).map((x) => ({ name: x.name as string, kind: x.kind === 'output' ? 'output' as const : 'source' as const, connected: x.connected === true, usedBy: list(x.usedBy).filter((u): u is string => typeof u === 'string' && NAME.test(u)).slice(0, 30) })),
     runs: list(r.runs).slice(0, MAX_RUNS).map(obj).filter((x) => typeof x.role === 'string' && NAME.test(x.role)).map((x) => ({ at: num(x.at), role: x.role as string, trigger: line(x.trigger, 40), outcome: pick(x.outcome, OUTCOMES, 'failed'), findings: num(x.findings), spent: num(x.spent) })),
-    // Before issue 261's last step a summary had no projects or work; they read as none.
+    // A summary from an older version has no projects or work; they read as none.
     projects: list(r.projects).slice(0, MAX_PROJECTS).map(obj).filter((x) => typeof x.name === 'string' && NAME.test(x.name)).map((x) => ({ name: x.name as string, state: pick(x.state, PROJECT_STATES, 'stopped'), since: num(x.since), ...(typeof x.exitCode === 'number' && Number.isInteger(x.exitCode) ? { exitCode: x.exitCode } : {}) })),
     work: list(r.work).slice(0, MAX_WORK).map(obj).filter((x) => typeof x.id === 'string' && ID.test(x.id)).map((x) => {
       const blocked = x.blocked === undefined ? '' : line(x.blocked, LINE);

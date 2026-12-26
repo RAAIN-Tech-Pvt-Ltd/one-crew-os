@@ -1,5 +1,5 @@
 /**
- * The contract every platform's adapter keeps (issue 389). An adapter knows one platform's calls and nothing about plans,
+ * The contract every platform's adapter keeps. An adapter knows one platform's calls and nothing about plans,
  * approvals or retries.
  */
 import type { Fetch } from '../delivery/services.ts';

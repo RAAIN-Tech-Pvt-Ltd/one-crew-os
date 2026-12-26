@@ -1,4 +1,4 @@
-// The developer's day on the deck (issues 4 and 27): tests are a part of Code, opened by click, by Alt+Right and
+// The developer's day on the deck: tests are a part of Code, opened by click, by Alt+Right and
 // by typing their command; ports, scripts, logs, search and anything else stay commands, listed in `help keys`.
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';

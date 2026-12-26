@@ -3,6 +3,7 @@
  * needs `yes`, which a client sets only after the person confirmed. Pull request text is drafted from the change
  * record, the commits, the diff and the check evidence, and it says what was not verified.
  */
+import { refused } from './refused.ts';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,8 +29,9 @@ function gh(args: string[], input: string | undefined, at: { cwd?: string; env?:
     });
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { stderr?: string };
-    if (e.code === 'ENOENT') throw new GitError('the GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run: gh auth login');
-    throw new GitError(`gh ${args.slice(0, 2).join(' ')}: ${String(e.stderr ?? e.message).trim().split(/\r?\n/).slice(0, 6).join('\n')}`);
+    const said = e.code === 'ENOENT' ? 'ENOENT' : String(e.stderr || e.message), why = refused('', said).message;
+    // What this names by itself is said; the rest stays in gh's own words, which say more than a line.
+    throw new GitError(/^GitHub (refused|has no)/.test(why) ? `gh ${args.slice(0, 2).join(' ')}: ${said.trim().split(/\r?\n/).slice(0, 6).join('\n')}` : why);
   }
 }
 
@@ -88,7 +90,7 @@ export function draftPr(root: string, o: StandardsOptions | null): PrDraft {
   if (s.branch === base) throw new GitError(`you are on the base branch ${base}; a pull request comes from another branch`);
   const mb = mergeBase(root, base);
   const commits = runGit(root, ['log', '--pretty=format:%s', `${mb}..HEAD`]).split(/\r?\n/).filter(Boolean).map((c) => clean(c, 120));
-  const files = runGit(root, ['diff', '--name-only', `${mb}...HEAD`]).split(/\r?\n/).filter(Boolean);
+  const files = runGit(root, ['diff', '-z', '--name-only', `${mb}...HEAD`]).split('\0').filter(Boolean);
   const stat = runGit(root, ['diff', '--shortstat', `${mb}...HEAD`]).trim();
   const record = changeRecord(root, base);
   const areas = new Map<string, number>();

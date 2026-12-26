@@ -1,5 +1,5 @@
 /**
- * The two GitHub reads the employee registry needs (issue 215): the organization's teams, their members and their
+ * The two GitHub reads the employee registry needs: the organization's teams, their members and their
  * repositories, as the snapshot `company people import` stores; and who is signed in to GitHub on this computer, so a
  * person can answer `--as me` and be matched by the numeric id GitHub vouches for instead of an id they type. Only reads:
  * nothing here changes the organization.

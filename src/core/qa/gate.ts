@@ -1,5 +1,5 @@
 /**
- * The only way out for a browser under test (issue 395). It is a proxy on this computer that the browser sends everything
+ * The only way out for a browser under test. It is a proxy on this computer that the browser sends everything
  * through, addresses of this computer too, and it opens nothing but the project's allowed origins. What a page says or
  * where it redirects changes nothing, because the browser itself has no other route.
  */

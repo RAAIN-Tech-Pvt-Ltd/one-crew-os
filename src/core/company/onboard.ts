@@ -1,5 +1,5 @@
 /**
- * Onboarding (issue 174). A person already in the registry (added with `people add`, which is hiring) gets GitHub
+ * Onboarding. A person already in the registry (added with `people add`, which is hiring) gets GitHub
  * access: org membership, the teams named, and direct repository grants. Granting access is consequential, so it runs
  * only for an active employee, on the approved hiring decision that added them, and by a person whose authority may
  * approve hiring. Each grant is read back from GitHub: an invitation the person has not accepted yet is `pending`, and

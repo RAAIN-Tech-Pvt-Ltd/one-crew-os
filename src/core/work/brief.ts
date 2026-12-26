@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { dataHome, workspacePaths } from '../paths.ts';
-import { git } from '../standards/checks.ts';
+import { git, paths } from '../standards/checks.ts';
 import type { RunReport } from '../standards/checks.ts';
 import type { StandardsOptions } from '../standards/options.ts';
 import { clean } from './model.ts';
@@ -30,11 +30,14 @@ export interface RepoFacts {
   commits: string[];
 }
 
+/** Changed files that a person or an agent made, without the records of the work itself, which change with every step. */
+export const theirs = (dirty: string[], workDir = '.todo'): string[] => dirty.filter((f) => !f.startsWith(`${workDir}/`));
+
 export function repoFacts(root: string): RepoFacts {
   const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim() || '(not a git repository)';
   const head = git(root, ['rev-parse', '--short', 'HEAD']).trim() || 'none';
   const counts = /(\d+)\s+(\d+)/.exec(git(root, ['rev-list', '--left-right', '--count', '@{u}...HEAD']));
-  const dirty = git(root, ['status', '--porcelain']).split(/\r?\n/).filter(Boolean).map((l) => l.slice(3).replace(/"/g, ''));
+  const dirty = paths(root, ['status', '--porcelain', '--no-renames']).map((l) => l.slice(3));
   const commits = git(root, ['log', '-3', '--pretty=format:%h %s']).split(/\r?\n/).filter(Boolean).map((l) => clean(l, 100));
   return { branch, head, ahead: counts ? Number(counts[2]) : 0, behind: counts ? Number(counts[1]) : 0, upstream: Boolean(counts), dirty, commits };
 }
@@ -79,7 +82,7 @@ export function recordCheck(root: string, report: RunReport, o?: Pick<StandardsO
 export function fingerprint(root: string, o: Pick<StandardsOptions, 'workDir'>): string {
   const skip = [`:(exclude)${o.workDir}`];
   const hash = createHash('sha256').update(git(root, ['rev-parse', 'HEAD'])).update(git(root, ['diff', 'HEAD', '--', '.', ...skip]));
-  for (const file of git(root, ['ls-files', '--others', '--exclude-standard', '--', '.', ...skip]).split(/\r?\n/).filter(Boolean)) {
+  for (const file of paths(root, ['ls-files', '--others', '--exclude-standard', '--', '.', ...skip])) {
     hash.update(file);
     try {
       if (statSync(join(root, file)).size <= 2_000_000) hash.update(readFileSync(join(root, file)));
@@ -211,7 +214,7 @@ export function sessionBrief(root: string, o: Pick<StandardsOptions, 'workDir'> 
         ...rec.why.map((w) => `why: ${w}`),
         ...(rec.alternatives.length ? [`then: ${rec.alternatives.map((i) => `${i.id} ${i.title}`).join(' | ')}`] : []),
         ...(rec.waiting.length ? [`waiting: ${rec.waiting.slice(0, 3).map((w) => `${w.item.id} on ${w.on.join(',')}`).join(' | ')}`] : []),
-        `start it with: onecrew work start ${rec.item?.id ?? '<id>'}`,
+        rec.item ? `start it with: onecrew work start ${rec.item.id}` : 'add one with: onecrew work add "<title>"',
       ],
     });
     if (mineItems.length) sections.push({ title: 'Items this session holds', keep: 2, lines: mineItems.map(brief) });
@@ -242,7 +245,7 @@ export function sessionBrief(root: string, o: Pick<StandardsOptions, 'workDir'> 
     const snap = readSnapshot(root);
     if (snap) sections.push({ title: 'Last known state (automatic snapshot, no handoff was written)', keep: 3, lines: [`${new Date(snap.at).toISOString()} on ${snap.branch} at ${snap.head}; ${snap.dirty.length} uncommitted file(s)`] });
   }
-  if (facts.dirty.length && !handoff) warnings.push('there is uncommitted work and no handoff: find out what it is before changing anything');
+  if (theirs(facts.dirty, o?.workDir).length && !handoff) warnings.push('there is uncommitted work and no handoff: find out what it is before changing anything');
   if (warnings.length) sections.push({ title: 'Warnings', keep: 1, lines: warnings });
 
   const chain = store.exists() ? store.verifyJournal() : null;

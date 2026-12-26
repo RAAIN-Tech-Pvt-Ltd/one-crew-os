@@ -79,7 +79,7 @@ function Control({ f, id, value, set }: { f: Settled; id: string; value: Values[
   }
   const input = f.kind === 'area' ? <Textarea id={id} value={String(value)} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
     : f.kind === 'select' ? <NativeSelect id={id} value={String(value)} onChange={(e) => set(e.target.value)}>{f.options?.map(optionOf).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</NativeSelect>
-      : <Input id={id} type={f.kind ?? 'text'} autoComplete={f.kind === 'password' ? 'off' : undefined} value={String(value)} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />;
+      : <Input id={id} type={f.kind ?? 'text'} autoComplete={f.kind === 'password' ? 'new-password' : undefined} value={String(value)} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />;
   return <Field label={f.required || f.kind === 'select' ? f.label : `${f.label} (optional)`} htmlFor={id} {...(f.hint ? { hint: f.hint } : {})}>{input}</Field>;
 }
 

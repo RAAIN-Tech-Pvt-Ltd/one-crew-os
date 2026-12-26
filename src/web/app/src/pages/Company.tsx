@@ -1,4 +1,7 @@
 // The company pages: People, Decisions, Reports, Role assistants, Runs and spend, and Connections.
+import { cadence, onDay, onEvent, roleName, startedBy } from '../words.ts';
+import { Unticked } from '../components/Unticked.tsx';
+import { Picks } from '../components/Picks.tsx';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, Bot, Check, CircleDollarSign, CircleDot, GitBranch, MessageCircle, Play, Plug, RefreshCw, ScrollText, Send, ShieldCheck, SlidersHorizontal, TriangleAlert, UserPlus, Users, X } from 'lucide-react';
 import { act, can, onHost, useApi, when } from '../api.ts';
@@ -8,7 +11,7 @@ import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, SheetContent } from '../components/ui/dialog.tsx';
 import { Field, Input, Textarea } from '../components/ui/input.tsx';
-import { Switch, Table, TBody, TD, TH, THead, TR, Tabs, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
+import { Switch, Table, TBody, TD, TH, THead, TR } from '../components/ui/misc.tsx';
 import { FormAction, byField, type FormField } from '../components/forms.tsx';
 import { Listed } from '../components/list.tsx';
 import { AddDepartment, Departments, MovePerson, type Department } from './Departments.tsx';
@@ -128,10 +131,10 @@ export function PeoplePage() {
   const [view, setView] = useState('people');
   return (
     <>
-      <PageHeader icon={Users} title="People" description="Your team, what each person may reach, and where onboarding stands." actions={people.data && people.data.canManage !== false ? <>{people.data.people.length ? <><SyncGitHub d={people.data} onDone={people.reload} /><InviteByEmail d={people.data} onDone={people.reload} /></> : <ReadTeams d={people.data} onDone={people.reload} />}<AddPerson d={people.data} label="Add a person" variant="default" onDone={people.reload} /></> : null} />
+      <PageHeader icon={Users} title="People" description="Your team, what each person may reach, and where onboarding stands." actions={people.data && people.data.canManage !== false ? <>{people.data.people.length ? <><SyncGitHub d={people.data} onDone={people.reload} /><InviteByEmail d={people.data} onDone={people.reload} /></> : <ReadTeams d={people.data} onDone={people.reload} />}{people.data.people.length ? <AddPerson d={people.data} label="Add a person" variant="default" onDone={people.reload} /> : null}</> : null} />
       <Loader loaded={people}>{(d) => {
         const all = d.people;
-        if (!all.length) return <Card><EmptyState icon={UserPlus} title="No one is in the employee registry yet" action={<AddPerson d={d} label="Add the first person" onDone={people.reload} />}>Each person's access follows their role and team, so add them here first.</EmptyState></Card>;
+        if (!all.length) return <Card><EmptyState icon={UserPlus} title="No one is in the employee registry yet" action={<AddPerson d={d} label="Add the first person" variant="default" onDone={people.reload} />}>Each person's access follows their role and team, so add them here first.</EmptyState></Card>;
         const units = d.departments ?? [], nameOf = (p: Person) => units.find((u) => u.people.includes(p.id))?.name ?? p.department;
         const place = { departments: units, people: all, signInRequired: d.signInRequired, onDone: people.reload };
         const person = all.find((p) => p.id === open);
@@ -146,7 +149,7 @@ export function PeoplePage() {
           {d.canManage !== false && d.choices.needsDecision ? <HiringRule d={d} onDone={people.reload} /> : null}
           {d.canManage !== false && d.unlisted?.length ? <Card className="mb-6 grid gap-2 p-4"><div><h2 className="font-medium">In GitHub, not added here yet</h2><p className="text-sm text-muted-foreground">Read from {d.choices.org}'s teams. Sync with GitHub adds them all, or add one at a time.</p></div>
             <Listed items={d.unlisted} text={(u) => `${u.login} ${u.teams.join(' ')}`} label="GitHub members" size={8} loose>{(shown) => <div className="grid gap-2">{shown.map((u) => <div key={u.login} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2"><div><span className="font-medium">@{u.login}</span> <span className="text-sm text-muted-foreground">{u.teams.length ? u.teams.join(', ') : 'no team'}</span></div><AddPerson d={d} from={u} label="Add" variant="outline" onDone={people.reload} /></div>)}</div>}</Listed></Card> : null}
-          <div className="mb-4 flex flex-wrap items-center gap-2"><Tabs value={view} onValueChange={setView}><TabsList><TabsTrigger value="people">People</TabsTrigger><TabsTrigger value="departments">Departments</TabsTrigger></TabsList></Tabs>{view === 'departments' && units.length ? <span className="ml-auto"><AddDepartment {...place} /></span> : null}</div>
+          <div className="mb-4 flex flex-wrap items-center gap-2"><Picks label="People or departments" value={view} onChange={setView} options={[{ value: 'people', label: 'People' }, { value: 'departments', label: 'Departments' }]} />{view === 'departments' && units.length ? <span className="ml-auto"><AddDepartment {...place} /></span> : null}</div>
           {view === 'departments' ? <Departments {...place} onPerson={setOpen} hire={(id) => <AddPerson d={d} department={id} label="Add a new person" variant="ghost" size="sm" onDone={people.reload} />} /> :
           <Card className="overflow-hidden">
             <Listed items={all} text={(p) => `${p.id} ${p.login} ${p.position} ${nameOf(p)} ${p.authority}`} label="people" filter={{ label: 'Department', of: nameOf }}>{(shown) => <Table>
@@ -218,7 +221,7 @@ export function DecisionsPage() {
   return (
     <>
       <PageHeader icon={ScrollText} title="Decisions" description="Proposals waiting for a decision, and the record of what was decided." actions={<>
-        <Tabs value={tab} onValueChange={setTab}><TabsList><TabsTrigger value="open">Waiting</TabsTrigger><TabsTrigger value="decided">Decided</TabsTrigger></TabsList></Tabs>
+        <Picks label="Which decisions" value={tab} onChange={setTab} options={[{ value: 'open', label: 'Waiting' }, { value: 'decided', label: 'Decided' }]} />
         {data.data ? <FormAction action="decision-propose" label="Propose" variant="default" title="Propose a decision" submit="Propose" onDone={data.reload} description="Someone else approves or rejects it. Only hiring may be approved by the owner who proposed it."
           fields={[
             { name: 'title', label: 'What to decide', required: true },
@@ -261,9 +264,6 @@ interface MyReport { id: string; from: string; title: string; lines: string[]; a
 interface ReportsData { briefings: Briefing[]; mine?: MyReport[]; reads?: boolean; hub?: { from: string; briefings: HubBriefing[] }; note?: string }
 interface Shown { key: string; id?: string; mine?: boolean; title: string; from: string; as?: string; at: number; lines: string[]; read: boolean; where: string }
 
-/** `chief-of-staff` as a person would write it. */
-const named = (role: string): string => role.charAt(0).toUpperCase() + role.slice(1).replace(/-/g, ' ');
-
 /** One report and what a person can do with it. A report of another workspace is read there. */
 function Report({ r, s, reload }: { r: Shown; s: MySettings | undefined; reload: () => void }) {
   const { open } = usePanel(), done = r.mine ? 'report-read' : 'inbox-done', text = r.lines.join('\n').slice(0, 1200);
@@ -286,8 +286,8 @@ export function BriefingsPage() {
     <>
       <PageHeader icon={BookOpen} title="Reports" description="What your assistants and jobs found and did, to read and act on. What needs an answer waits in the Inbox." />
       <Loader loaded={data}>{({ briefings, mine, reads = true, hub, note }) => {
-        const theirs: Shown[] = [...briefings.map((b) => ({ key: b.id, id: b.id, title: b.title, from: titles.get(b.role) ?? named(b.role), as: b.role, at: b.updatedAt, lines: b.text ?? [], read: b.status !== 'open', where: '' })),
-          ...(hub?.briefings ?? []).map((b, i) => ({ key: `hub-${i}`, title: b.title, from: named(b.role), at: b.at, lines: b.lines, read: b.read, where: b.workspace }))].sort((a, b) => b.at - a.at);
+        const theirs: Shown[] = [...briefings.map((b) => ({ key: b.id, id: b.id, title: b.title, from: titles.get(b.role) ?? roleName(b.role), as: b.role, at: b.updatedAt, lines: b.text ?? [], read: b.status !== 'open', where: '' })),
+          ...(hub?.briefings ?? []).map((b, i) => ({ key: `hub-${i}`, title: b.title, from: roleName(b.role), at: b.at, lines: b.lines, read: b.read, where: b.workspace }))].sort((a, b) => b.at - a.at);
         const own: Shown[] = (mine ?? []).map((m) => ({ key: m.id, id: m.id, mine: true, title: m.title, from: m.from.replace(/^(job|role):/, ''), at: m.at, lines: m.lines, read: m.read === true, where: '' }));
         return <>{note ? <p className="mb-4 text-sm text-muted-foreground">{note}</p> : null}
           <PageTabs label="Whose reports" tabs={[
@@ -302,13 +302,15 @@ export function BriefingsPage() {
 // Role assistants ---------------------------------------------------------------------------------------------------
 
 interface Role { name: string; title: string; state: string; runner: string; cadence: string; events: string[]; origin: string; description: string; behind?: string; needs: string[]; /** What it still needs, given in one form. */ setup?: { connect: string[]; unbuilt: string[]; ask: ('repositories' | 'objectives' | 'finance')[] }; /** On a company server, for one that works through a coding agent: whether an agent is signed in there. */ agent?: boolean; /** It is on, and runs on a computer. */ elsewhere?: boolean; next?: number; custom?: { instructions?: string; account?: string; model?: string; effort?: string } }
-interface RolesData { roles: Role[]; refused: { path: string; errors: string[] }[]; limits: { error?: string; limits?: Record<string, number>; changed?: string[] } }
+interface RolesData { roles: Role[]; refused: { path: string; errors: string[] }[]; limits: { error?: string; limits?: Record<string, number>; changed?: string[] }; /** Whether this computer starts scheduled work, where an assistant that is on needs it to. */ ticking?: boolean }
 
 const ASKED = { repositories: 'the repositories it reads', objectives: 'what the company works toward', finance: 'your spending and monthly budget' };
+/** What an assistant does with each thing it uses. */
+const DOES: Record<string, string> = { ci: 'read test runs', 'pull-requests': 'read pull requests', issues: 'read issues', releases: 'read releases', 'dependency-alerts': 'read dependency alerts', calendar: 'read the calendar', drive: 'read files in Google Drive', messages: 'read messages', 'github-issue': 'propose GitHub issues', 'repo-doc': 'propose documents', 'drive-doc': 'write documents in Google Drive', message: 'send messages' };
 function needsOf(s: NonNullable<Role['setup']>): string {
   if (s.unbuilt.length) return `It uses ${s.unbuilt.map((c) => CONNECTION[c] ?? c).join(', ')}, which cannot be connected yet.`;
   const asks = s.ask.map((a) => ASKED[a]);
-  return [asks.length ? `It needs to know ${asks.join(' and ')}.` : '', s.connect.length ? `It uses ${s.connect.map((c) => CONNECTION[c] ?? c).join(', ')}.` : ''].filter(Boolean).join(' ');
+  return [asks.length ? `It needs to know ${asks.join(' and ')}.` : '', s.connect.length ? `Setting it up lets it ${s.connect.map((c) => DOES[c] ?? `use ${c}`).join(' and ')}.` : ''].filter(Boolean).join(' ');
 }
 
 /** Everything one assistant needs in one form: what it uses is connected, and it is switched on. */
@@ -333,19 +335,20 @@ export function RolesPage() {
   return (
     <>
       <PageHeader icon={Bot} title="Assistants" description="The assistants that work for you: what each one reads, when it runs, and whether it is on." actions={
-        <Tabs value={filter} onValueChange={setFilter}><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="on">On</TabsTrigger><TabsTrigger value="off">Off</TabsTrigger></TabsList></Tabs>} />
-      <Loader loaded={data}>{({ roles, refused, limits }) => {
+        <Picks label="Which assistants" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />} />
+      <Loader loaded={data}>{({ roles, refused, limits, ticking }) => {
         const on = roles.filter((r) => r.state === 'on').length;
         const needs = roles.filter((r) => r.state !== 'on' && r.setup).length;
         const shown = roles.filter((r) => filter === 'all' || (filter === 'on' ? r.state === 'on' : r.state !== 'on'));
         return <>
           <Stats><StatCard label="Assistants" value={roles.length} icon={Bot} /><StatCard label="On" value={on} tone="success" /><StatCard label="Need setup" value={needs} tone={needs ? 'warning' : undefined} hint={needs ? 'Press Set up on its card' : 'All have what they need'} /><StatCard label="Ready, and off" value={roles.length - on - needs} /></Stats>
+          {ticking === false && can('schedule-install') ? <div className="mb-4"><Unticked onDone={data.reload} /></div> : null}
           {refused.length ? <div className="mb-4 grid gap-2">{refused.map((x) => <Notice key={x.path}>Not loaded: <span className="font-mono text-xs">{x.path}</span>. {x.errors.join('; ')}</Notice>)}</div> : null}
-          <Listed key={filter} items={shown} text={(r) => `${r.name} ${r.title} ${r.description} ${r.cadence}`} label="assistants" size={12} loose>{(some) => <div className="grid gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">{some.map((r) => (
+          <Listed key={filter} items={shown} text={(r) => `${r.name} ${r.title} ${r.description} ${cadence(r.cadence)}`} label="assistants" size={12} loose>{(some) => <div className="grid gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">{some.map((r) => (
             <Card key={r.name} className={cn('flex flex-col', r.state === 'on' && 'ring-1 ring-primary/25')}>
               <CardHeader><div className="flex items-start gap-3">
                 <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', r.state === 'on' ? 'bg-primary/12 text-primary' : 'bg-muted text-muted-foreground')}><Bot className="size-5" aria-hidden /></span>
-                <div className="min-w-0 flex-1"><CardTitle>{r.title}</CardTitle><CardDescription>{r.cadence}{r.events.length ? `, and on ${r.events.join(', ')}` : ''}</CardDescription></div>
+                <div className="min-w-0 flex-1"><CardTitle>{r.title}</CardTitle><CardDescription>{[cadence(r.cadence), ...r.events.map(onEvent)].join(', and ')}</CardDescription></div>
                 {r.state !== 'on' && r.setup ? <Badge variant="warning">{r.setup.unbuilt.length ? 'Not built yet' : 'Needs setup'}</Badge> : r.state !== 'on' && r.agent === false ? <Badge variant="warning">Needs an agent</Badge>
                   : <Switch checked={r.state === 'on'} disabled={!can('role')} aria-label={(r.state === 'on' ? 'Turn off ' : 'Turn on ') + r.title} onCheckedChange={(v) => void perform(() => act('role', { name: r.name, on: v }), data.reload)} />}
               </div></CardHeader>
@@ -361,7 +364,7 @@ export function RolesPage() {
                   <MyWords role={r.name} title={r.title} s={settings.data} onDone={settings.reload} />
                   <ResultPlaces of={`role:${r.name}`} name={r.title} s={settings.data} onDone={settings.reload} />
                 </div></CardContent>
-              <CardFooter className="mt-auto text-xs text-muted-foreground"><span>{r.next ? `Next ${new Date(r.next).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : r.runner}</span>{r.state === 'on' && r.agent !== false && !r.setup && can('role-run') ? <Button size="sm" variant="outline" className="ml-auto" disabled={running === r.name} onClick={() => void runIt(r.name)}><Play />{running === r.name ? 'Running' : 'Run now'}</Button> : <span className="ml-auto">{r.origin}</span>}</CardFooter>
+              <CardFooter className="mt-auto text-xs text-muted-foreground"><span>{r.next ? `Next ${onDay(r.next)}` : r.runner === 'agent' ? 'Works through your coding agent' : 'Needs no coding agent'}</span>{r.state === 'on' && r.agent !== false && !r.setup && can('role-run') ? <Button size="sm" variant="outline" className="ml-auto" disabled={running === r.name} onClick={() => void runIt(r.name)}><Play />{running === r.name ? 'Running' : 'Run now'}</Button> : r.origin === 'built-in' ? null : <span className="ml-auto">{r.origin}</span>}</CardFooter>
             </Card>))}</div>}</Listed>
           {limits.limits ? <details className="mt-6 rounded-xl border bg-card p-4 text-sm"><summary className="cursor-pointer font-medium">Limits every assistant works within</summary>
             <dl className="mt-3 grid grid-cols-[140px_1fr] gap-x-4 gap-y-1.5">{Object.entries(limits.limits).map(([k, v]) => <Fragment key={k}><dt className="capitalize text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}{limits.changed?.includes(k) ? ' (set by the company)' : ''}</dd></Fragment>)}</dl></details>
@@ -392,14 +395,14 @@ export function RunsPage() {
           {note ? <p className="mb-4 text-sm text-muted-foreground">{note}</p> : null}
           <Stats><StatCard label="Spent this month" value={money(total)} hint={budget ? `of ${money(budget)} in budgets` : 'No budgets set'} icon={CircleDollarSign} /><StatCard label="Runs" value={runs.length} icon={Activity} /><StatCard label="Failed" value={failed} tone={failed ? 'destructive' : undefined} icon={TriangleAlert} /><StatCard label="Findings" value={runs.reduce((n, r) => n + r.findings, 0)} /></Stats>
           <PageTabs label="Parts of spending" tabs={[
-            { id: 'runs', label: 'Runs', content: () => (runs.length ? <Card className="overflow-hidden"><div className="border-b px-5 py-3 font-medium">Recent runs</div><Listed items={runs} text={(r) => `${r.role} ${r.outcome} ${r.trigger} ${r.reason ?? ''}`} label="runs" filter={{ label: 'Outcome', of: (r) => r.outcome }}>{(shown) => <Table>
+            { id: 'runs', label: 'Runs', content: () => (runs.length ? <Card className="overflow-hidden"><div className="border-b px-5 py-3 font-medium">Recent runs</div><Listed items={runs} text={(r) => `${roleName(r.role)} ${r.outcome} ${startedBy(r.trigger)} ${r.reason ?? ''}`} label="runs" filter={{ label: 'Outcome', of: (r) => r.outcome }}>{(shown) => <Table>
             <THead><TR className="hover:bg-transparent"><TH>Assistant</TH><TH>Outcome</TH><TH>Started by</TH><TH>When</TH><TH className="text-right">Findings</TH><TH className="text-right">Cost</TH></TR></THead>
-            <TBody>{shown.map((r, i) => <TR key={i}><TD><div className="font-medium">{r.role}</div>{r.reason ? <div className="text-xs text-muted-foreground">{r.reason}</div> : null}</TD><TD><Badge variant={toneOf(r.outcome)} className="capitalize">{r.outcome}</Badge></TD><TD>{r.trigger}</TD><TD className="text-muted-foreground">{when(r.at)}</TD><TD className="text-right tabular-nums">{r.findings}</TD><TD className="text-right tabular-nums">{money(r.spent)}</TD></TR>)}</TBody></Table>}</Listed></Card>
+            <TBody>{shown.map((r, i) => <TR key={i}><TD><div className="font-medium">{roleName(r.role)}</div>{r.reason ? <div className="text-xs text-muted-foreground">{r.reason}</div> : null}</TD><TD><Badge variant={toneOf(r.outcome)} className="capitalize">{r.outcome}</Badge></TD><TD>{startedBy(r.trigger)}</TD><TD className="text-muted-foreground">{when(r.at)}</TD><TD className="text-right tabular-nums">{r.findings}</TD><TD className="text-right tabular-nums">{money(r.spent)}</TD></TR>)}</TBody></Table>}</Listed></Card>
             : <Card><EmptyState icon={Activity} title="No assistant has run yet">Turn one on in Assistants, and its runs and costs appear here.</EmptyState></Card>) },
-            { id: 'budgets', label: 'Budgets', content: () => (used.length ? <Card className="mb-6 overflow-hidden"><div className="border-b px-5 py-3 font-medium">Budgets by assistant</div><Listed items={used} text={(s) => s.role} label="budgets" size={10}>{(shown) => <Table>
+            { id: 'budgets', label: 'Budgets', content: () => (used.length ? <Card className="mb-6 overflow-hidden"><div className="border-b px-5 py-3 font-medium">Budgets by assistant</div><Listed items={used} text={(s) => roleName(s.role)} label="budgets" size={10}>{(shown) => <Table>
             <THead><TR className="hover:bg-transparent"><TH>Assistant</TH><TH>Used</TH><TH className="text-right">Runs</TH><TH className="text-right">Failed</TH><TH className="text-right">Held by budget</TH></TR></THead>
             <TBody>{shown.map((s) => { const pct = s.budget ? Math.min(100, (s.spent / s.budget) * 100) : 0; return (
-              <TR key={s.role}><TD className="font-medium">{s.role}</TD><TD><div className="flex items-center gap-3"><div className="h-1.5 w-32 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', pct > 90 ? 'bg-destructive' : pct > 70 ? 'bg-warning' : 'bg-primary')} style={{ width: `${pct}%` }} /></div><span className="tabular-nums text-muted-foreground">{money(s.spent)} of {money(s.budget)}</span></div></TD>
+              <TR key={s.role}><TD className="font-medium">{roleName(s.role)}</TD><TD><div className="flex items-center gap-3"><div className="h-1.5 w-32 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', pct > 90 ? 'bg-destructive' : pct > 70 ? 'bg-warning' : 'bg-primary')} style={{ width: `${pct}%` }} /></div><span className="tabular-nums text-muted-foreground">{money(s.spent)} of {money(s.budget)}</span></div></TD>
                 <TD className="text-right tabular-nums">{s.runs}</TD><TD className="text-right tabular-nums">{s.failed}</TD><TD className="text-right tabular-nums">{s.refused}</TD></TR>); })}</TBody></Table>}</Listed></Card> : <Card><EmptyState icon={CircleDollarSign} title="Nothing was spent this month">What each assistant used of its budget is listed here.</EmptyState></Card>) },
             { id: 'team', label: 'Team work', show: can('company-setting'), content: () => <TeamWork /> },
           ]} />

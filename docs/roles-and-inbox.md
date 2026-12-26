@@ -80,8 +80,7 @@ onecrew role repositories your-org/your-app your-org/your-site
 In the browser the same is on **Settings**, **Connections** and on **Company**, **Assistants**. On a company server, see
 [Use the company server, page by page](company-server-pages.md#assistants).
 
-`dependency-alerts`, `calendar`, `drive`, `messages`, `drive-doc` and `message` can be named by a role, and nothing reads or writes
-them yet.
+`dependency-alerts`, `calendar`, `drive` and `messages` can be named by a role as something it reads, and nothing reads them yet.
 
 ## When roles run
 
@@ -125,16 +124,29 @@ you already have instead of adding one.
 ## Approve, reject or send back
 
 ```
-onecrew inbox approve I-0002          # shows the issue it would file; writes nothing
-onecrew inbox approve I-0002 --yes    # files it once
+onecrew inbox approve I-0002          # shows what it creates, and where; writes nothing
+onecrew inbox approve I-0002 --yes    # creates it once and prints its link
+onecrew inbox done I-0005             # you have seen it; nothing is created or sent
 onecrew inbox reject I-0003 --reason "we accept this risk"
 onecrew inbox return I-0004 --reason "name the failing runs"
 ```
 
-Approving files one GitHub issue, filled to the repository's issue form. If the issue already exists and is open, the
-role comments on it; if it was closed, you are told and nothing is reopened. A rejected finding does not come back unless
-it gets worse. Sending a matter back gives it to the assistant that wrote it with your reason, 200 characters at most;
-it comes back to you when that assistant finds it again.
+An item can become any of these, whatever the assistant proposed, and an item that proposes nothing can too:
+
+| `--to` | What is made | Also takes | Needs |
+| --- | --- | --- | --- |
+| `issue` | a GitHub issue, filled to the repository's issue form | `--repo`, `--type`, `--title`, `--text` | GitHub sign-in |
+| `document` | a file on a branch of its own, with one draft pull request | `--repo`, `--folder`, `--title`, `--text` | GitHub sign-in |
+| `drive` | a file in a folder of the company Drive | `--folder`, `--title`, `--text` | the company Drive, see [Google Drive](google-drive.md) |
+| `chat` | a message to you | `--app`, `--title`, `--text` | that chat app linked to you |
+
+For example, `onecrew inbox approve I-0005 --to issue --repo your-org/your-app --type task --yes`.
+
+If an issue for the same finding is open, it gets a comment; if it was closed, a new issue names the old one. When
+something cannot be made, the item stays in the Inbox with the reason and you can try again. A text that holds what looks
+like a secret is refused. A rejected finding does not come back unless it gets worse. Sending a matter back gives it to
+the assistant that wrote it with your reason, 200 characters at most; it comes back to you when that assistant finds it
+again.
 
 ## Keep roles running while this computer is off
 
@@ -174,14 +186,14 @@ folders:
 
 Connect it with `onecrew role connect repo-doc`. Approving such an item puts the document in that folder on a branch of
 its own and opens one draft pull request; approving the same finding again later updates that pull request. Nothing is
-merged for you. Documents in Google Drive (`drive-doc`) are not built yet, so such an item stays in the Inbox.
+merged for you. A role with `drive-doc` proposes a file in the company Drive instead.
 
 ## In the browser
 
 `onecrew ui start` prints a sign-in link. It opens on the Inbox page, and the pages beside it are Reports, Roles,
 Connections, Runs, [Posts](social-posts.md) and [QA](qa-runs.md). They work on a phone-sized screen and need no keyboard shortcuts. Each page reads and changes the
 same things the commands above do, so an item approved in the browser shows as done in the terminal and is never written
-twice. Approving in the browser shows what it would write and asks you to confirm first; rejecting asks why. Trying,
+twice. Each button on an item says what it does, and nothing is created or sent before you have seen the text, changed it if you like and pressed the button. Trying,
 prompting and recording a role stay in the terminal; on the **Assistants** page, **Run now** runs one that needs no coding agent.
 
 ## Roles that ship
@@ -256,7 +268,7 @@ approval; without it, a step that changes files is refused to the role.
 Text a role reads from issues, documents or messages is treated as untrusted: it reaches an agent only as quoted
 evidence, and a finding that rests only on an instruction found in that text is dropped.
 
-## Not built yet
+## On a phone
 
-The Inbox on a phone is planned for the next phase. It needs a runner that keeps working while your computer is off,
-so it is not available yet.
+Open your [company server's](company-server.md) address on the phone and add it to the home screen. The Inbox there works
+while your computer is off. The pages on your own computer open only on that computer.

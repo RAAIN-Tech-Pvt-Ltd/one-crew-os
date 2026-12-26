@@ -1,5 +1,5 @@
 /**
- * Decisions made away from the computer (#261, route A, stage 3). A person answers an Inbox item on their phone; the
+ * Decisions made away from the computer (route A, stage 3). A person answers an Inbox item on their phone; the
  * hub keeps the answer as pending, with the item's version, for that person alone. The person's computer or runner
  * fetches its pending decisions when it next reports, applies each through the same call the local Inbox makes
  * (`answerItem`, with its owner checks and delivery), and only if the item is unchanged since the phone saw it. It
@@ -9,7 +9,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { answerItem, storeAt, type InboxAnswer, type Where } from '../roles/service.ts';
 import type { GitHubApi } from '../roles/github.ts';
 import { inboxesOf, line } from './inbox.ts';
@@ -40,7 +40,7 @@ export interface Decision {
 
 interface Store { version: 1; decisions: Decision[] }
 const fileFor = (home: string, employee: string): string => join(home, 'hub', 'decisions', `${employee}.json`);
-const read = (home: string, employee: string): Store => ({ version: 1, decisions: readJson<Partial<Store>>(fileFor(home, employee), {}).decisions ?? [] });
+const read = (home: string, employee: string): Store => ({ version: 1, decisions: readRecord<Partial<Store>>(fileFor(home, employee), {}).decisions ?? [] });
 const write = (home: string, employee: string, s: Store): void => { s.decisions = s.decisions.slice(-KEEP); writeJsonAtomic(fileFor(home, employee), s, 0o600); };
 
 /**

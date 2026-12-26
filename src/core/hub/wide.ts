@@ -1,5 +1,5 @@
 /**
- * A wider scope across workspaces (#254). Each workspace keeps only its own records, so when the chosen scope reaches
+ * A wider scope across workspaces. Each workspace keeps only its own records, so when the chosen scope reaches
  * past this workspace the terminal and the local web ask the hub for the rest: the person's own Inbox summaries that
  * their other workspaces sent (`onecrew hub report --to <hub>`), each placed in the scope tree by the hub from its
  * repository. Read only: an item from another workspace is answered in that workspace or on the phone.

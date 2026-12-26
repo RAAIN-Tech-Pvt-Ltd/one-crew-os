@@ -1,5 +1,5 @@
 /**
- * Personal rules (issue 221): instructions a person keeps outside every repository, such as "do not push today" or
+ * Personal rules: instructions a person keeps outside every repository, such as "do not push today" or
  * "use the work account for this client". Each rule names who receives it by agent (provider), account, repository and
  * session; a dimension left empty matches everything, values within a dimension are alternatives, and every dimension
  * set must match. A named rule set groups rules, has targets of its own and is switched on or off as one.
@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { findSecrets } from '../standards/secrets.ts';
 import { gitBranchCheck, type BranchCheck, type BranchEnd } from './branch-end.ts';
 
@@ -32,7 +32,7 @@ export const RULES_LIMIT = 4000;
 /** Where the rules are kept; a reader can watch its time to know they changed. */
 export const rulesFile = (home: string): string => join(home, 'rules.json');
 const fileOf = rulesFile;
-const read = (home: string): File_ => readJson<File_>(fileOf(home), { version: 1, rules: [], sets: [] });
+const read = (home: string): File_ => readRecord<File_>(fileOf(home), { version: 1, rules: [], sets: [] });
 const write = (home: string, f: File_): void => writeJsonAtomic(fileOf(home), f, 0o600);
 
 export const sessionKey = (repo: string, id: string): string => `${resolve(repo)}#${id}`;

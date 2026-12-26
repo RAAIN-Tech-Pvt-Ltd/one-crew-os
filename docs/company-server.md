@@ -9,11 +9,24 @@ chat. Code and coding agents stay on each person's computer. Plan about 30 minut
 
 | You need | Detail |
 | --- | --- |
-| a Linux server | 2 GB of free memory and 10 GB of free disk is a safe start (**assumption**: not measured with a large team). A server already busy with other programs can run out of memory |
+| a Linux server | [Why Linux](#why-a-linux-server). 2 GB of free memory and 10 GB of free disk is a safe start (**assumption**: not measured with a large team). A server already busy with other programs can run out of memory |
 | Docker with Compose | `docker compose version` prints a version |
 | a domain name | an address you can point at the server |
 | ports 80 and 443 | open to the internet, for the certificate and the site |
 | a GitHub account | the owner's, and permission to register an OAuth app |
+
+### Why a Linux server
+
+The server runs coding agents for several people. It keeps them apart with separate Linux accounts, so one person's agent
+cannot read another's sign-in or files. Windows needs a different way to do that, and it is not built.
+
+| Your company has | What to do |
+| --- | --- |
+| Windows computers for the staff | Nothing. Everyone opens the server in a browser, and onecrew itself runs on Windows |
+| A Windows server only | Run a small Linux virtual machine on it, or rent a small Linux server, and follow this guide there |
+| Docker Desktop on Windows | Not tried, so not supported |
+
+A server that runs on Windows itself is **planned**. It is built when a company needs it and cannot use Linux.
 
 ## Step 1: Point the address at the server
 
@@ -118,6 +131,35 @@ What every other page does, step by step: [Use the company server, page by page]
 
 Next: [bring your team in](onboard-your-team.md), then [use the server, page by page](company-server-pages.md).
 
+## Who can open your repositories
+
+Open **Settings**, **Access**, **GitHub**. It reads from GitHub which teams and people can open a repository, and
+what every member of the organization gets without being asked.
+
+For the company's own repository it also says what to close, such as a team that can change the company's records.
+**Close it** first says what changes for those people, then changes it on GitHub and reads it back. **Change** and **Give a team
+access** do the same for every repository. Only the company owner changes access; system administrators see it.
+
+In a terminal: `onecrew company repos access`.
+
+Who may open the documents, the Drive folders and the staff records: [Decide who can open what](access.md).
+
+## How long people stay signed in
+
+A person signs in with GitHub once, and again after a week without use or after 30 days. An owner or system
+administrator changes this under **Settings**, **General**, **People**:
+
+| Setting | Choices |
+| --- | --- |
+| Staying signed in to the server | a day without use, a week (as it starts), or 30 days |
+| Opening the server's terminal | signed in within the last hour, the last 12 hours (as it starts), or any sign-in |
+
+The terminal can run anything on the server, so it is stricter than the pages. When it asks, press **Confirm with
+GitHub**: you stay signed in and come back to the same page.
+
+Everyone sees where they are signed in under **Settings**, **General**, **Your sign-ins**, and can sign out everywhere
+else. Someone who leaves the company is signed out at once, whatever is chosen.
+
 ## Update it
 
 An owner or system administrator updates it from the web: **Settings**, **General**, **Version**. See [Updating](updating.md).
@@ -135,7 +177,9 @@ Your data is kept. People may have to sign in again.
 
 ## Back it up
 
-Everything the server keeps is in one Docker volume. This writes it to a file in the current folder:
+The records only this server has are backed up every day once an owner switches it on: [Backups](access.md#backups).
+
+Everything the server keeps, sign-ins too, is in one Docker volume. This writes it to a file in the current folder:
 
 ```
 docker compose stop onecrew

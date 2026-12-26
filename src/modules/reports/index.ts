@@ -14,8 +14,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { type Ctx, args, command, esc, git, out, readJson, repoRoot, table, today, UsageError, workDir } from '../_shared/kit.ts';
+import { type Ctx, args, command, esc, git, out, repoRoot, table, UsageError, workDir } from '../_shared/kit.ts';
 import { readLedger, verifyChain } from '../../core/evidence/ledger.ts';
+import { platformMissing } from '../../core/modules/platform-address.ts';
+import { readQueueFile } from '../../core/work/queue-file.ts';
 
 interface Commit {
   hash: string;
@@ -24,8 +26,13 @@ interface Commit {
   subject: string;
 }
 
+/** The day on this computer's clock, which is the one a person means; the UTC day is another one for some hours. */
+const localDay = (d = new Date()): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** The days as exact moments, so git's own idea of the time zone does not count. */
+const between = (since: string, until: string): string[] => [`--since=${new Date(`${since}T00:00:00`).toISOString()}`, `--until=${new Date(`${until}T23:59:59`).toISOString()}`];
 function commits(root: string, since: string, until: string): Commit[] {
-  const raw = git(root, ['log', `--since=${since}T00:00:00`, `--until=${until}T23:59:59`, '--no-merges', '--format=%h%x1f%ad%x1f%an%x1f%s', '--date=short'], { allowFail: true });
+  const raw = git(root, ['log', ...between(since, until), '--no-merges', '--format=%h%x1f%ad%x1f%an%x1f%s', '--date=short'], { allowFail: true });
   return raw.split('\n').filter(Boolean).map((l) => {
     const [hash, date, author, subject] = l.split('\x1f') as [string, string, string, string];
     return { hash, date, author, subject };
@@ -33,7 +40,7 @@ function commits(root: string, since: string, until: string): Commit[] {
 }
 
 function stats(root: string, since: string, until: string): { files: number; added: number; removed: number } {
-  const raw = git(root, ['log', `--since=${since}T00:00:00`, `--until=${until}T23:59:59`, '--no-merges', '--numstat', '--format='], { allowFail: true });
+  const raw = git(root, ['log', ...between(since, until), '--no-merges', '--numstat', '--format='], { allowFail: true });
   const files = new Set<string>();
   let added = 0;
   let removed = 0;
@@ -58,12 +65,12 @@ function build(root: string, o: { since: string; until: string; title: string; c
   const st = stats(root, o.since, o.until);
   const ledger = readLedger(root);
   const chain = verifyChain(ledger);
-  const inRange = ledger.filter((e) => e.at.slice(0, 10) >= o.since && e.at.slice(0, 10) <= o.until);
+  const inRange = ledger.filter((e) => localDay(new Date(e.at)) >= o.since && localDay(new Date(e.at)) <= o.until);
   const gates = inRange.filter((e) => e.kind === 'gates');
   const approvals = inRange.filter((e) => e.kind === 'approval');
   const reviews = inRange.filter((e) => e.kind === 'review');
-  const queue = readJson<{ items?: Record<string, { id: string; title: string; status: string; doneAt?: number; evidence?: { checks: string; summary: string } }> }>(join(root, workDir(root), 'queue.json'), {});
-  const done = Object.values(queue.items ?? {}).filter((i) => i.status === 'done' && i.doneAt && new Date(i.doneAt).toISOString().slice(0, 10) >= o.since && new Date(i.doneAt).toISOString().slice(0, 10) <= o.until);
+  const items = Object.values(readQueueFile(join(root, workDir(root), 'queue.json'))?.items ?? {});
+  const done = items.filter((i) => i.status === 'done' && i.doneAt && localDay(new Date(i.doneAt)) >= o.since && localDay(new Date(i.doneAt)) <= o.until);
   const groups = new Map<string, Commit[]>();
   for (const c of list) groups.set(kindOf(c.subject), [...(groups.get(kindOf(c.subject)) ?? []), c]);
   const passRate = gates.length ? Math.round((gates.filter((g) => g.ok).length / gates.length) * 100) : null;
@@ -109,8 +116,8 @@ export function activate(ctx: Ctx): void {
   command(ctx, 'build', 'build a client-ready HTML report from git, the evidence ledger and the work map', (argv) => {
     const p = args(argv, ['credit'], ['since', 'until', 'title', 'client', 'out']);
     const root = repoRoot();
-    const until = p.str('until') ?? today();
-    const since = p.str('since') ?? today(new Date(Date.now() - 30 * 86400_000));
+    const until = p.str('until') ?? localDay();
+    const since = p.str('since') ?? localDay(new Date(Date.now() - 30 * 86400_000));
     for (const d of [since, until]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new UsageError('build [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--title t] [--client name] [--out file.html] [--credit]');
     const title = p.str('title') ?? `${basename(root)}: delivery report`;
     const file = resolve(p.str('out') ?? `delivery-report-${since}-to-${until}.html`);
@@ -136,7 +143,7 @@ export function activate(ctx: Ctx): void {
     const p = args(argv, [], ['days']);
     const [html] = p.pos;
     if (!html || !existsSync(html)) throw new UsageError('share <file.html> [--days 1-30]');
-    if (!ctx.platform) throw new Error('share links need the onecrew platform: run onecrew login');
+    if (!ctx.platform) throw new Error(platformMissing('a share link', 'Send the file itself: onecrew reports pdf <file.html> makes a PDF of it'));
     const days = p.num('days') ?? 7;
     if (!Number.isInteger(days) || days < 1 || days > 30) throw new UsageError('--days 1..30');
     const r = await ctx.platform('POST', 'shares', { html: readFileSync(html, 'utf8'), days, title: basename(html) });
@@ -147,7 +154,7 @@ export function activate(ctx: Ctx): void {
   });
 
   command(ctx, 'shares', 'your live share links', async () => {
-    if (!ctx.platform) throw new Error('share links need the onecrew platform: run onecrew login');
+    if (!ctx.platform) throw new Error(platformMissing('a share link', 'Send the file itself: onecrew reports pdf <file.html> makes a PDF of it'));
     const r = await ctx.platform('GET', 'shares');
     if (r.status !== 200) throw new Error(`the platform answered ${r.status}`);
     const list = (r.json as { shares: { id: string; title: string; url: string; expiresAt: number }[] }).shares;
@@ -159,7 +166,7 @@ export function activate(ctx: Ctx): void {
     // Read the id as given: a link made before ids stopped starting with '-' would read as an option.
     const id = argv.length === 1 ? argv[0] : args(argv).pos[0];
     if (!id || !/^[A-Za-z0-9_-]{10,64}$/.test(id)) throw new UsageError('unshare <id>');
-    if (!ctx.platform) throw new Error('share links need the onecrew platform: run onecrew login');
+    if (!ctx.platform) throw new Error(platformMissing('a share link', 'Send the file itself: onecrew reports pdf <file.html> makes a PDF of it'));
     const r = await ctx.platform('DELETE', `shares/${id}`);
     if (r.status !== 200) throw new Error(r.status === 404 ? 'no such share link' : `the platform answered ${r.status}`);
     out(`Revoked ${id}.`);

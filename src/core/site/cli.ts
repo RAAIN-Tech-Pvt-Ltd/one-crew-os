@@ -1,3 +1,4 @@
+import { readNamed } from '../named-file.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { AI_HISTORY_FILE, aiTrend, aiVisits, leadReport, mergeAiHistory, readAiHistory, readSubmissions, type Bucket } from './attribution.ts';
@@ -54,20 +55,20 @@ export function siteCommand(args: string[], root: string, out: (t: string) => vo
     if (sub === 'leads') {
       const file = at(pos[0]);
       if (!file) { out(SITE_HELP); return 2; }
-      const r = leadReport(readSubmissions(readFileSync(file, 'utf8')), flag(args, 'origin'));
+      const r = leadReport(readSubmissions(readNamed(file)), flag(args, 'origin'));
       out(`${r.total} submissions: ${(Object.entries(r.buckets) as [Bucket, number][]).map(([b, n]) => `${b} ${n}`).join(', ')}`);
       for (const s of r.sources.slice(0, 20)) out(`  ${s.bucket.padEnd(9)} ${s.source.padEnd(28)} ${s.count}`);
       if (r.landing.length) { out('Landing pages:'); for (const l of r.landing.slice(0, 20)) out(`  ${l.page.padEnd(36)} ${l.count}`); }
       return 0;
     }
     if (sub === 'ai-visits') {
-      const files = pos.map((p) => at(p)!);
+      const files = pos.flatMap((p) => at(p) ?? []);
       const save = args.includes('--save'); const history = args.includes('--history');
       const span = Number(flag(args, 'days') ?? 7);
       if ((!files.length && !history) || (history && files.length) || !Number.isInteger(span) || span < 1) { out(SITE_HELP); return 2; }
       const file = at(flag(args, 'file')) ?? join(root, AI_HISTORY_FILE);
       if (history) return showTrend(readAiHistory(existsSync(file) ? readFileSync(file, 'utf8') : undefined), span, file, out);
-      const rows = aiVisits(files.map((f) => readFileSync(f, 'utf8')).join('\n'));
+      const rows = aiVisits(files.map(readNamed).join('\n'));
       if (!save) {
         if (!rows.length) { out('No AI crawler or AI-service visit in these logs.'); return 0; }
         for (const r of rows) out(`${r.day}  ${r.service.padEnd(24)} ${r.kind.padEnd(8)} ${r.path.padEnd(36)} ${r.count}`);

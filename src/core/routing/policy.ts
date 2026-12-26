@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Provider } from '../capacity/accounts.ts';
 import { findStandardsRoot } from '../standards/checks.ts';
 import { companyLayer, foldersUp } from '../standards/layers.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { isKind, phaseOf, TASK_KINDS, type TaskKind } from './kinds.ts';
 import { modelOn, parseRoute, showRoute, type Route } from './route.ts';
 import type { Effort, ModelEntry } from './router.ts';
@@ -55,7 +55,7 @@ export function presetPolicy(chosen: readonly { provider?: Provider; preset: str
 }
 
 const personalFile = (home: string): string => join(home, 'model-policy.json');
-export const personalPolicy = (home: string): Policy => readJson<Policy>(personalFile(home), {});
+export const personalPolicy = (home: string): Policy => readRecord<Policy>(personalFile(home), {});
 export const savePersonalPolicy = (home: string, policy: Policy): void => writeJsonAtomic(personalFile(home), policy);
 
 /** Reads one JSON policy source; a missing or unreadable file reads as absent. */

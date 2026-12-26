@@ -26,7 +26,7 @@ export function agentFields(o: { accounts: readonly AgentAccount[]; models?: Mod
 export interface Places { inbox?: boolean; repo?: string; folder?: string; apps?: string[]; always?: boolean; said?: string }
 export interface MySettings {
   words: { chat: string; agents: string; roles: Record<string, string> }; results: Record<string, Places>; assistants: { name: string; title: string }[];
-  places: { repos: string[]; folders: { value: string; label: string }[]; apps: { value: string; label: string }[] }; models: Models; reads: boolean;
+  places: { /** Why GitHub cannot be written to, when it cannot. */ github?: string; repos: string[]; folders: { value: string; label: string }[]; apps: { value: string; label: string }[] }; models: Models; reads: boolean;
 }
 /** Where a result goes. What is not connected is not offered, and the hint says where to connect it. */
 export function placeFields(s: MySettings | undefined, now?: Places, o: { inbox?: 'choice' | 'always' | 'no'; title?: string } = {}): FormField[] {

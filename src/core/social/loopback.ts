@@ -1,4 +1,5 @@
 /** The one request a platform's sign-in page sends back to this computer, taken by a listener that lives only for it. */
+import { requestAddress } from '../request-address.ts';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 
@@ -14,9 +15,9 @@ export function waitForReturn<T>(redirect: string, finish: (address: string) => 
   return new Promise((done, fail) => {
     let taken = false;
     const server = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', at.origin);
+      const url = requestAddress(req, at.origin);
       const answer = (status: number, title: string, text: string): void => { res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" }); res.end(page(title, esc(text))); };
-      if (req.method !== 'GET' || url.pathname !== at.pathname || !url.searchParams.has('state') || taken) { answer(404, 'Nothing here', 'This page is only for the return from a sign-in.'); return; }
+      if (!url || req.method !== 'GET' || url.pathname !== at.pathname || !url.searchParams.has('state') || taken) { answer(404, 'Nothing here', 'This page is only for the return from a sign-in.'); return; }
       taken = true;
       finish(url.href).then((r) => { answer(200, 'Connected', `${o.said(r)} You can close this page.`); stop(); done(r); }, (e: Error) => { answer(400, 'Not connected', e.message); stop(); fail(e); });
     });

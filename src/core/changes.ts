@@ -4,6 +4,7 @@
  * changed and the run left alone. Edits outside the declared scope, edits on top of the person's own uncommitted work,
  * and the person's uncommitted work that disappeared are all named. Git does the diffing.
  */
+import { writeNamed } from './named-file.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -208,7 +209,7 @@ export function changesCommand(args: string[], root: string, dataDir: string, ou
     if (!existsSync(file)) { out('No baseline. Run: onecrew changes start'); return 1; }
     const set = inspect(root, JSON.parse(readFileSync(file, 'utf8')) as Baseline);
     if (sub === 'show') { for (const l of args.includes('--json') ? [JSON.stringify({ ...set, patch: undefined }, null, 2)] : renderChanges(set)) out(l); return 0; }
-    if (sub === 'save' && args[1]) { writeFileSync(args[1], `${JSON.stringify(set, null, 2)}\n`); out(`Saved ${set.totals.files} file(s) and the patch to ${args[1]}.`); return 0; }
+    if (sub === 'save' && args[1]) { writeNamed(args[1], `${JSON.stringify(set, null, 2)}\n`); out(`Saved ${set.totals.files} file(s) and the patch to ${args[1]}.`); return 0; }
     out(CHANGES_HELP);
     return 2;
   } catch (err) { out((err as Error).message); return 1; }

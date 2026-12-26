@@ -37,6 +37,7 @@ export const PLACES: readonly Place[] = [
   ] },
   { id: 'work', title: 'Work', about: 'What to do next, and what runs by itself', parts: [
     { id: 'tasks', title: 'Tasks', path: '/work', screen: '+work', section: 'work list', also: ['resume'], words: 'work map items claim board next handoff' },
+    { id: 'documents', title: 'Documents', path: '/documents', screen: '+work', section: 'company documents list', words: 'files folders policies handbook knowledge open edit' },
     { id: 'jobs', title: 'Scheduled jobs', path: '/jobs', screen: '+work', section: 'schedule list', also: ['schedule template list'], words: 'automations schedule templates' },
     { id: 'runs', title: 'Runs', path: '/agent-runs', screen: '+work', section: 'runs', also: ['schedule history 20', 'usage report --by task,account --only-task schedule:*'], words: 'agent runs history usage' },
   ] },
@@ -60,6 +61,7 @@ export const PLACES: readonly Place[] = [
   ] },
   { id: 'settings', title: 'Settings', about: 'Connections, models and how this workspace behaves', parts: [
     { id: 'general', title: 'General', path: '/settings', screen: '+settings', section: 'config list', words: 'config preferences workspace' },
+    { id: 'access', title: 'Access', path: '/access', screen: '+settings', section: 'company access show', words: 'permissions who can open rules drive staff records backups leaving offboarding' },
     { id: 'connections', title: 'Connections', path: '/connections', screen: '+settings', section: 'account', also: ['company connector list', 'chat instructions'], words: 'github slack google drive integrations accounts' },
     { id: 'models', title: 'Models', path: '/models', screen: '+settings', section: 'models', words: 'routing presets providers' },
     { id: 'server', title: 'Server', path: '/server', screen: '+settings', section: 'host status', words: 'company server host self-hosted connect' },

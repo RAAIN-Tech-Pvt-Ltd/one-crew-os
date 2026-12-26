@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { BEGIN, INVENTORY, POINTER_FILES, RULE_FILE, stripBlock } from './discovery.ts';
 import { gitConfig, isOwnEntry, sha, type HookEntry, type LockFile } from './install.ts';
 import { LOCK_FILE, loadOptions, PACKS, saveOptions } from './options.ts';
@@ -41,7 +41,7 @@ function inside(root: string, path: string): string {
 const read = (file: string): string | null => (existsSync(file) ? readFileSync(file, 'utf8') : null);
 
 export function planUninstall(root: string, o: UninstallOptions = {}): UninstallStep[] {
-  const lock = readJson<LockFile | null>(join(root, LOCK_FILE), null);
+  const lock = readRecord<LockFile | null>(join(root, LOCK_FILE), null);
   if (!lock) throw new Error('the standards kit is not installed here');
   const kept = new Set(o.keep ?? []);
   const step = (id: string, title: string): UninstallStep => ({ id, title, remove: [], backup: [], keep: [], edit: [], status: 'planned' });
@@ -128,7 +128,7 @@ function edit(root: string, path: string, lock: LockFile): void {
 /** Runs the plan one part at a time, telling `told` how each ended. A part that fails stops the run. */
 export function uninstallStandards(root: string, o: UninstallOptions = {}, told: (step: UninstallStep) => void = () => undefined): { steps: UninstallStep[]; backup?: string } {
   const steps = planUninstall(root, o);
-  const lock = readJson<LockFile | null>(join(root, LOCK_FILE), null)!;
+  const lock = readRecord<LockFile | null>(join(root, LOCK_FILE), null)!;
   const options = loadOptions(root);
   const stamp = join(BACKUP, (o.now ?? new Date()).toISOString().replace(/[:.]/g, '-'));
   for (const step of steps) {

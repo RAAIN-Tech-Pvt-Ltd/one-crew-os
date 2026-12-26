@@ -1,4 +1,4 @@
-// Automations in the run list and the overview (#136): marked with their job, grouped by where they stand, and drawn
+// Automations in the run list and the overview: marked with their job, grouped by where they stand, and drawn
 // in the deck's Agents overview.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { control } from '../src/core/runs/lifecycle.ts';
 import { RunStore } from '../src/core/runs/store.ts';
-import { automationSummary, automationsView, type JobLine } from '../src/core/schedule/overview.ts';
+import { automationSummary, overview, type JobLine } from '../src/core/schedule/overview.ts';
 import { recorded } from '../src/core/schedule/run-record.ts';
 import { stateDir, type RunDeps } from '../src/core/schedule/run.ts';
 import { overviewRows } from '../src/core/agentpane/overview.ts';
@@ -42,7 +42,7 @@ test('an automation step is a run marked with its job, ending as the step answer
 });
 
 test('the overview groups automations by where they stand, with the next run and the platform cap', () => {
-  const line = (id: string, state: JobLine['state'], status: string): JobLine => ({ id, kind: 'agent', what: '', where: 'this computer', delivers: '', state, status, next: '12-13 02:00', paused: false });
+  const line = (id: string, state: JobLine['state'], status: string): JobLine => ({ id, kind: 'agent', what: '', where: 'this computer', delivers: '', state, status, next: '12-13 02:00', at: 'daily 02:00', paused: false });
   const text = automationSummary({ jobs: [line('a', 'running', 'working now'), line('b', 'waiting', 'waiting for a limit to reset, continues 12-12 19:35 UTC'), line('c', 'failed', 'failed 2 h ago'), line('e', 'new', 'has not run yet')], platform: { used: 2, cap: 3 } }).map((r) => r.text).join('\n');
   assert.match(text, /running: 1\n\s+a\b.*working now/);
   assert.match(text, /waiting for a reset: 1\n\s+b\b.*continues 12-12 19:35 UTC/);
@@ -82,20 +82,19 @@ test('the deck\'s Agents overview draws running, waiting and finished automation
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('the web status page reads the same automation rows the deck draws, and none outside a repository', async () => {
+test('the deck draws every automation of the repository', async () => {
   const root = mkdtempSync(join(tmpdir(), 'oc-autoweb-'));
   const store = new AgentOpsStore(mkdtempSync(join(tmpdir(), 'oc-autoweb-ops-')));
   try {
     const now = Date.UTC(2026, 11, 12, 12, 0);
-    assert.deepEqual(automationsView(root, now, store.home), { rows: [] }, 'not a repository yet');
     execFileSync('git', ['init', '-q'], { cwd: root });
     mkdirSync(join(root, '.onecrew'), { recursive: true });
     writeFileSync(join(root, '.onecrew', 'schedule.json'), JSON.stringify({ version: 1, jobs: [{ id: 'nightly-fix', check: 'agent', at: 'daily 02:00', agent: 'claude', prompt: 'x', budgetUsd: 0 }] }));
     const state = stateDir(root, store.home);
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, 'waiting.json'), JSON.stringify({ 'nightly-fix': { dir: root, branch: 'b', until: now + 60_000, attempts: 1, running: true } }));
-    const web = automationsView(join(root, '.onecrew'), now, store.home).rows.map((r) => r.text);
-    assert.ok(web.some((t) => /nightly-fix.*working now/.test(t)), 'a folder inside the repository reads the repository\'s automations');
+    const web = automationSummary(overview(root, store.home, now)).map((r) => r.text);
+    assert.ok(web.some((t) => /nightly-fix.*working now/.test(t)), 'the automation that works now is listed');
     const deck = (await overviewRows(root, [], [], now, store, new PaneStore(root, store.home))).map((r) => r.text);
     for (const line of web) assert.ok(deck.includes(line), `the deck draws "${line}" too`);
   } finally { rmSync(root, { recursive: true, force: true }); }

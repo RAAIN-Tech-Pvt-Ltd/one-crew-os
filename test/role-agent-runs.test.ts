@@ -1,4 +1,4 @@
-// A role that reads through an agent runs by itself (issues 165 and 243): its evidence is fetched and quoted, the agent
+// A role that reads through an agent runs by itself: its evidence is fetched and quoted, the agent
 // can only read, its answer is checked like any role's, and the month's budget holds.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

@@ -1,6 +1,5 @@
 // The local web is localhost-only and token-gated: a person who is not invited reads nothing.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { after, test } from 'node:test';
@@ -41,11 +40,8 @@ test('the local web signs in by token, serves only its own endpoints, and stops'
   for (const none of ['/login', '/login?token=']) assert.equal((await drain(fetch(base + none, { redirect: 'manual' }))).status, 403, `${none} signs nobody in after the token was used`);
 
   // with the session: the shell and the data answer
-  const page = await fetch(base + '/', { headers: { cookie } });
-  assert.equal(page.status, 200);
-  const text = await page.text(), once = /<script nonce="([\w-]+)">/.exec(text)![1]!;
-  assert.match(text, /OneCrew OS/);
-  assert.ok(page.headers.get('content-security-policy')!.includes(`script-src 'nonce-${once}'`), 'only the page\'s own script runs');
+  const page = await fetch(base + '/', { headers: { cookie }, redirect: 'manual' });
+  assert.deepEqual([page.status, page.headers.get('location')], [302, '/app/inbox']);
   assert.deepEqual([page.headers.get('x-content-type-options'), page.headers.get('referrer-policy')], ['nosniff', 'same-origin']);
   const view = await fetch(base + '/api/status', { headers: { cookie } });
   assert.equal(view.status, 200);
@@ -193,20 +189,9 @@ test('a write needs the session, the Origin, the CSRF token, JSON and an idempot
 
     assert.equal((await post('stop', { ...good, 'idempotency-key': 'key-0003-cccc' })).status, 409, 'a sensitive action needs confirm');
     assert.equal((await post('stop', { ...good, 'idempotency-key': 'key-0004-dddd' }, { confirm: true })).status, 200);
-    assert.equal((await post('boom', { ...good, 'idempotency-key': 'key-0005-eeee' })).status, 500);
+    assert.equal((await post('boom', { ...good, 'idempotency-key': 'key-0005-eeee' })).status, 400);
     assert.deepEqual(audit.map((e) => `${e.action}:${e.outcome}`), ['ping:ok', 'ping:ok', 'stop:unconfirmed', 'stop:ok', 'boom:error']);
   } finally { await host.stop(); }
-});
-
-test('the page escapes values it shows', () => {
-  // the shell builds HTML from workspace data; every interpolated value must pass through esc()
-  const src = readFileSync(new URL('../src/web/server.ts', import.meta.url), 'utf8');
-  const script = src.slice(src.indexOf('<script nonce='), src.indexOf('</script>'));
-  assert.match(script, /const esc = /);
-  const raw = script.match(/\b(?:c|e|p|j|s)\.(?:command|description|state|name|project|root|stop|id|at|control)\b/g) ?? [];
-  const unescaped = script.split('\n').flatMap((line) => (line.match(/'\s*\+\s*\(?(?:c|e|p|j|s)\.(?!last\b)\w+(?!\w|\s*(?:===|\?))/g) ?? []).filter((m) => !/esc\(/.test(m)));
-  assert.ok(raw.length > 5, 'the shell reads the fields it shows');
-  assert.deepEqual(unescaped, [], 'no field is concatenated into HTML without esc()');
 });
 
 test('the tab icon is served', async () => {

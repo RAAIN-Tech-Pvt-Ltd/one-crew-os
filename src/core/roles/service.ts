@@ -1,5 +1,5 @@
 /**
- * The role service both windows call: the `role` and `inbox` commands in the terminal and the web pages (ADR 0009).
+ * The role service both windows call: the `role` and `inbox` commands in the terminal and the web pages.
  * Every read and write a page offers is a function here, so the two cannot drift apart.
  */
 import { saveScript } from '../qa/script.ts';
@@ -7,16 +7,18 @@ import { startRework } from '../qa/start.ts';
 import { send } from '../delivery/send.ts';
 import { dataHome } from '../paths.ts';
 import { BUILT_IN } from './builtin.ts';
-import { documentText, writeRepoDoc } from './documents.ts';
-import { DEFAULT_MAPPING, fileIssue, ghApi, issueBody, type GitHubApi } from './github.ts';
+import { ghApi, type GitHubApi } from './github.ts';
+import { draftOf, findingOf, isDraft, make, OUTPUT_OF, promise, settled, type Draft, type Hands } from './make.ts';
 import { behindNote, LOCAL_SOURCES, loadPacks, OUTPUTS, readSettings, writeSettings, SOURCES, unconnected, type Loaded, type RoleSettings } from './pack.ts';
-import { approve, inbox, ISSUE_TYPES, limitsView, markRead, reject, RoleStore, sendBack, type Answerer, type Deliver, type Finding, type IssueType, type Item, type RunLog } from './store.ts';
+import { approve, inbox, limitsView, markRead, reject, RoleStore, sendBack, type Answerer, type Finding, type Item, type RunLog } from './store.ts';
 import { authorities } from '../company/decisions.ts';
 import { AUDITOR, employees, hasRegistry, deciding } from '../company/people.ts';
+import { signedInEmployee } from '../company/github-org.ts';
 import { words } from '../company/preferences.ts';
 import { withhold } from '../knowledge/index.ts';
 import { proveActor } from '../company/signin-rule.ts';
 import { answerMessage, messageLines } from '../messages/messages.ts';
+import { companyHands } from '../results/places.ts';
 import { ACTION, approvePost, askForChange, preview as postPreview, rejectPost, type Desk } from '../social/approval.ts';
 import { SocialStore } from '../social/store.ts';
 import { setupOf, UNBUILT, type Setup } from './ready.ts';
@@ -47,7 +49,7 @@ export interface RoleRow {
   setup?: Setup;
   /** The company's own words for it, and what it works with, where it runs through an agent. */
   custom?: Custom;
-  /** A team's copy whose built-in is newer, said in words (issue 280). */
+  /** A team's copy whose built-in is newer, said in words. */
   behind?: string;
 }
 
@@ -61,7 +63,7 @@ export function roleRows(w: Where): { roles: RoleRow[]; refused: Loaded['refused
       return { name: p.name, title: p.title, description: p.description, origin: p.origin, runner: p.runner === 'agent' ? 'agent' : 'reader', cadence: p.cadence ?? 'on demand', events: p.events, state: needs.length ? 'needs' : settings.enabled.includes(p.name) ? 'on' : 'off', needs, ...(p.runner === 'agent' ? { custom: { ...(settings.instructions?.[p.name] ? { instructions: settings.instructions[p.name] } : {}), ...settings.agents?.[p.name] } } : {}), ...(behind ? { behind } : {}), ...(setup.connect.length || setup.unbuilt.length || setup.ask.length ? { setup } : {}) };
     }),
     refused: loaded.refused,
-    // The limits in force for every role, and the ones the company changed (issue 284).
+    // The limits in force for every role, and the ones the company changed.
     limits: limitsView(settings),
   };
 }
@@ -172,39 +174,50 @@ export function placeRole(w: Where, name: string, runner: string): string {
   return `${name} runs ${runner === 'here' ? 'on this computer' : `on the runner ${runner}`}${settings.enabled.includes(name) ? '' : ' once it is on'}.${sync.added.length ? ` Schedule: scheduled ${sync.added.join(', ')}.` : ''} Bring its findings here with onecrew role import <file> from onecrew role export on the runner.`;
 }
 
-/** What approving would write, line by line, without writing it. */
+/** What approving does, in one line, then what is written, without writing it. */
 export function preview(settings: RoleSettings, f: Finding | undefined): string[] {
-  if (!f?.proposal) return [];
-  if (f.proposal.output === 'qa-script') return [`would write ${f.proposal.sections?.file} in this repository`, '', f.proposal.sections?.text ?? ''];
-  if (f.proposal.output === 'agent-rework') return [`would let an agent change the branch of pull request #${f.proposal.sections?.pull} and test it again`, '', f.proposal.sections?.text ?? ''];
-  if (f.proposal.output === 'repo-doc') return [f.output ? `would update the document in ${f.output.ref}` : `would open a draft pull request in ${f.proposal.repo}: ${f.proposal.title}`, '', documentText(f)];
-  if (f.proposal.output !== 'github-issue') return [`would send to ${f.proposal.output}: ${f.proposal.title}`];
-  const map = (f.proposal.repo && settings.issues?.[f.proposal.repo]) || DEFAULT_MAPPING;
-  return [f.output ? `would comment on ${f.output.ref}` : `would file ${f.proposal.type ? `${/^[aeiou]/.test(f.proposal.type) ? 'an' : 'a'} ${f.proposal.type} ` : ''}in ${f.proposal.repo}: ${f.proposal.title}`, ...(f.output ? [] : ['', issueBody(f, map)])];
+  const p = f?.proposal;
+  if (!p) return [];
+  if (p.output === 'qa-script') return [`Writes ${p.sections?.file} in this repository`, '', p.sections?.text ?? ''];
+  if (p.output === 'agent-rework') return [`Lets an agent change the branch of pull request #${p.sections?.pull} and tests it again`, '', p.sections?.text ?? ''];
+  const d = draftOf({ title: f.title } as Item, f, settings);
+  return [promise(d, f), '', d.text];
 }
 
-/** Where an approved proposal goes: a GitHub issue, or a document in a repository as a draft pull request. */
-export function deliverer(w: Where, api: GitHubApi = ghApi): Deliver {
-  return async (x) => {
-    const settings = readSettings(w.root);
-    const out = x.proposal?.output;
-    if (out === 'qa-script') { const { file = '', text = '' } = x.proposal!.sections ?? {}; saveScript(w.root, file, text); return { ref: file, note: `wrote ${file}` }; }
-    if (out === 'agent-rework') { const n = Number(x.proposal!.sections?.pull); return { ref: `#${n}`, note: await startRework(w.root, n, w.home ? { home: w.home } : {}) }; }
-    if (out === 'drive-doc') throw new Error('assistants cannot write documents to Google Drive yet, so the finding stays in the Inbox');
-    if (out !== 'github-issue' && out !== 'repo-doc') throw new Error(`the ${out} output is not built yet; the finding stays in the Inbox`);
-    if (!settings.connections.includes(out)) throw new Error(`${out} is not connected here: onecrew role connect ${out}`);
-    if (out === 'github-issue') return fileIssue(api, x, (x.proposal!.repo && settings.issues?.[x.proposal!.repo]) || DEFAULT_MAPPING);
-    const folder = packsAt(w).packs.find((p) => p.name === x.role)?.folders['repo-doc'];
-    if (!folder) throw new Error(`the ${x.role} role names no folder for repo-doc; its pack sets folders: repo-doc`);
-    return writeRepoDoc(api, x, folder);
-  };
+/** What a person asks to be made, and through whom: `api` for GitHub, `me` for the Drive folders and chat apps of an employee. */
+export interface MakeOptions { change?: Partial<Record<keyof Draft, unknown>>; api?: GitHubApi; me?: string; hands?: Partial<Hands>; /** Whether this person may write to a repository; it throws when not. */ mayWrite?: (repo: string) => void }
+
+function handsOf(w: Where, o: MakeOptions): Hands {
+  const api = o.api ?? ghApi, home = w.home ?? dataHome();
+  const who = (): string | undefined => { if (o.me) return o.me; if (!hasRegistry(w.root)) return undefined; try { return signedInEmployee(w.root, api).employee.id; } catch { return undefined; } };
+  const theirs = (): Pick<Hands, 'drive' | 'chat'> => companyHands({ root: w.root, home, who: who() });
+  return { api, drive: (...a) => theirs().drive(...a), chat: (...a) => theirs().chat(...a), ...o.hands };
+}
+
+/** Approving one item: a test script and an agent's rework go their own way, everything else is made as the draft says. */
+async function carryOut(w: Where, it: Item, who: Answerer | undefined, now: number | undefined, o: MakeOptions): Promise<Item> {
+  const st = storeAt(w), settings = readSettings(w.root), f = st.findings().find((x) => x.id === it.findingId), out = f?.proposal?.output;
+  if (f && (out === 'qa-script' || out === 'agent-rework') && !o.change?.to) return approve(st, it.id, async (x) => {
+    const { file = '', text = '', pull } = x.proposal!.sections ?? {};
+    if (out === 'qa-script') { saveScript(w.root, file, text); return { ref: file, note: `Wrote ${file}` }; }
+    return { ref: `#${pull}`, note: await startRework(w.root, Number(pull), w.home ? { home: w.home } : {}) };
+  }, now, who);
+  if (!isDraft(out) && !o.change?.to) return approve(st, it.id, () => { throw new Error('it proposes nothing to make'); }, now, who);
+  const d = settled(draftOf(it, f, settings), o.change ?? {});
+  if (d.repo && (d.to === 'issue' || d.to === 'document')) o.mayWrite?.(d.repo);
+  const folder = packsAt(w).packs.find((p) => p.name === it.role)?.folders['repo-doc'];
+  return approve(st, it.id, (x) => make(d, x, handsOf(w, o), { settings, ...(folder ? { folder } : {}) }), now, who, { output: OUTPUT_OF[d.to], of: findingOf });
 }
 
 export interface InboxEntry extends Item {
   finding?: Pick<Finding, 'id' | 'detail' | 'evidence' | 'confidence' | 'seen' | 'status'>;
-  /** The issue that is proposed; its kind and title can be changed before it is filed. */
-  issue?: { type?: string; title: string };
-  /** What approving would write; empty when there is nothing to approve. */
+  /** What can be made of it, as its assistant proposed it or with what the item says; every part can be changed first. */
+  draft?: Draft;
+  /** Its assistant proposed that draft. */
+  proposed?: boolean;
+  /** The issue or document made of it before, which gets a comment or an update instead of a second one. */
+  again?: string;
+  /** What approving does and writes; empty when there is nothing to approve. */
   wouldWrite: string[];
   /** The authority profiles that answer it, when its role has owners. */
   owners?: string[];
@@ -224,7 +237,7 @@ export function inboxEntries(w: Where, all = false, role?: string): InboxEntry[]
     const f = findings.find((x) => x.id === it.findingId);
     // A post is answered by whoever may speak for the company, whichever role's item it is.
     const own = it.to ? undefined : it.post ? (hasRegistry(w.root) ? table[ACTION] : undefined) : table[`role-${it.role}`];
-    return { ...it, ...(own ? { owners: own } : {}), ...(f ? { finding: { id: f.id, detail: f.detail, evidence: f.evidence, confidence: f.confidence, seen: f.seen, status: f.status }, ...(f.proposal?.output === 'github-issue' && !f.output ? { issue: { ...(f.proposal.type ? { type: f.proposal.type } : {}), title: f.proposal.title } } : {}) } : {}), wouldWrite: it.post ? postLines(it.post) : it.message ? messageLines(w, it.message) : it.kind === 'review' ? preview(settings, f) : [] };
+    return { ...it, ...(own ? { owners: own } : {}), ...(f ? { finding: { id: f.id, detail: f.detail, evidence: f.evidence, confidence: f.confidence, seen: f.seen, status: f.status }, ...(f.output && isDraft(f.output.kind) ? { again: f.output.ref } : {}) } : {}), ...(it.post || it.message || it.to ? {} : { draft: draftOf(it, f, settings), ...(it.kind === 'review' && isDraft(f?.proposal?.output) ? { proposed: true } : {}) }), wouldWrite: it.post ? postLines(it.post) : it.message ? messageLines(w, it.message) : it.kind === 'review' ? preview(settings, f) : [] };
   });
   } finally { posts?.close(); }
 }
@@ -240,9 +253,8 @@ export function roleSpend(w: Where, now = Date.now()): RoleSpend[] { return spen
 /** The role runs, newest first. */
 export function roleRuns(w: Where, most = 100): RunLog[] { return storeAt(w).runs().slice(-most).reverse(); }
 
-export type InboxAnswer = 'approve' | 'reject' | 'return' | 'done' | 'ignore';
+export type InboxAnswer = 'approve' | 'reject' | 'return' | 'done';
 
-/** One answer to one Inbox item: the same call the `inbox` command makes. */
 /** Who says they are answering: an employee id, and the authority profile they state when there is no registry. */
 export interface Answering { id: string; authority?: string }
 
@@ -250,14 +262,14 @@ export interface Answering { id: string; authority?: string }
 export const ownersOf = (root: string, role: string): string[] | undefined => authorities(root).table[`role-${role}`];
 
 /**
- * Who answers an item (ADR 0014). A note to a role is the role's to read. A person's item from a role that has owners is
+ * Who answers an item. A note to a role is the role's to read. A person's item from a role that has owners is
  * answered only by someone with one of the owner profiles: with an employee registry the profile comes from the registry,
  * never from what the caller states, and without one the stated profile is what is checked, as for company decisions.
  * A role with no owners takes any person's answer, and records who when they say.
  */
 export function answerer(root: string, it: Item, who?: Answering): Answerer | undefined {
   if (it.to) return undefined;
-  // An auditor reads the Inbox's record and never answers it (ADR 0013), whatever the role's owners.
+  // An auditor reads the Inbox's record and never answers it, whatever the role's owners.
   const listed = who?.id && hasRegistry(root) ? employees(root).find((e) => e.id === who.id) : undefined;
   if ((listed ? listed.authority : who?.authority) === AUDITOR) throw new Error(`refused: ${who!.id} is an auditor; an auditor reads the Inbox and never answers it`);
   const needs = ownersOf(root, it.role);
@@ -269,11 +281,9 @@ export function answerer(root: string, it: Item, who?: Answering): Answerer | un
 }
 
 /** The reason kept when a person ignores an item without giving one. */
-export const IGNORED = 'ignored: nothing to do about it now';
 
-export async function answerItem(w: Where, id: string, answer: InboxAnswer, o: { reason?: string; api?: GitHubApi; now?: number; as?: Answering; via?: string; /** What a person changed in the proposed issue before it is filed. */ issue?: { type?: string; title?: string } } = {}): Promise<Item> {
-  // Ignoring needs no reason: it is a rejection that says so, and the matter comes back only if it gets worse.
-  if (answer === 'ignore') return answerItem(w, id, 'reject', { ...o, reason: o.reason?.trim() || IGNORED });
+/** One answer to one Inbox item: the same call the `inbox` command and the pages make. */
+export async function answerItem(w: Where, id: string, answer: InboxAnswer, o: { reason?: string; now?: number; as?: Answering; via?: string } & MakeOptions = {}): Promise<Item> {
   const st = storeAt(w);
   const it = st.items().find((i) => i.id === id);
   if (!it) throw new Error(`no Inbox item ${id}`);
@@ -286,23 +296,13 @@ export async function answerItem(w: Where, id: string, answer: InboxAnswer, o: {
     return done;
   }
   if (answer === 'done') return markRead(st, id, o.now, who);
-  if (answer === 'approve' && o.issue && it.findingId) reword(st, it.findingId, o.issue);
-  const done = answer === 'approve' ? await approve(st, id, deliverer(w, o.api), o.now, who) : answer === 'reject' ? reject(st, id, o.reason ?? '', o.now, who) : sendBack(st, id, o.reason ?? '', o.now, who);
+  const done = answer === 'approve' ? await carryOut(w, it, who, o.now, o) : answer === 'reject' ? reject(st, id, o.reason ?? '', o.now, who) : sendBack(st, id, o.reason ?? '', o.now, who);
   if (!it.to) tellDecided(w, done, answer, who, o.now);
   return done;
 }
 
-/** Changes the kind and the title of a proposed issue; everything else in it is what was found. */
-function reword(st: RoleStore, findingId: string, issue: { type?: string; title?: string }): void {
-  const s = st.load(), f = s.findings.find((x) => x.id === findingId), title = issue.title?.replace(/\s+/g, ' ').trim();
-  if (!f?.proposal || f.proposal.output !== 'github-issue' || f.output) return;
-  if (issue.type !== undefined && !(ISSUE_TYPES as readonly string[]).includes(issue.type)) throw new Error(`an issue is one of: ${ISSUE_TYPES.join(', ')}`);
-  f.proposal = { ...f.proposal, ...(issue.type ? { type: issue.type as IssueType } : {}), ...(title ? { title: title.slice(0, 200) } : {}) };
-  st.save(s);
-}
-
 /** An answer to a post's item. Reading it is no answer: a post is approved, changed or rejected. */
-function answerPost(w: Where, it: Item, answer: Exclude<InboxAnswer, 'ignore'>, o: { reason?: string; api?: GitHubApi; now?: number; as?: Answering; via?: string }): Item {
+function answerPost(w: Where, it: Item, answer: InboxAnswer, o: { reason?: string; api?: GitHubApi; now?: number; as?: Answering; via?: string }): Item {
   if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${it.id} is already ${it.status}`);
   if (answer === 'done') throw new Error(`${it.id} asks for an approval: approve it, send it back with what to change, or reject it`);
   const store = new SocialStore(w.root, w.home);
@@ -322,7 +322,7 @@ const mayBe = (it: Item): Answerer | undefined => (it.by ? { by: it.by, ...(it.a
 const DECIDED = { approve: 'approved', reject: 'rejected', return: 'sent back' } as const;
 
 /**
- * Tells the delivery rules that a person decided an Inbox item (issue 279): its id, title, the answer and who answered,
+ * Tells the delivery rules that a person decided an Inbox item: its id, title, the answer and who answered,
  * as the owner check recorded them. Never the reason, the detail or the evidence; the Inbox stays the record.
  */
 function tellDecided(w: Where, it: Item, answer: keyof typeof DECIDED, who: Answerer | undefined, now = Date.now()): void {

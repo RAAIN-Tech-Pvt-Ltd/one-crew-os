@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, join, resolve } from 'node:path';
 import { bizLayout, kebab, scaffoldProduct } from '../business/docs.ts';
 import { dataHome, normalizeRoot } from '../paths.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { currentPerson, ownHome } from '../tenancy.ts';
 import type { Person } from '../tenancy.ts';
 import { COMPANION_SUFFIXES, relocatePath } from '../workspace.ts';
@@ -126,12 +126,12 @@ interface Store { companies: CompanyRecord[] }
 const storePath = (home: string): string => join(home, 'companies.json');
 
 export function loadCompany(owner: string, home: string = dataHome()): CompanyRecord | null {
-  return readJson<Store>(storePath(home), { companies: [] }).companies.find((c) => c.owner.toLowerCase() === owner.toLowerCase()) ?? null;
+  return readRecord<Store>(storePath(home), { companies: [] }).companies.find((c) => c.owner.toLowerCase() === owner.toLowerCase()) ?? null;
 }
 
 export function saveCompany(rec: CompanyRecord, home: string = dataHome(), who: Person | null = currentPerson()): void {
   ownHome(home, who);
-  const store = readJson<Store>(storePath(home), { companies: [] });
+  const store = readRecord<Store>(storePath(home), { companies: [] });
   store.companies = [...store.companies.filter((c) => c.owner.toLowerCase() !== rec.owner.toLowerCase()), rec];
   writeJsonAtomic(storePath(home), store);
 }
@@ -283,7 +283,7 @@ export function executeRename(plan: RenamePlan, o: { run?: Run; home?: string; c
 
 /** A company whose OS sat at `from` follows it to `to`, with or without a record being handed in. */
 function relocateCompany(from: string, to: string, home: string): void {
-  const store = readJson<Store>(storePath(home), { companies: [] });
+  const store = readRecord<Store>(storePath(home), { companies: [] });
   let changed = false;
   for (const c of store.companies) {
     if (c.os && normalizeRoot(c.os) === normalizeRoot(from)) { c.os = resolve(to); c.renamed.push({ from: resolve(from), to: resolve(to), at: new Date().toISOString() }); changed = true; }

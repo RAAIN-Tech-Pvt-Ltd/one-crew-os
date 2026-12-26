@@ -1,6 +1,6 @@
 // The work pages: Projects (start, stop, logs), Work map (claim, note, done) and Coding agents (sessions, approvals, rules).
 import { useEffect, useState } from 'react';
-import { Bot, ChevronRight, Copy, FolderGit2, KanbanSquare, MessageSquare, Play, RotateCw, ScrollText, ShieldQuestion, Square, SquareCode, StickyNote, Check } from 'lucide-react';
+import { Bot, ChevronRight, Copy, ExternalLink, FileDiff, FolderGit2, KanbanSquare, MessageSquare, Play, RotateCw, ScrollText, ShieldQuestion, Square, SquareCode, StickyNote, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { act, get, useApi, when, can } from '../api.ts';
 import { cn } from '../lib/utils.ts';
@@ -13,6 +13,7 @@ import { Input, Textarea } from '../components/ui/input.tsx';
 import { Switch, Table, TBody, TD, TH, THead, TR } from '../components/ui/misc.tsx';
 import { FormAction } from '../components/forms.tsx';
 import { Listed } from '../components/list.tsx';
+import { Diff } from '../components/Diff.tsx';
 import { StartSession } from './Session.tsx';
 import { Confirm } from '../components/Confirm.tsx';
 import { usePanel } from '../components/SidePanel.tsx';
@@ -29,7 +30,7 @@ export { Lazy };
 // Projects ----------------------------------------------------------------------------------------------------------
 
 interface Project { name: string; dir: string }
-interface Entry { name: string; state: string; exitCode?: number; startedAt?: string }
+interface Entry { name: string; state: string; exitCode?: number; startedAt?: string; /** The first address it printed. */ address?: string }
 
 export function ProjectsPage() {
   const data = useApi<{ projects: Project[]; entries: Entry[] }>('status');
@@ -56,6 +57,7 @@ export function ProjectsPage() {
                   <TD className="hidden text-muted-foreground sm:table-cell">{e?.startedAt ? when(e.startedAt) : '—'}</TD>
                   <TD><div className="flex flex-wrap justify-end gap-1.5">
                     {state === 'running' ? <>
+                      {e?.address ? <Button size="sm" asChild><a href={e.address} target="_blank" rel="noreferrer" aria-label={`Open ${p.name} in a new tab`}><ExternalLink />Open</a></Button> : null}
                       <Button size="sm" variant="outline" onClick={() => setAsk({ p: p.name, what: 'restart' })}><RotateCw />Restart</Button>
                       <Button size="sm" variant="outline" onClick={() => setAsk({ p: p.name, what: 'stop' })}><Square />Stop</Button>
                     </> : <Button size="sm" onClick={() => void perform(() => act('start', { project: p.name }), data.reload)}><Play />Start</Button>}
@@ -117,10 +119,10 @@ export function WorkPage() {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
-      <PageHeader icon={KanbanSquare} title="Tasks" description="Open work, who holds each item, and what to pick up next." actions={data.data?.closed ? null : <AddWork label="Add work" variant="default" onDone={data.reload} />} />
+      <PageHeader icon={KanbanSquare} title="Tasks" description="Open work, who holds each item, and what to pick up next." actions={data.data?.closed || !data.data?.items.length ? null : <AddWork label="Add work" variant="default" onDone={data.reload} />} />
       <Loader loaded={data}>{({ items, next, closed }) => {
         if (closed) return <Card><EmptyState icon={KanbanSquare} title="The work map is not open to you">{closed}</EmptyState></Card>;
-        if (!items.length) return <Card><EmptyState icon={KanbanSquare} title="Nothing open in the work map" action={<AddWork label="Add the first item" onDone={data.reload} />}>Work items keep people and coding agents from doing the same thing twice.</EmptyState></Card>;
+        if (!items.length) return <Card><EmptyState icon={KanbanSquare} title="Nothing open in the work map" action={<AddWork label="Add the first item" variant="default" onDone={data.reload} />}>{can('work-add') ? 'Work items keep people and coding agents from doing the same thing twice.' : 'Work is added from OneCrew OS on your own computer, in the company repository, and shown here for everyone.'}</EmptyState></Card>;
         const columns = [['Ready', items.filter((i) => !i.claim && i.status !== 'blocked')], ['In progress', items.filter((i) => i.claim && i.status !== 'blocked')], ['Blocked', items.filter((i) => i.status === 'blocked')]] as const;
         const item = items.find((i) => i.id === open);
         return <>
@@ -146,7 +148,25 @@ export function WorkPage() {
 
 interface Approval { session: string; workspace?: string; tool: string; here?: boolean; name?: string; provider: string; account: string; tier?: string; detail?: string }
 interface Rule { id: string; text: string; state: string; reach: string; sets: string[]; until?: string }
-interface Session { id: string; title?: string; provider: string; account: string; state: string; project: string; asks?: string; resume?: string; context: { model?: string; asked?: string; said?: string; parent?: { id: string; why: string }; children?: { id: string; provider: string; why: string }[] }; agents: { title: string; state: string; steps: number }[]; changed: { files: string[]; more: number } }
+/** The uncommitted files of a session's folder, each opening what changed in it. */
+function ChangedFiles({ session, onClose }: { session: Session; onClose: () => void }) {
+  const { files, paths = [], more } = session.changed;
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}><SheetContent className="max-w-3xl" aria-describedby={undefined}>
+      <DialogTitle className="text-lg font-semibold">Uncommitted files of {session.title || 'this session'}</DialogTitle>
+      <ul aria-label="Files" className="grid gap-2">{files.map((f, i) => <ChangedFile key={f} id={session.id} name={f} path={paths[i]} />)}</ul>
+      {more ? <p className="text-sm text-muted-foreground">And {more} more. Commit or undo some to see the rest.</p> : null}
+    </SheetContent></Dialog>
+  );
+}
+function ChangedFile({ id, name, path }: { id: string; name: string; path?: string }) {
+  const [open, setOpen] = useState(false);
+  if (!path) return <li className="font-mono text-xs">{name}</li>;
+  return <li><Button size="sm" variant="ghost" className="max-w-full font-mono text-xs" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronRight className={cn('transition-transform', open && 'rotate-90')} /><span className="truncate">{name}</span></Button>
+    {open ? <Diff from={`sessions?id=${encodeURIComponent(id)}&file=${encodeURIComponent(path)}`} /> : null}</li>;
+}
+
+interface Session { id: string; title?: string; provider: string; account: string; state: string; project: string; asks?: string; resume?: string; context: { model?: string; asked?: string; said?: string; parent?: { id: string; why: string }; children?: { id: string; provider: string; why: string }[] }; agents: { title: string; state: string; steps: number }[]; changed: { files: string[]; paths?: string[]; more: number } }
 
 export function AgentsPage() {
   const sessions = useApi<{ sessions: Session[] }>('sessions');
@@ -162,9 +182,11 @@ export function AgentsPage() {
   const running = sessions.data?.sessions.some((s) => s.state === 'running') === true;
   useEffect(() => { reload(); }, [shown]);
   useEffect(() => { if (!running && !shown) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, shown]);
+  const [files, setFiles] = useState('');
+  const filesOf = sessions.data?.sessions.find((x) => x.id === files);
   return (
     <>
-      <PageHeader icon={SquareCode} title="Agents" description="Agent sessions in this workspace, what waits for your answer, and the rules every session is told." actions={<StartSession variant="default" onStarted={started} />} />
+      <PageHeader icon={SquareCode} title="Agents" description="Agent sessions in this workspace, what waits for your answer, and the rules every session is told." actions={sessions.data?.sessions.length ? <StartSession variant="default" onStarted={started} /> : null} />
       {approvals.data?.approvals.length ? <div className="mb-6 grid gap-3">{approvals.data.approvals.map((a) => (
         <Card key={a.session + a.tool} className="border-warning/40 bg-warning/5"><CardHeader><div className="flex items-start gap-3"><ShieldQuestion className="mt-0.5 size-5 text-warning" aria-hidden /><div className="flex-1"><CardTitle>{a.provider} wants to use {a.tool}</CardTitle><CardDescription>Session {a.session.slice(0, 8)} · {a.account}{a.here === false ? ` · in ${a.name}` : ''}{a.tier ? ` · ${a.tier}` : ''}</CardDescription></div>
           <div className="flex gap-2"><Button size="sm" onClick={() => setAllow(a)}>Allow</Button><Button size="sm" variant="outline" onClick={() => void perform(() => act('approve', { session: a.session, workspace: a.workspace, answer: 'no', confirm: true }), reload)}>Deny</Button></div></div></CardHeader>
@@ -182,12 +204,12 @@ export function AgentsPage() {
               {s.context.parent ? <p className="text-xs text-muted-foreground">Does a task for {s.context.parent.id}: {s.context.parent.why}</p> : null}
               {s.context.children?.length ? <p className="text-xs text-muted-foreground">Handed tasks to {s.context.children.map((c) => `${c.provider} (${c.why})`).join('; ')}</p> : null}
               {s.agents.length ? <ul className="grid gap-1">{s.agents.map((g, i) => <li key={i} className="flex items-center gap-2 text-xs"><Badge variant={toneOf(g.state)}>{g.state}</Badge>{g.title}<span className="ml-auto text-muted-foreground">{g.steps} steps</span></li>)}</ul> : null}
-              {s.changed.files.length ? <p className="text-xs text-muted-foreground">{s.changed.files.length + s.changed.more} uncommitted {s.changed.files.length + s.changed.more === 1 ? 'file' : 'files'} in its folder</p> : null}
+              {s.changed.files.length ? <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setFiles(s.id)}><FileDiff />{s.changed.files.length + s.changed.more} uncommitted {s.changed.files.length + s.changed.more === 1 ? 'file' : 'files'} in its folder</Button> : null}
             </CardContent>
             <CardFooter>{s.resume ? <><code className="truncate font-mono text-xs text-muted-foreground">{s.resume}</code>
               <Button size="sm" variant="ghost" onClick={async () => { await navigator.clipboard.writeText(s.resume!); toast.success('Copied the command'); }}><Copy />Copy</Button></> : null}
               <Button size="sm" variant="outline" className="ml-auto" aria-pressed={shown === s.id} onClick={() => talk(s.id)}><MessageSquare />{s.resume ? 'Continue' : 'Open'}</Button></CardFooter>
-          </Card>))}</div>}</Listed> : <Card><EmptyState icon={SquareCode} title="No agent sessions yet" action={<StartSession onStarted={started} />}>Sessions you start in OneCrew show here with what they changed.</EmptyState></Card>}</Loader>
+          </Card>))}</div>}</Listed> : <Card><EmptyState icon={SquareCode} title="No agent sessions yet" action={<StartSession variant="default" onStarted={started} />}>Sessions you start in OneCrew show here with what they changed.</EmptyState></Card>}</Loader>
         <Card><CardHeader><CardTitle>Your rules</CardTitle><CardDescription>Told to every session you start, after the repository's own rules. Kept outside every repository.</CardDescription></CardHeader>
           <CardContent className="grid gap-2 pt-3">
             <Loader loaded={rules}>{({ rules: list }) => list.length ? <Listed items={list} text={(r) => `${r.id} ${r.text} ${r.reach} ${r.state}`} label="rules" size={10} loose>{(shown) => <ul className="divide-y rounded-lg border">{shown.map((r) => (
@@ -205,6 +227,7 @@ export function AgentsPage() {
       </div>
       {allow ? <Confirm title={`Allow ${allow.tool}?`} body={`The ${allow.provider} session ${allow.session.slice(0, 8)}${allow.here === false ? ` in ${allow.name}` : ''} can then use it. Remembering this answer stays in the terminal.`} button="Allow"
         onConfirm={() => perform(() => act('approve', { session: allow.session, workspace: allow.workspace, answer: 'yes', confirm: true }), reload)} onClose={() => setAllow(null)} /> : null}
+      {filesOf ? <ChangedFiles session={filesOf} onClose={() => setFiles('')} /> : null}
     </>
   );
 }

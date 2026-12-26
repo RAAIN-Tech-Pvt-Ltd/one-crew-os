@@ -34,7 +34,20 @@ export function companyFile(root: string, ...path: string[]): string {
 }
 
 /** A record of the company, by its name in `.onecrew/company/`. */
-export const companyRecord = (root: string, name: string): string => companyFile(root, '.onecrew', 'company', name);
+export const companyRecord = (root: string, name: string): string => ((STAFF as readonly string[]).includes(name) && staffApart(root) ? join(staffFolder(root), name) : companyFile(root, '.onecrew', 'company', name));
+
+/**
+ * Who works here, what they were approved for and what they may open. Once a company server keeps these itself, they are
+ * in its closed data folder and no longer in the repository, where everyone who can open it reads them.
+ */
+export const STAFF = ['employees.json', 'github-org.json', 'decisions.json', 'hiring.json', 'invites.json', 'onboarding.json', 'authority.json', 'document-access.json', 'sign-in.json'] as const;
+const homes = new Map<string, string>();
+/** The data folder a server was started with, when it is not this account's own. */
+export const useStaffHome = (root: string, home: string): void => { homes.set(normalizeRoot(root), home); };
+export const staffFolder = (root: string): string => join(homes.get(normalizeRoot(root)) ?? dataHome(), 'staff', workspaceId(companyHome(root)));
+/** Written last when the records are moved, so a move cut short leaves the repository's copy in force. */
+export const staffMark = (root: string): string => join(staffFolder(root), 'moved.json');
+export const staffApart = (root: string): boolean => existsSync(staffMark(root));
 
 const databaseOf = (folder: string, home: string): string => join(home, 'records', `${workspaceId(folder)}.sqlite`);
 

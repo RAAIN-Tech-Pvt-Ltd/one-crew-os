@@ -96,7 +96,7 @@ function grouped(found: readonly Command[], usage: Record<string, number>, width
   const groups = new Map<string, Command[]>();
   for (const c of found) { const name = c.group ?? 'Other'; groups.set(name, [...(groups.get(name) ?? []), c]); }
   const shown = new Set<string>();
-  // Each command's worked example stands once, under its first line (issue 36).
+  // Each command's worked example stands once, under its first line.
   const example = (c: Command): CommandRow[] => {
     const verb = verbOf(c.command);
     const e = EXAMPLES[verb];

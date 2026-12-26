@@ -4,6 +4,7 @@
  * for an answer. It runs the same function with the same steps and the same saved answers, so a setup begun in one
  * interface can be carried on in the other, and no step exists in only one of them.
  */
+import { isSetUp } from './workspace.ts';
 import { dataHome } from './paths.ts';
 import { Cancelled, runSetup } from './setup.ts';
 import type { SetupIO, SetupOptions } from './setup.ts';
@@ -49,6 +50,8 @@ export interface SetupView {
   saves: 'each' | 'end';
   /** What can be begun here: the repository and everything are for a computer. */
   offers: SetupScope[];
+  /** This repository was set up already, here or in a terminal. */
+  isSetUp: boolean;
   /** The folder that was set up, once saved. */
   root?: string;
   error?: string;
@@ -111,7 +114,7 @@ export class SetupSession {
   constructor(o: SetupSessionOptions) { this.o = o; }
 
   view(): SetupView {
-    return { status: this.status, lines: [...this.lines], parts: this.parts.map((p) => ({ ...p })), saves: this.saves, offers: this.o.hosted ? ['company-os'] : ['repository', 'company-os', 'company'], ...(this.why ? { why: this.why } : {}), ...(this.question ? { question: this.question } : {}), ...(this.root ? { root: this.root } : {}), ...(this.error ? { error: this.error } : {}) };
+    return { status: this.status, lines: [...this.lines], parts: this.parts.map((p) => ({ ...p })), saves: this.saves, offers: this.o.hosted ? ['company-os'] : ['repository', 'company-os', 'company'], isSetUp: Boolean(this.o.hosted) || isSetUp(this.o.root, this.o.home ?? dataHome()), ...(this.why ? { why: this.why } : {}), ...(this.question ? { question: this.question } : {}), ...(this.root ? { root: this.root } : {}), ...(this.error ? { error: this.error } : {}) };
   }
 
   /** Where each of the company's parts stands. It only reads; GitHub is asked who is signed in. */

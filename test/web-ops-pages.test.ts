@@ -1,4 +1,4 @@
-// The Quality, Releases and Settings pages (issue 251): each reads or changes what the terminal's verification,
+// The Quality, Releases and Settings pages: each reads or changes what the terminal's verification,
 // standards, audit, release and config commands read or change, through the same service.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +12,6 @@ import { findStandardsRoot, runChecks, type Tier } from '../src/core/standards/c
 import { loadOptions } from '../src/core/standards/options.ts';
 import { treeKey, verificationCommand } from '../src/core/verification.ts';
 import { opsPagesApi, SETTING_KEYS, type Configure } from '../src/web/ops-pages.ts';
-import { PAGES, pagesAsset } from '../src/web/pages.ts';
 import { WebHost } from '../src/web/server.ts';
 
 const base = mkdtempSync(join(tmpdir(), 'crew-ops-'));
@@ -176,10 +175,3 @@ test('governance in the browser plans before it writes, and refuses what the ter
   }
 });
 
-test('the four pages are in the side navigation and every control on them is named', () => {
-  for (const path of ['/agents', '/quality', '/releases', '/settings']) assert.ok(PAGES.some((p) => p.path === path), path);
-  const js = pagesAsset('/pages.js')!.body;
-  for (const name of ['agents', 'quality', 'releases', 'settings']) assert.match(js, new RegExp(`async ${name}\\(\\)`));
-  // An approval is answered only with confirm, which the daemon's approve action requires.
-  assert.match(js, /act\('approve', \{ session: a\.session, workspace: a\.workspace, answer: 'yes', confirm: true \}\)/, 'a yes is sent to the workspace the request waits in');
-});

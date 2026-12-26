@@ -1,5 +1,5 @@
 /**
- * The existing-asset migration pipeline (issue 176, spec section 14): inventory the company's GitHub documents and open
+ * The existing-asset migration pipeline: inventory the company's GitHub documents and open
  * issues, classify each, find duplicates and conflicts, mark decisions that have no approval evidence as
  * `historical_unverified`, propose an action, and write ASSET_INVENTORY.md and MIGRATION_REPORT.md. Publishing copies a
  * record into the canonical location the storage plan chose and links it back to its source.

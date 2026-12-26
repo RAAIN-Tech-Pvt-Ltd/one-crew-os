@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { git } from '../standards/checks.ts';
+import { git, paths } from '../standards/checks.ts';
 import { lastChecks, storeFor } from '../work/brief.ts';
 import { isQuiet } from '../work/store.ts';
 import { history, readSchedule } from '../schedule/run.ts';
@@ -13,7 +13,7 @@ import { summarize, tryRun } from './report.ts';
 import { governance } from './toolbox.ts';
 import type { ToolCtx } from './toolbox.ts';
 
-const tracked = (root: string) => git(root, ['ls-files']).split(/\r?\n/).filter(Boolean);
+const tracked = (root: string) => paths(root, ['ls-files']);
 const folderOf = (f: string) => f.split('/').slice(0, -1).join('/');
 
 interface Outdated { current?: string; wanted?: string; latest?: string }

@@ -9,7 +9,8 @@ import { dataHome } from '../paths.ts';
 import { redact } from '../agentops/failures.ts';
 import { findSecrets } from '../standards/checks.ts';
 import type { TaskKind } from '../routing/kinds.ts';
-import { writeJsonAtomic } from '../state.ts';
+import { withLock } from '../lock.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { Handover } from './handover.ts';
 import type { PaneProvider } from './adapters.ts';
 import { forgetSession } from './rules.ts';
@@ -86,27 +87,34 @@ export class PaneStore {
   }
 
   list(): PaneSession[] {
-    try { return JSON.parse(readFileSync(join(this.dir, 'sessions.json'), 'utf8')) as PaneSession[]; } catch { return []; }
+    return readRecord<PaneSession[]>(join(this.dir, 'sessions.json'), []);
   }
 
+  /** Changes the list while no other window can, so a session started in each of two is kept. */
+  private alone<T>(fn: () => T): T { return withLock(join(this.dir, 'sessions.lock'), fn); }
+
   save(session: PaneSession): void {
-    mkdirSync(this.dir, { recursive: true });
-    // The folder is named by a hash of the workspace; this lets the approval center find the workspace from the folder.
-    if (!existsSync(join(this.dir, 'workspace'))) writeFileSync(join(this.dir, 'workspace'), this.root);
-    const all = this.list();
-    const i = all.findIndex((s) => s.id === session.id);
-    const ids = [...new Set([...(all[i]?.ids ?? []), ...(session.ids ?? []), ...(session.resume ? [session.resume] : [])])];
-    const kept = ids.length ? { ...session, ids } : session;
-    if (i < 0) all.push(kept); else all[i] = kept;
-    writeJsonAtomic(join(this.dir, 'sessions.json'), all);
+    this.alone(() => {
+      mkdirSync(this.dir, { recursive: true });
+      // The folder is named by a hash of the workspace; this lets the approval center find the workspace from the folder.
+      if (!existsSync(join(this.dir, 'workspace'))) writeFileSync(join(this.dir, 'workspace'), this.root);
+      const all = this.list();
+      const i = all.findIndex((s) => s.id === session.id);
+      const ids = [...new Set([...(all[i]?.ids ?? []), ...(session.ids ?? []), ...(session.resume ? [session.resume] : [])])];
+      const kept = ids.length ? { ...session, ids } : session;
+      if (i < 0) all.push(kept); else all[i] = kept;
+      writeJsonAtomic(join(this.dir, 'sessions.json'), all);
+    });
   }
 
   create(provider: PaneProvider, account: string): PaneSession {
-    // A number is never given twice: a new session must not look like the one just deleted.
-    const n = this.list().reduce((m, s) => Math.max(m, Number(s.id.slice(1)) || 0), this.lastNumber()) + 1;
-    const session: PaneSession = { id: `s${n}`, provider, account, title: 'new session', edits: false, at: Date.now() };
-    this.save(session);
-    return session;
+    return this.alone(() => {
+      // A number is never given twice: a new session must not look like the one just deleted.
+      const n = this.list().reduce((m, s) => Math.max(m, Number(s.id.slice(1)) || 0), this.lastNumber()) + 1;
+      const session: PaneSession = { id: `s${n}`, provider, account, title: 'new session', edits: false, at: Date.now() };
+      this.save(session);
+      return session;
+    });
   }
 
   private lastNumber(): number {
@@ -120,7 +128,7 @@ export class PaneStore {
 
   /** The provider ids of conversations deleted here: they are never listed again. */
   deleted(): string[] {
-    try { return JSON.parse(readFileSync(join(this.dir, 'deleted.json'), 'utf8')) as string[]; } catch { return []; }
+    return readRecord<string[]>(join(this.dir, 'deleted.json'), []);
   }
 
   /**
@@ -128,15 +136,17 @@ export class PaneStore {
    * the conversation is not touched.
    */
   remove(id: string): void {
-    const gone = this.list().find((s) => s.id === id);
-    const ids = [...(gone?.ids ?? []), ...(gone?.resume ? [gone.resume] : []), ...(gone?.adopted ? [gone.adopted] : [])];
-    mkdirSync(this.dir, { recursive: true });
-    if (ids.length) writeJsonAtomic(join(this.dir, 'deleted.json'), [...new Set([...this.deleted(), ...ids])]);
-    writeFileSync(join(this.dir, 'last-session'), String(Math.max(this.lastNumber(), Number(id.slice(1)) || 0)));
-    writeJsonAtomic(join(this.dir, 'sessions.json'), this.list().filter((s) => s.id !== id));
-    for (const ext of ['log', 'request']) rmSync(join(this.dir, `${id}.${ext}`), { force: true });
-    // A personal rule aimed at this session no longer reaches it; one aimed only at deleted sessions goes.
-    forgetSession(this.home, this.root, id);
+    this.alone(() => {
+      const gone = this.list().find((s) => s.id === id);
+      const ids = [...(gone?.ids ?? []), ...(gone?.resume ? [gone.resume] : []), ...(gone?.adopted ? [gone.adopted] : [])];
+      mkdirSync(this.dir, { recursive: true });
+      if (ids.length) writeJsonAtomic(join(this.dir, 'deleted.json'), [...new Set([...this.deleted(), ...ids])]);
+      writeFileSync(join(this.dir, 'last-session'), String(Math.max(this.lastNumber(), Number(id.slice(1)) || 0)));
+      writeJsonAtomic(join(this.dir, 'sessions.json'), this.list().filter((s) => s.id !== id));
+      for (const ext of ['log', 'request']) rmSync(join(this.dir, `${id}.${ext}`), { force: true });
+      // A personal rule aimed at this session no longer reaches it; one aimed only at deleted sessions goes.
+      forgetSession(this.home, this.root, id);
+    });
   }
 
   transcript(id: string, last = 400): string[] {

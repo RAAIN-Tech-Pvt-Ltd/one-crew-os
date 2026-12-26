@@ -1,10 +1,11 @@
 /**
  * What the modules share: arguments, git, files, tables and running commands. A paid module can import it too: its
- * build inlines this file, so it may import only Node built-ins, with named imports (`import { a } from 'node:x'`).
+ * build inlines this file and what it imports, so use named imports (`import { a } from 'node:x'`) and no export lists.
  */
+import { readJson } from '../../core/state.ts';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -114,14 +115,6 @@ export function dataHome(env: NodeJS.ProcessEnv = process.env): string {
   if (env.ONECREW_HOME) return resolve(env.ONECREW_HOME);
   if (process.platform === 'win32') return join(env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'onecrew');
   return join(env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'onecrew');
-}
-
-export function readJson<T>(file: string, fallback: T): T {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 /** Atomic write: a crash never leaves half a file. */

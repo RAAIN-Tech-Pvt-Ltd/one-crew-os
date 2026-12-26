@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { git } from '../standards/checks.ts';
+import { git, paths } from '../standards/checks.ts';
 import { clean } from '../work/model.ts';
 import type { Level, Report, Row } from './report.ts';
 
@@ -17,7 +17,7 @@ export const TEST_PATH = /(^|\/)(tests?|__tests__|e2e|spec|fixtures)(\/|$)|\.(te
 const LISTED = 15;
 
 export function sourceFiles(root: string): string[] {
-  return git(root, ['-c', 'core.quotepath=false', 'ls-files']).split(/\r?\n/).filter((f) => f && !SKIP_PATH.test(f));
+  return paths(root, ['ls-files']).filter((f) => !SKIP_PATH.test(f));
 }
 
 export function readSource(root: string, file: string, max = 400_000): string | null {

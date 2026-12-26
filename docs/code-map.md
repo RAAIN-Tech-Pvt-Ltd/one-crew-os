@@ -94,6 +94,7 @@ replaced by the next command.
 | `board` | the GitHub project board |
 | `delivery` | where messages go: Slack, email, a phone |
 | `drive` | the company's Google Drive |
+| `documents` | the text inside Word, Excel, PowerPoint and PDF files, and what each connection reads |
 | `business` | the business folder: products, prices, decisions |
 | `assets` | logos, icons and social images |
 | `site` | what search engines and AI readers see of your website |

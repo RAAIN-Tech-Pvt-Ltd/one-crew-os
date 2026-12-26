@@ -1,5 +1,5 @@
 /**
- * A real iPhone (issue 399). Maestro drives simulators only, so a phone in someone's hand goes through Appium and its
+ * A real iPhone. Maestro drives simulators only, so a phone in someone's hand goes through Appium and its
  * XCUITest driver, which carry out the same commands. Its pictures come from the same session.
  */
 import { execFile, spawn } from 'node:child_process';

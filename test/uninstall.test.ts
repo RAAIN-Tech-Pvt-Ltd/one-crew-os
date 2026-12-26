@@ -1,4 +1,5 @@
 // Uninstall goes part by part, can keep any part, and never destroys what the person wrote.
+import { machine, repo as gitRepo } from './module-helpers.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,4 +125,15 @@ test('a rule of yours in the assistant settings stays; the ones the kit added go
   installStandards(root, applyPreset(defaultOptions(root), 'standard'), { actions: {} });
   uninstallStandards(root);
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.claude', 'settings.json'), 'utf8')), { permissions: { deny: ['Read(./**/.env)', 'Read(./mine)'] } });
+});
+
+test('with a project running, nothing of the history is left and nothing keeps running', async () => {
+  const dir = gitRepo({ 'package.json': '{"name":"t","scripts":{"dev":"node -e \\"setInterval(()=>console.log(1),50)\\""}}\n' });
+  const m = machine();
+  assert.equal((await m.run(dir, 'start', 'all')).code, 0);
+  const r = await m.run(dir, 'uninstall', '--yes');
+  assert.equal(r.code, 0, r.text);
+  await new Promise((done) => setTimeout(done, 1_500));
+  const left = join(m.home, 'workspaces');
+  assert.deepEqual(existsSync(left) ? readdirSync(left).filter((d) => d !== 'registry.json') : [], [], 'the service wrote nothing after its files went');
 });

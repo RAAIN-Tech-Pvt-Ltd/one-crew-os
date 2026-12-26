@@ -8,7 +8,7 @@ Work stops: you close the laptop, a chat runs out of context, an agent session e
 
 | Piece | Where | What it holds |
 | --- | --- | --- |
-| **Work map** | `.todo/queue.json`, readable as `.todo/next.md` | the ordered items, their dependencies, priorities, and who holds each |
+| **Work map** | `.todo/queue.json`, readable as `.todo/next.md` | the ordered items, their dependencies, priorities, and who holds each: one line for each item, so two branches merge without a conflict |
 | **Journal** | `.todo/journal.jsonl` | an append-only record of what happened, in a hash chain so an edit or deletion is detected |
 | **Handoff** | `.todo/handoff.md` | what the last session did, what is next, what is blocked, what it decided |
 
@@ -68,9 +68,11 @@ A handoff separates **what onecrew measured** (branch, commit, uncommitted files
 
 ## Your `.todo/` folder
 
-onecrew writes only its own files there (`queue.json`, `journal.jsonl`, `next.md`, `handoff.md`, `items/`). Your own `README.md` and notes are untouched. If you prefer a different folder, choose it in setup.
+onecrew writes only its own files there (`queue.json`, `journal.jsonl`, `next.md`, `handoff.md`, `items/` and a `.gitattributes`
+that tells git to keep the lines of both branches when they meet). A new item takes a number that no branch or worktree of
+your clone uses yet; two clones that took the same number keep both items, the later one under a new number. Your own `README.md` and notes are untouched. If you prefer a different folder, choose it in setup.
 
-> Note: Every command above is wired and covered by automated tests, except `onecrew work sync`, which reads GitHub and has not been run against it. `work link` was tested against a stand-in for `gh`.
+> Note: Every command above is wired and covered by automated tests. `onecrew work sync` also runs against this product's own GitHub issues. `work link` was tested against a stand-in for `gh`.
 
 ## A plan for one run
 

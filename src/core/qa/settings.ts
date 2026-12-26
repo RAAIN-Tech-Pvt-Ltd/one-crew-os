@@ -147,8 +147,8 @@ export function inEnvironment(s: QaSettings, env: string): QaSettings {
 /** The project a case tests: the one it names, or the only one there is. */
 export function projectOf(s: QaSettings, wanted: string | undefined): { name: string; project: QaProject } {
   const names = Object.keys(s.projects), name = wanted ?? (names.length === 1 ? names[0]! : undefined);
-  if (!name) throw new Error(names.length ? `say which project it tests with project: (${names.join(', ')})` : 'no project says how it is reached; add {"version":1,"projects":{"web":{"url":"http://localhost:3000"}}} to .onecrew/qa.json');
+  if (!name) throw new Error(names.length ? `say which project it tests with project: (${names.join(', ')})` : 'no project says where its app answers. Say it: onecrew qa app --url http://localhost:3000');
   const project = s.projects[name];
-  if (!project) throw new Error(`the project '${name}' is not in .onecrew/qa.json${names.length ? ` (${names.join(', ')} are)` : ''}`);
+  if (!project) throw new Error(`the project '${name}' is not in .onecrew/qa.json${names.length ? ` (${names.join(', ')} are)` : ''}. Say where its app answers: onecrew qa app ${name} --url <address>`);
   return { name, project };
 }

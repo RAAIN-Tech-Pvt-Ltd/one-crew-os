@@ -42,6 +42,7 @@ test('setup runs in the browser as the same questions the terminal asks, and eit
   const home = mkdtempSync(join(tmpdir(), 'web-setup-home-'));
   const root = repo();
   const api = setupPageApi({ root, home, io: quiet });
+  assert.equal(api.session.view().isSetUp, false, 'a new repository is told apart, so a page can offer setup first');
   const webKeys: string[] = [];
   const kinds = new Set<string>();
   await withHome(home, async () => {
@@ -56,6 +57,7 @@ test('setup runs in the browser as the same questions the terminal asks, and eit
   });
   assert.deepEqual(webKeys, terminalKeys, 'the browser asks exactly what the terminal asks');
   assert.ok(existsSync(workspacePaths(root, home).config), 'and saves the same settings');
+  assert.equal(api.session.view().isSetUp, true);
   assert.ok(kinds.has('yesno') || kinds.has('choice') || kinds.has('text'));
 
   // Begun in the browser and left: the terminal offers to carry on from the answers given.

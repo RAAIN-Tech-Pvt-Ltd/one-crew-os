@@ -45,7 +45,7 @@ export function syncTasksFile(store: WorkStore, who: Actor, now = Date.now()): F
       if (!item) {
         const title = safeText(text!, 160, `the task "${written.title.slice(0, 30)}"`);
         const same = Object.values(q.items).find((i) => i.title === title && !listed.has(i.id));
-        item = same ?? { id: `W-${q.nextId++}`, title, status: written.done ? 'done' : 'todo', priority: 2, source: 'manual', dependsOn: [], labels: [], createdAt: now, updatedAt: now, ...(written.done ? { doneAt: now } : {}) };
+        item = same ?? { id: store.newId(q), title, status: written.done ? 'done' : 'todo', priority: 2, source: 'manual', dependsOn: [], labels: [], createdAt: now, updatedAt: now, ...(written.done ? { doneAt: now } : {}) };
         if (!same) { q.items[item.id] = item; q.order.push(item.id); stats.added++; }
         item.file = written;
       }

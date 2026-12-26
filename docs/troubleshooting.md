@@ -50,4 +50,5 @@ onecrew starts PowerShell launchers with an execution-policy bypass for that pro
 
 ## Something looks wrong with the work map
 
-`onecrew work verify` checks the journal chain. `queue.json` is plain JSON in git, so `git log -p .todo/queue.json` shows every change; restore an earlier version if needed. A corrupt file is never overwritten.
+`onecrew work verify` checks the journal chain. `queue.json` is plain JSON in git, so `git log -p .todo/queue.json` shows every change; restore an earlier version if needed. A damaged file is never overwritten, and this holds for every
+settings file and record: onecrew says which file cannot be read and changes nothing until you fix it or put back a good copy.

@@ -170,7 +170,7 @@ async function step(root: string, sub: string, words: string[], flags: Set<strin
   if (sub === 'guide') {
     const suits = recommendScheme(root);
     io.out(VERSION_GUIDE);
-    io.out(`\nHere: ${c.scheme} is in use; ${suits.scheme} is recommended, because ${suits.why}.`);
+    io.out(`\nHere: ${c.scheme === suits.scheme ? `${c.scheme}, and it suits this repository: ${suits.why}` : `${c.scheme} is in use. ${suits.scheme} would suit this repository better: ${suits.why}`}.`);
     return true;
   }
   if (sub === 'plan') {

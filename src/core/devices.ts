@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { dataHome, workspaceId } from './paths.ts';
-import { readJson, writeJsonAtomic } from './state.ts';
+import { readRecord, writeJsonAtomic } from './state.ts';
 
 export type DeviceState = 'online' | 'available' | 'offline' | 'unauthorized';
 
@@ -141,12 +141,12 @@ export function merge(live: Device[], store: Store): Device[] {
 }
 
 export function list(root: string, d: Discovery, home?: string): Device[] {
-  const store = readJson<Store>(storePath(root, home), { known: [] });
+  const store = readRecord<Store>(storePath(root, home), { known: [] });
   return merge(d.devices, store);
 }
 
 export function selected(root: string, home?: string): string | null {
-  return readJson<Store>(storePath(root, home), { known: [] }).selected ?? null;
+  return readRecord<Store>(storePath(root, home), { known: [] }).selected ?? null;
 }
 
 /** Chooses the target for run and quality checks. Only a device that can be used now may be chosen; it is then remembered. */
@@ -156,7 +156,7 @@ export function select(root: string, id: string, d: Discovery, home?: string): D
   if (!dev) throw new Error(`no device '${id}'. Ids: ${all.map((x) => x.id).join(', ') || 'none found'}`);
   if (!dev.selectable) throw new Error(`${dev.id} cannot be selected: ${dev.note ?? dev.state}`);
   const path = storePath(root, home);
-  const store = readJson<Store>(path, { known: [] });
+  const store = readRecord<Store>(path, { known: [] });
   const known = store.known.some((k) => k.id === dev.id) ? store.known : [...store.known, { id: dev.id, name: dev.name, platform: dev.platform, kind: dev.kind }];
   writeJsonAtomic(path, { known, selected: dev.id });
   return dev;
@@ -164,7 +164,7 @@ export function select(root: string, id: string, d: Discovery, home?: string): D
 
 export function forget(root: string, id: string, home?: string): void {
   const path = storePath(root, home);
-  const store = readJson<Store>(path, { known: [] });
+  const store = readRecord<Store>(path, { known: [] });
   if (!store.known.some((k) => k.id === id)) throw new Error(`'${id}' is not a remembered device`);
   writeJsonAtomic(path, { known: store.known.filter((k) => k.id !== id), ...(store.selected && store.selected !== id ? { selected: store.selected } : {}) });
 }

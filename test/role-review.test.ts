@@ -63,7 +63,7 @@ test('the CEO writes the review from the switched-on weekly roles', () => {
   assert.match(READERS.ceo!({ root: '.', settings, api: { call: () => ({}) }, now: friday, store, packs: packs as never }).brief![0]!, /^Weekly review: 1 decision for you/);
 });
 
-// Roll-up level by level (ADR 0014, issue 273).
+// Roll-up level by level.
 
 const charted = (name: string) => ({ ...role(name), reportsTo: [...(CHART[name] ?? [])] });
 const tops = (store: RoleStore) => ({

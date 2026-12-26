@@ -1,4 +1,4 @@
-/** What a QA run puts in the Inbox, as findings of `qa-runs` beside those of the role assistants (issues 400 and 401). */
+/** What a QA run puts in the Inbox, as findings of `qa-runs` beside those of the role assistants. */
 import { createHash } from 'node:crypto';
 import { recordRun, RoleStore, type RawFinding } from '../roles/store.ts';
 

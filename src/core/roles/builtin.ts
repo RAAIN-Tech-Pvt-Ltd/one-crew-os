@@ -1,6 +1,6 @@
 /**
  * The roles that ship with the product, as `SKILL.md` texts, and the engine's own readers that some of them run. A
- * reader needs no model and spends nothing: the five company reports (issue 175, unchanged output), and the first
+ * reader needs no model and spends nothing: the five company reports (unchanged output), and the first
  * engineering roles' checks (a pipeline that keeps failing, a secret in the repository, work nobody holds). The other
  * roles are agent packs: their instructions go to an agent with the evidence quoted (`prompt.ts`).
  */
@@ -145,7 +145,7 @@ commits or opens a pull request.`, false).replace(/^(runner: agent)$/m, '$1\nedi
 export { CHART } from './notes.ts';
 
 /**
- * Each built-in's version (issue 280): it goes up when the built-in's text changes, so a team's copy made from an older
+ * Each built-in's version: it goes up when the built-in's text changes, so a team's copy made from an older
  * one (`based-on: cto@1`) is told. A built-in not named here is at 1.
  */
 export const VERSIONS: Readonly<Record<string, number>> = {};

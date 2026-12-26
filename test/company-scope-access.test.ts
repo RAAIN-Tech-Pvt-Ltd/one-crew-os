@@ -1,4 +1,4 @@
-// Permissions by scope (ADR 0013, decision 3; issue 168): what a person may reach is GitHub's grant held to the scope
+// Permissions by scope: what a person may reach is GitHub's grant held to the scope
 // policy's cap, and the most restrictive applicable permission wins.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

@@ -1,6 +1,6 @@
 // A company server nobody has set up yet: the code it printed, then the company, its owner and the GitHub sign-in app.
 import { useState } from 'react';
-import { ExternalLink, LoaderCircle, ServerCog } from 'lucide-react';
+import { ExternalLink, LoaderCircle } from 'lucide-react';
 import { act, type HostInfo } from '../api.ts';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -31,7 +31,7 @@ export function FirstSetup({ host, reload }: { host: HostInfo; reload: () => voi
   return (
     <main className="h-full overflow-y-auto">
       <div className="mx-auto grid max-w-xl gap-5 px-4 py-10">
-        <header className="flex items-start gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ServerCog className="size-5" aria-hidden /></div><div><h1 className="text-2xl font-semibold tracking-tight">Set up your company's OneCrew OS</h1><p className="mt-1 text-muted-foreground">Once, for everyone. People then sign in here with GitHub.</p></div></header>
+        <header className="flex items-start gap-3"><img src="/favicon.ico" alt="OneCrew OS" className="size-11 shrink-0 rounded-xl" /><div><h1 className="text-2xl font-semibold tracking-tight">Set up your company's OneCrew OS</h1><p className="mt-1 text-muted-foreground">Once, for everyone. People then sign in here with GitHub.</p></div></header>
         {!host.unlocked ? (
           <Card><CardHeader><CardTitle>Setup code</CardTitle><CardDescription>The server printed it when it started. It is also in host/setup-code in its data folder.</CardDescription></CardHeader>
             <CardContent className="pt-3"><Form action="host-unlock" submit="Continue" onDone={reload} fields={[{ name: 'code', label: 'Setup code', placeholder: 'XXXX-XXXX-XXXX-XXXX' }]} /></CardContent></Card>

@@ -1,5 +1,5 @@
 /**
- * What failed cases leave behind (issue 401). A failure is a finding of its case and the place it broke, so the same one is
+ * What failed cases leave behind. A failure is a finding of its case and the place it broke, so the same one is
  * counted and not repeated. A person approves its issue in the Inbox. When a commit refers to an issue, its cases run again
  * and the result is posted there.
  */

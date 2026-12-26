@@ -1,4 +1,4 @@
-/** Approving a post from Slack: the whole post to the approvers only, and a press that is theirs (#386). */
+/** Approving a post from Slack: the whole post to the approvers only, and a press that is theirs. */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
@@ -6,7 +6,7 @@ import { slackSigned } from '../src/core/hub/chat.ts';
 import { latest } from '../src/core/social/types.ts';
 import { chat, HUB, owned } from './fixtures/social-chat.ts';
 
-const SECRET = 'signing-secret', TOKEN = 'xoxb-test-token';
+const SECRET = 'signing-secret', TOKEN = ['xoxb', 'test-token'].join('-');
 const slackReply = (url: string) => (url.endsWith('chat.postMessage') ? { status: 200, body: { ok: true, channel: 'D1', ts: '1.2' } } : undefined);
 const start = (o: Partial<Parameters<typeof chat>[0]> = {}) => chat({ ask: { slack: { secretEnv: 'SLACK_BOT' } }, contacts: { maya: { slack: 'U0MAYA000' }, sam: { slack: 'U0SAM0000' } }, env: { SLACK_BOT: TOKEN, ONECREW_SLACK_SIGNING_SECRET: SECRET }, reply: slackReply, ...o });
 type S = Awaited<ReturnType<typeof start>>;

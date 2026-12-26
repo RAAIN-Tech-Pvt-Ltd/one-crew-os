@@ -1,41 +1,34 @@
 // The company server. On a person's own computer: the connection to it and what answers the chat. On the server itself:
 // how to connect a computer, the person's own unattended jobs, and for owners and administrators the server's settings.
-import { useEffect, type ReactNode } from 'react';
-import { Bot, Copy, FolderGit2, Laptop, Link2, MessageCircle, Pause, Play, Plus, RefreshCw, Server as ServerIcon, SlidersHorizontal, Timer, Trash2, Unplug, UserPlus, Workflow } from 'lucide-react';
+import { useEffect } from 'react';
+import { Bot, Copy, FolderGit2, KeyRound, Laptop, Link2, MessageCircle, Pause, Play, Plus, RefreshCw, Server as ServerIcon, SlidersHorizontal, Timer, Trash2, Unplug, UserPlus, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { navigate } from '../router.ts';
 import { act, useApi, via, when } from '../api.ts';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { Loader, Notice, openCompany, PageHeader, perform } from '../components/app.tsx';
 import { FormAction, type Values } from '../components/forms.tsx';
 import { AGENT_NAMES, agentFields, placeFields, ResultPlaces, type AgentAccount, type Models, type MySettings } from '../components/choices.tsx';
+import { Box, Row, Rows } from '../components/box.tsx';
+import { Link } from '../components/Link.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
-import { ConnectButton, type Connect, type Drive } from '../components/CompanyConnections.tsx';
+import { ConnectButton, Covers, type Connect, type Drive } from '../components/CompanyConnections.tsx';
 import { SignInButton } from '../components/SignInButton.tsx';
 
 interface ChatAgent { account?: string; model?: string; effort?: string; accounts: AgentAccount[] }
 interface Computer { mode: 'computer'; connection: { address?: string; signedIn: boolean; waiting?: string; problem?: string }; allows: 'off' | 'tests' | 'all'; chat: ChatAgent; models?: Models }
 interface Job { id: string; at: string; repo: string; agent: string; model?: string; mode: string; paused: boolean; prompt: string; lastRun?: number }
 interface Mine { allowed: boolean; why?: string; github: boolean; githubApp?: boolean; agents: { id: string; connected: boolean }[]; jobs: Job[]; running: boolean }
+/** A pushed change to who may do what, which waits for the company owner. */
+interface Held { commit: string; by: string[]; files: string[]; people: string[] }
 export interface Hosted {
   mode: 'server'; address: string; company: string; you: string; manages: boolean; access: string[]; mine: Mine; connected?: { name: string; kind: 'work' | 'chat' | 'agent' }[]; models?: Models;
-  signIns?: { github: boolean; installed: boolean; chat: { id: string; provider: string; signedIn: boolean }[]; agents: { provider: string; name: string; installed: boolean; why?: string; next: string }[] }; chat?: ChatAgent; drive?: Drive; connect?: Connect; note?: { ok: boolean; text: string } | null; origin?: string; sync?: { at: number; problem?: string } | null;
+  signIns?: { github: boolean; installed: boolean; chat: { id: string; provider: string; signedIn: boolean }[]; agents: { provider: string; name: string; installed: boolean; why?: string; next: string }[] }; chat?: ChatAgent; drive?: Drive; connect?: Connect; note?: { ok: boolean; text: string } | null; origin?: string; sync?: { at: number; problem?: string; held?: Held } | null; mayRule?: boolean;
   repos?: { repo: string; at?: number; problem?: string }[]; noJobs?: string | null; allowed?: string[]; employees?: string[];
 }
 const ALLOWS = { off: 'Off. Tests and releases are started on this computer only.', tests: 'You can start tests and the steps before production from the server.', all: 'You can start every step from the server, production too.' };
 
-const Box = ({ icon: Icon, title, about, action, children }: { icon: typeof ServerIcon; title: string; about: string; action?: ReactNode; children?: ReactNode }) => (
-  <Card>
-    <CardHeader className={children ? undefined : 'pb-5'}><div className="flex flex-wrap items-start gap-3"><Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden /><div className="min-w-48 flex-1"><CardTitle>{title}</CardTitle><CardDescription>{about}</CardDescription></div>{action}</div></CardHeader>
-    {children ? <CardContent className="grid gap-3 pt-3">{children}</CardContent> : null}
-  </Card>
-);
-const Row = ({ name, note, children }: { name: ReactNode; note?: ReactNode; children?: ReactNode }) => (
-  <li className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm"><div className="min-w-0 flex-1"><p className="break-words font-medium">{name}</p>{note ? <p className="break-words text-xs text-muted-foreground">{note}</p> : null}</div>{children}</li>
-);
-const Rows = ({ children }: { children: ReactNode }) => <ul className="divide-y rounded-lg border">{children}</ul>;
 const SignedIn = ({ yes }: { yes: boolean }) => <Badge variant={yes ? 'success' : 'warning'}>{yes ? 'Signed in' : 'Not signed in'}</Badge>;
 
 function Command({ text }: { text: string }) {
@@ -74,14 +67,19 @@ export function MyAgents({ d, reload }: { d: Hosted; reload: () => void }) {
       {m.allowed ? <Rows>
         <Row name="GitHub" note="To copy repositories and open pull requests as you"><SignedIn yes={m.github} />{m.githubApp ? <ConnectButton action="connect-mine" name="GitHub" again={m.github} /> : <SignInButton what="my-github" name="GitHub" again={m.github} onDone={reload} />}</Row>
         {m.agents.map((a) => <Row key={a.id} name={AGENT_NAMES[a.id] ?? a.id} note="Your own account"><SignedIn yes={a.connected} /><SignInButton what={`my-${a.id}`} name={AGENT_NAMES[a.id] ?? a.id} again={a.connected} onDone={reload} /></Row>)}
-      </Rows> : <Notice tone="info">{m.why}</Notice>}
+      </Rows> : <JobsOff why={m.why} manages={d.manages} />}
     </Box>
   );
 }
 
+/** Why a person's own jobs are off here, and for someone who may change that, the way there. */
+export const JobsOff = ({ why, manages }: { why?: string; manages: boolean }) => (
+  <Notice tone="info"><span className="block">{why}</span>{manages ? <Button size="sm" variant="outline" className="mt-2" onClick={() => navigate('/server?tab=people')}>Choose who may run jobs</Button> : null}</Notice>
+);
+
 export function MyJobs({ d, reload }: { d: Hosted; reload: () => void }) {
   const settings = useApi<MySettings>('my-settings'), s = settings.data, m = d.mine, about = 'Your own agent works on them at the times you set, on a fresh copy of the repository, also while your computer is off.';
-  if (!m.allowed) return <Box icon={Timer} title="Your own jobs on this server" about={about}><Notice tone="info">{m.why}</Notice></Box>;
+  if (!m.allowed) return <Box icon={Timer} title="Your own jobs on this server" about={about}><JobsOff why={m.why} manages={d.manages} /></Box>;
   const agents = m.agents.filter((a) => a.connected), ready = m.github && agents.length > 0 && d.access.length > 0;
   return (
     <Box icon={Timer} title="Your own jobs on this server" about={about} action={ready ? <FormAction action="job-add" extra={{ results: true }} confirm label="Add a job" title="Add a job" submit="Add the job" variant="default" onDone={reload}
@@ -119,8 +117,9 @@ export function CompanyAgents({ d, reload }: { d: Hosted; reload: () => void }) 
         <Rows>
           {s.chat.map((c) => <Row key={c.id} name={`${AGENT_NAMES[c.provider] ?? c.provider} (${c.id})`} note="Billed to whoever signs it in"><SignedIn yes={c.signedIn} /><SignInButton what={`server-agent-${c.id}`} name={AGENT_NAMES[c.provider] ?? c.provider} again={c.signedIn} onDone={reload} /><Button size="sm" variant="ghost" aria-label={`Remove ${c.id}`} onClick={() => void perform(() => act('server-chat-remove', { id: c.id, confirm: true }), reload)}><Trash2 /></Button></Row>)}
           {s.agents.map((a) => <Row key={a.provider} name={s.chat.some((c) => c.provider === a.provider) ? `Another ${a.name} account` : a.name} note={a.why ?? (a.installed ? 'With a subscription; you sign in on its own page' : `${a.name} is not installed on this server`)}>{a.installed && !a.why ? <SignInButton what={`server-agent-${a.next}`} name={a.name} onDone={reload} /> : <Badge variant="secondary">Not available</Badge>}</Row>)}
+          <Row name="Gemini and other agents" note="Use them in OneCrew OS on your own computer. This server runs only agents that OneCrew OS keeps away from what it holds, and these are not among them yet."><Badge variant="secondary">On your computer only</Badge></Row>
         </Rows>
-        <p className="text-xs text-muted-foreground">Gemini and other agents work on your own computer. They cannot be kept away from what this server holds, so they are not offered here.</p>
+        <Covers id="ai" />
       </Box>
       <Box icon={MessageCircle} title="What answers the chat" about={d.chat.accounts.length ? using(d.chat) : 'With no account here, each question is answered by the asker\'s own computer while OneCrew OS runs on it.'} action={d.chat.accounts.length ? <ChooseAgent chat={d.chat} models={d.models} onDone={reload} /> : undefined}><p className="text-xs text-muted-foreground">Each assistant can use another account and model: press Customize on its card under Assistants.</p></Box>
     </>
@@ -140,6 +139,23 @@ function Connected({ d }: { d: Hosted }) {
   );
 }
 
+export function HeldChange({ held, mayRule, reload }: { held: Held; mayRule: boolean; reload: () => void }) {
+  return (
+    <Notice>
+      <div className="grid gap-2">
+        <p className="font-medium">Someone pushed a change to who may do what. It is not in force.</p>
+        <p>The commits name {held.by.join(', ') || 'nobody'}. Anyone can write any name there, so ask them before you accept.</p>
+        <ul className="list-disc pl-5">{(held.people.length ? held.people : held.files).map((x) => <li key={x} className="break-words">{x}</li>)}</ul>
+        {held.people.length ? <p className="break-words text-xs">Files: {held.files.join(', ')}</p> : null}
+        {mayRule ? <div className="flex flex-wrap gap-2">
+          <FormAction action="server-held-refuse" confirm extra={{ commit: held.commit }} label="Refuse" size="sm" variant="default" title="Refuse this change?" submit="Refuse it" onDone={reload} description="The access records stay as they are, here and in the repository. Other work in the same push is taken in." fields={[]} />
+          <FormAction action="server-held-accept" confirm extra={{ commit: held.commit }} label="Accept" size="sm" title="Accept this change?" submit="Accept it" onDone={reload} description="It comes into force for everyone at once." fields={[]} />
+        </div> : <p>Only the company owner can accept or refuse it.</p>}
+      </div>
+    </Notice>
+  );
+}
+
 function OnServer({ d, reload }: { d: Hosted; reload: () => void }) {
   const runs = d.manages && Boolean(d.signIns);
   return <PageTabs label="Parts of the server" tabs={[
@@ -149,6 +165,7 @@ function OnServer({ d, reload }: { d: Hosted; reload: () => void }) {
     </> },
     { id: 'records', label: 'Records and copies', show: runs, content: () => (
         <Box icon={FolderGit2} title="Company repository and copies" about="The company's records are kept in git here. The chat answers from the copies, each person only from repositories their teams have." action={<Button variant="outline" onClick={() => void perform(() => act('server-sync', {}), reload)}><RefreshCw />Bring up to date</Button>}>
+          {d.sync?.held ? <HeldChange held={d.sync.held} mayRule={d.mayRule === true} reload={reload} /> : null}
           <Rows>
             <Row name={d.origin ? d.origin.replace(/^https:\/\/github\.com\/|\.git$/g, '') : 'The company repository is only on this server'} note={d.sync?.problem ?? (d.sync ? `Checked ${when(d.sync.at)}` : 'Company repository')}>{d.sync?.problem ? <Badge variant="warning">Not sent</Badge> : null}{d.origin ? null : <FormAction action="server-origin" confirm label="Connect it to GitHub" size="sm" icon={Link2} title="Connect the company repository" submit="Connect" onDone={reload} description="An empty private repository, or the one these records came from." fields={[{ name: 'repo', label: 'Repository', required: true, placeholder: 'acme/acme-os' }]} />}</Row>
             {d.repos?.map((r) => <Row key={r.repo} name={r.repo} note={r.problem ?? (r.at ? `Copied ${when(r.at)}` : undefined)}><Button size="sm" variant="ghost" aria-label={`Remove ${r.repo}`} onClick={() => void perform(() => act('server-repo-remove', { repo: r.repo, confirm: true }), reload)}><Trash2 /></Button></Row>)}
@@ -156,6 +173,7 @@ function OnServer({ d, reload }: { d: Hosted; reload: () => void }) {
           <div><FormAction action="server-repo-add" label="Add a repository to answer from" size="sm" icon={Plus} title="Add a repository" submit="Add" onDone={reload} fields={[{ name: 'repo', label: 'Repository', required: true, placeholder: 'acme/shop' }]} /></div>
         </Box>
     ) },
+    { id: 'access', label: 'Access', show: runs, content: () => <Box icon={KeyRound} title="Who can open what" about="Documents, repositories, the Drive and people who leave are on the Access page." action={<Button variant="outline" asChild><Link to="/access">Open Access</Link></Button>} /> },
     { id: 'people', label: 'People\'s jobs', show: runs, content: () => (
         <Box icon={UserPlus} title="Who may run their own jobs here" about="Each person gets an account of their own on the server. They sign in their own agent, and no one else's jobs or sign-ins are open to it.">
           {d.noJobs ? <Notice tone="info">{d.noJobs}</Notice> : <>

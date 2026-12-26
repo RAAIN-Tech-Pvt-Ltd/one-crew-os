@@ -2,14 +2,15 @@
  * The company's own agent accounts on a company server, and how each is kept from what the server holds. Claude Code is
  * started with no tools at all. Codex keeps a tool that runs code whatever its settings say, so it is started as a
  * system account of its own that can open nothing of the server's: not the company's records, the copies of
- * repositories, another person's home or a sign-in. It knows what the prompt holds and no more (ADR 0031).
+ * repositories, another person's home or a sign-in. It knows what the prompt holds and no more.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { chmodSync, chownSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { nodeSpawner, type Spawner } from '../agentops/providers.ts';
 import type { AgentOpsStore } from '../agentops/store.ts';
 import type { Account, Provider } from '../capacity/accounts.ts';
+import type { Reader } from '../documents/text.ts';
 import { accountSignInFound } from '../agentpane/signed-in.ts';
 
 /** Below every member's number, and never given to a person. */
@@ -37,6 +38,16 @@ export const serverSpawner = (next: Spawner = nodeSpawner): Spawner => (cmd, arg
   if (why || !dir) return Promise.resolve({ code: 1, stdout: '', stderr: why ?? 'Codex has no folder of its own here' });
   chownSync(o.cwd, APART_UID, APART_UID);
   return next('setpriv', drop(cmd, args), { ...o, env: envOf(dir, o.env.PATH) });
+};
+
+/** Reads a file someone else wrote with a program that, on a server, can open that file and nothing else there. */
+export const apartReader: Reader = (command, args, file) => {
+  const alone = whyNotApart() === undefined;
+  if (alone) { chownSync(dirname(file), APART_UID, APART_UID); chownSync(file, APART_UID, APART_UID); }
+  return new Promise((resolve, reject) => {
+    execFile(alone ? 'setpriv' : command, alone ? drop(command, args) : args, { timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 20 * 1024 * 1024, windowsHide: true, encoding: 'utf8', ...(alone ? { env: { PATH: process.env.PATH ?? '', LANG: 'C.UTF-8' } } : {}) },
+      (e, stdout) => { const code = (e as { code?: unknown } | null)?.code; if (code === 'ENOENT') reject(e); else resolve({ code: e ? (typeof code === 'number' ? code : 1) : 0, stdout }); });
+  });
 };
 
 /** The id a new account of the company gets: `chat` was the first Claude Code account, so it keeps its name. */

@@ -30,6 +30,10 @@ test('every place that holds the version moves together, and a mismatch stops it
   assert.throws(() => versionEdits(read, '0.0.9', '9.8.7'), /does not hold version 0\.0\.9/);
 });
 
+test('a record whose Release word is not one of ours stops the release instead of being left out', () => {
+  for (const word of ['feature', 'fix', 'added, docs']) assert.throws(() => parseChange(`# 2026-12-06: A new tab\n\n- **Release:** ${word}\n`), /'A new tab' says Release: .*Use one of: breaking, security, added/);
+});
+
 test('change records become grouped notes; "none" and the template stay out; contributors are credited', () => {
   const rec = (title: string, release: string) => `# 2026-12-06: ${title}\n\n- **Type:** fix\n- **Release:** ${release}\n`;
   const changes = [rec('A new tab', 'added'), rec('A crash on start', 'fixed'), rec('Old flags removed', 'breaking'), rec('Internal tidy', 'none'), rec('Template', 'added | changed | fixed | security | breaking | none')]

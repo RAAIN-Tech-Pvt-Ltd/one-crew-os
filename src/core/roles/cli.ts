@@ -3,9 +3,9 @@
  * listed, switched on or off, run, and its findings reach the Inbox; nothing is written outside this computer until a
  * person approves an Inbox item with --yes.
  */
+import { jsonNamed } from '../named-file.ts';
 import { answerOf, askAgent, askApartFrom, gather, type Answer, type AskAgent } from './agent-run.ts';
 import { applyProfile, PROFILES, setObjectives, STARTER_MONTHLY_CAP } from './profile.ts';
-import { readFileSync } from 'node:fs';
 import { READERS } from './builtin.ts';
 import { ghApi, type GitHubApi } from './github.ts';
 import { behindNote, readSettings, ROLE_NAME, unconnected, OUTPUTS, SOURCES, type Pack, type RoleSettings } from './pack.ts';
@@ -15,6 +15,8 @@ import { deadlines, escalateOverdue, movedFrom } from './deadlines.ts';
 import { check, DEFAULT_LIMITS, exportState, inbox, limitsIn, limitsView, mergeRemote, recordRun, RoleStore, type Finding, type RunOutput } from './store.ts';
 import { send } from '../delivery/send.ts';
 import { aboutCompany } from '../company/about.ts';
+import { readSchedule } from '../schedule/file.ts';
+import { ticking } from '../schedule/install.ts';
 import { hasRegistry } from '../company/people.ts';
 import { deliverHere, resultsHere, roleResult, sendHere } from '../results/here.ts';
 import { scopeView } from '../company/scopes.ts';
@@ -34,16 +36,17 @@ import { READ_ONLY_ARGS } from '../agentops/review.ts';
 import { dataHome } from '../paths.ts';
 import { postsHere } from '../social/report.ts';
 import { join } from 'node:path';
+import { draftOf, promise, settled } from './make.ts';
 import { answerItem, connectable, connectRunner, customizeRole, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
 
-export const ROLE_HELP = `onecrew role [list]   every role assistant: where it comes from, when it runs, whether it is on, and what it still needs
+export const ROLE_HELP = `onecrew role [list] [--json]   every role assistant: where it comes from, when it runs, whether it is on, and what it still needs
 onecrew role show <name>   what the role reads, may produce and spend, and its instructions
 onecrew role on|off <name>   switch a role on or off: on schedules it at its cadence, off removes the job and keeps its findings
 onecrew role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]   connect what it uses, give it what it asks for, and switch it on, in one step
 onecrew role connect|disconnect <source|output>   say what this workspace has connected (${[...SOURCES, ...OUTPUTS].filter((x) => !['repository', 'docs', 'work-map', 'company-records', 'inbox'].includes(x)).join(', ')})
 onecrew role customize <name> [--instructions "<words>"|none] [--account <id>|none] [--model <name>|none] [--effort low|medium|high|none]   what the company tells an assistant, and the account, model and thinking it works with; nothing given shows it
 onecrew role results <name> [<place>,...|none]   where else what it finds goes: github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp, discord; its findings are always in the Inbox
-onecrew role run <name> [--json]   run a role now: the engine reads for itself, or your coding agent does, read-only and within the role's budget; its findings go to the Inbox
+onecrew role run <name> [--trigger <what started it>] [--evidence-only] [--json]   run a role now: the engine reads for itself, or your coding agent does, read-only and within the role's budget; its findings go to the Inbox
 onecrew role connect|disconnect <source|output> --runner <name>   say what a runner (onecrew schedule serve --runner <name>) has connected for itself
 onecrew role place <name> <runner|here>   run a role on your own server or the platform runner, so it works while this computer is off; refused when the runner lacks its connections
 onecrew role export   on a runner: its findings, Inbox items and runs as JSON
@@ -64,13 +67,12 @@ A role does not start when one more run could take it past its monthly budget; t
 
 export const INBOX_HELP = `onecrew inbox [--all] [--json]   what the role assistants found: most severe first, then newest
 onecrew inbox --role <name> [--all] [--json]   the notes other roles sent that role
-onecrew inbox show <id>   the item, its finding, the evidence and what approving would do
-onecrew inbox approve <id> [--yes] [--type bug|improvement|gap|feature|task] [--title "<words>"] [--by <id> [--authority <profile>]]   without --yes, shows what would be written; with --yes, writes it once; --type and --title change a proposed issue first
-onecrew inbox reject <id> --reason "<why>" [--by <id> [--authority <profile>]]   the finding is dismissed and does not come back unless it gets worse
+onecrew inbox show <id>   the item, its finding, the evidence and what approving does
+onecrew inbox approve <id> [--yes] [--to issue|document|drive|chat] [--repo <owner/name>] [--folder <drive folder>] [--app slack|teams|telegram|whatsapp|discord] [--type bug|improvement|gap|feature|task] [--title "<words>"] [--text "<words>"] [--by <id> [--authority <profile>]]   without --yes, shows what is made; with --yes, makes it once: what the assistant proposed, changed as you say, or with --to anything else from any item
+onecrew inbox reject <id> [--reason "<why>"] [--by <id> [--authority <profile>]]   not useful: it is removed and comes back only if it gets worse; the assistant learns from the reason
 onecrew inbox return <id> --reason "<what to fix>" [--by <id> [--authority <profile>]]   send it back to the assistant that wrote it; the reason (200 characters at most) is in its next run
-onecrew inbox done <id> [--by <id> [--authority <profile>]]   acknowledge it: seen, nothing is written, and it leaves the open items
+onecrew inbox done <id> [--by <id> [--authority <profile>]]   mark it as done: nothing is created or sent, and it leaves the open items
 onecrew inbox send <id> <place>,...   send a report or a finding on: github:<owner/name> opens an issue, drive:<folder> writes a document, and slack, teams, telegram, whatsapp or discord sends it to you
-onecrew inbox ignore <id> [--by <id> [--authority <profile>]]   drop it without a reason; it comes back only if it gets worse
 A role that has owners (role-<name> in .onecrew/company/authority.json) takes answers only from someone with one of
 those profiles: --by names you, and with an employee registry your profile comes from it, so --authority is ignored.`;
 
@@ -209,7 +211,7 @@ function store_(root: string, pack: Pack, s: RoleSeams, raw: unknown, trigger: s
   if (check(output, pack, undefined, limits).length === 0) { const r = screen(output as RunOutput); dropped = r.dropped.length; output = r.kept; }
   const now = s.now ?? Date.now();
   const all = packs(root, s).packs;
-  // A role in the middle of the chart opens its briefing with the matters its reports raised (issue 281); the two tops
+  // A role in the middle of the chart opens its briefing with the matters its reports raised; the two tops
   // already write theirs (the daily report and the weekly review).
   const { log, changed } = recordRun(store(root, s), pack, output, { trigger, spent, now, roles: all.map((p) => p.name), route: routeVia(all, readSettings(root).enabled), watchers: watchersOf(all, readSettings(root).enabled), limits, rollup: pack.reportsTo.length > 0 && all.some((p) => p.reportsTo.includes(pack.name)) });
   if (log.outcome === 'ok') tell(root, s, pack.name, changed, now);
@@ -230,6 +232,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
   try {
     if (sub === 'list') {
       const { roles, refused } = roleRows(where(root, s));
+      if (json) { out(JSON.stringify(roles)); return 0; }
       for (const r of roles) out(`${r.name.padEnd(20)} ${r.origin.padEnd(10)} ${r.runner.padEnd(7)} ${r.cadence.padEnd(18)} ${r.state === 'needs' ? `needs: ${r.needs.join('; ')}` : r.state}${r.behind ? `  (${r.behind})` : ''}`);
       for (const r of refused) out(`refused ${r.path}: ${r.errors.join('; ')}`);
       return refused.length ? 1 : 0;
@@ -249,7 +252,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
         out('This workspace:');
       }
     }
-    if (sub === 'runs') { const all = store(root, s).runs(); for (const r of all.slice(-30)) out(`${new Date(r.at).toISOString().slice(0, 16)}  ${r.role.padEnd(20)} ${r.trigger.padEnd(8)} ${r.outcome.padEnd(8)} ${r.findings} findings${r.reason ? `  ${r.reason}` : ''}`); if (!all.length) out('no role has run yet: onecrew role run <name>'); return 0; }
+    if (sub === 'runs') { const all = store(root, s).runs(); if (json) { out(JSON.stringify(all.slice(-30))); return 0; } for (const r of all.slice(-30)) out(`${new Date(r.at).toISOString().slice(0, 16)}  ${r.role.padEnd(20)} ${r.trigger.padEnd(8)} ${r.outcome.padEnd(8)} ${r.findings} findings${r.reason ? `  ${r.reason}` : ''}`); if (!all.length) out('no role has run yet: onecrew role run <name>'); return 0; }
     if (sub === 'connect' || sub === 'disconnect') {
       if (!name || !connectable(name)) { out(ROLE_HELP); return 2; }
       const runner = flag(args, 'runner');
@@ -280,7 +283,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
     }
     if (sub === 'import') {
       if (!name) { out(ROLE_HELP); return 2; }
-      const c = mergeRemote(store(root, s), JSON.parse(readFileSync(name, 'utf8')), s.now);
+      const c = mergeRemote(store(root, s), jsonNamed(name) as never, s.now);
       out(`imported ${c.findings} new or changed findings, ${c.items} Inbox items and ${c.runs} runs; onecrew inbox lists them.`);
       return 0;
     }
@@ -371,6 +374,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       if (args.includes('--connect') || given.repositories.length || given.objectives.length || given.spending || budget !== undefined) for (const l of makeReady(root, pack, given)) out(l);
       const lacks = setupOf(pack, readSettings(root));
       out(switchRole(where(root, s), name, true));
+      if (readSchedule(root).jobs.some((j) => j.role === name && !j.runner) && !(await ticking(root, s.home))) out('This computer does not run scheduled jobs yet, so it will not start by itself. Turn that on once: onecrew schedule install');
       if (lacks.ask.length) out(`It has nothing to work from yet: onecrew role on ${name} ${lacks.ask.map((x) => optionFor[x]).join(' ')}`);
       return 0;
     }
@@ -402,7 +406,7 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       const spentText = flag(args, 'spent');
       const spent = spentText === undefined ? 0 : Number(spentText);
       if (!(spent >= 0)) { out('--spent is the dollars the run cost, 0 or more'); return 2; }
-      return store_(root, pack, s, JSON.parse(readFileSync(file, 'utf8')), trigger, spent, out, json);
+      return store_(root, pack, s, jsonNamed(file) as never, trigger, spent, out, json);
     }
   } catch (e) { out((e as Error).message); return 1; }
   out(ROLE_HELP);
@@ -468,15 +472,20 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
       return 0;
     }
     if (sub === 'approve') {
-      if (!args.includes('--yes')) { for (const l of it.post || it.message ? reviewLines() : preview(settings, f)) out(l); out(`Nothing was written. To write it: onecrew inbox approve ${it.id} --yes`); return 0; }
-      const done = await answerItem(where(root, s), it.id, 'approve', { ...as, ...(flag(args, 'type') || flag(args, 'title') ? { issue: { ...(flag(args, 'type') ? { type: flag(args, 'type')! } : {}), ...(flag(args, 'title') ? { title: flag(args, 'title')! } : {}) } } : {}), ...(s.api ? { api: s.api } : {}), ...(s.now !== undefined ? { now: s.now } : {}) });
-      out(`${done.id}: ${done.result}`);
+      const change = Object.fromEntries((['to', 'repo', 'folder', 'app', 'type', 'title', 'text'] as const).flatMap((k) => (flag(args, k) ? [[k, flag(args, k)!]] : [])));
+      if (!args.includes('--yes')) {
+        if (it.post || it.message || (!Object.keys(change).length && it.kind === 'review')) for (const l of it.post || it.message ? reviewLines() : preview(settings, f)) out(l);
+        else { const d = settled(draftOf(it, f, settings), change); for (const l of [promise(d, f), '', d.text]) out(l); }
+        out(`Nothing was written. To write it: onecrew inbox approve ${it.id} ${Object.entries(change).map(([k, v]) => `--${k} ${JSON.stringify(v)} `).join('')}--yes`);
+        return 0;
+      }
+      const done = await answerItem(where(root, s), it.id, 'approve', { ...as, ...(Object.keys(change).length ? { change } : {}), ...(s.api ? { api: s.api } : {}), ...(s.now !== undefined ? { now: s.now } : {}) });
+      out(`${done.id}: ${done.result}${done.url ? ` ${done.url}` : ''}`);
       return 0;
     }
     if (sub === 'reject') { const r = await answerItem(where(root, s), it.id, 'reject', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} rejected; ${f ? `${f.id} is dismissed and comes back only if it gets worse.` : 'it will not be shown again.'}`); return 0; }
     if (sub === 'return') { const r = await answerItem(where(root, s), it.id, 'return', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} sent back to ${r.role} with your reason; it comes back to you when ${r.role} next finds it.`); return 0; }
-    if (sub === 'done') { const r = await answerItem(where(root, s), it.id, 'done', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} acknowledged.`); return 0; }
-    if (sub === 'ignore') { const r = await answerItem(where(root, s), it.id, 'ignore', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} ignored; it comes back only if it gets worse.`); return 0; }
+    if (sub === 'done') { const r = await answerItem(where(root, s), it.id, 'done', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} is done; nothing was created or sent.`); return 0; }
   } catch (e) { out((e as Error).message); return 1; }
   out(INBOX_HELP);
   return 2;

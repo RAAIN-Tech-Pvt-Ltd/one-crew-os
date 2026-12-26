@@ -13,7 +13,9 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { type Ctx, args, command, dataHome, git, out, readJson, repoRoot, sha256, writeJson, workDir } from '../_shared/kit.ts';
+import { platformMissing } from '../../core/modules/platform-address.ts';
+import { readJson } from '../../core/state.ts';
+import { type Ctx, args, command, dataHome, git, out, repoRoot, sha256, writeJson, workDir } from '../_shared/kit.ts';
 
 const MAX_BUNDLE = 4 * 1024 * 1024;
 const KDF = { N: 1 << 15, r: 8, p: 1 };
@@ -108,7 +110,7 @@ function localStateFile(root: string): string {
 }
 
 function needPlatform(ctx: Ctx): Call {
-  if (!ctx.platform) throw new Error('sync needs the onecrew platform: run onecrew login on this machine');
+  if (!ctx.platform) throw new Error(platformMissing('sync through our server', 'Sync through a folder all your computers reach: onecrew sync cloud on --folder <folder>. The work map itself travels with git'));
   return ctx.platform;
 }
 

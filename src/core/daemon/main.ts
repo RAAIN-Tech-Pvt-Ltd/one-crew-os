@@ -13,7 +13,6 @@ import { inventoryAssets } from '../business/assets.ts';
 import { RunStore } from '../runs/store.ts';
 import { answerAcross, pendingAcross } from '../agentpane/approvals.ts';
 import { sessionBoard, sessionFileDiff } from '../agentpane/board.ts';
-import { automationsView } from '../schedule/overview.ts';
 import { PaneStore } from '../agentpane/sessions.ts';
 import { runsEndpoint, runsStream } from '../runs/api.ts';
 import { redact } from '../agentops/failures.ts';
@@ -25,7 +24,8 @@ import { RoleStore } from '../roles/store.ts';
 import { PROTOCOL_VERSION, createLineParser, encode } from '../protocol.ts';
 import type { DaemonEvent, Message, Request } from '../protocol.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
-import { CONFIG_KEYS } from '../workspace.ts';
+import { withLock } from '../lock.ts';
+import { CONFIG_KEYS, loadConfig } from '../workspace.ts';
 import type { Config } from '../workspace.ts';
 import { Supervisor, VERSION } from './supervisor.ts';
 import { WebHost, type Handover } from '../../web/server.ts';
@@ -35,11 +35,8 @@ import { WebTerminal } from '../../web/terminal.ts';
 import { rolePagesApi } from '../../web/pages.ts';
 import { onecrewEntry } from '../entry.ts';
 import { repoRoot } from '../repo/api.ts';
-import { readSchedule, lastRuns, stateDir, history } from '../schedule/run.ts';
-import { recentNotices } from '../schedule/notify.ts';
-import { jobAudit, jobUsage } from '../schedule/usage.ts';
+import { readSchedule, lastRuns } from '../schedule/run.ts';
 import { AgentOpsStore } from '../agentops/store.ts';
-import { LedgerStore } from '../ledger/store.ts';
 import { listBackground } from '../background.ts';
 import { Observer, load as loadWatch, record as recordWatch, save as saveWatch, type Sample } from '../watch.ts';
 import { execFileSync } from 'node:child_process';
@@ -63,6 +60,7 @@ import { pipelinePageApi } from '../../web/pipeline-page.ts';
 import { sessionPageApi } from '../../web/session-page.ts';
 import { companyPagesApi } from '../../web/company-pages.ts';
 import { commandList } from '../../ui/commands.ts';
+import { services } from '../../ui/project-side.ts';
 import { parseAgentSetting } from '../agents/providers.ts';
 
 const IDLE_EXIT_MS = Number(process.env.ONECREW_IDLE_EXIT_MS ?? 15 * 60 * 1000);
@@ -81,7 +79,7 @@ const paths = workspacePaths(root);
 try {
   ownWorkspace(paths.dir);
 } catch (err) {
-  // Another account's workspace folder: refuse before reading its token, sessions or logs (#267).
+  // Another account's workspace folder: refuse before reading its token, sessions or logs.
   console.error(`onecrewd: ${(err as Error).message}`);
   process.exit(2);
 }
@@ -145,18 +143,19 @@ const handoverFile = join(paths.dir, 'web-handover.json');
 const updatePage = updatePageApi();
 const web = new WebHost({
   update: () => newest(),
-  landing: '/inbox',
   where: () => whereHere(),
   company: new CompanyView(dataHome()),
-  // The web application (src/web/app) when it is built; the older pages otherwise.
-  app: true,
   files: { ...socialPage.files, ...qaPage.files },
   screens: qaPage.screens,
   tapes: qaPage.tapes,
   terminal: new WebTerminal({ cwd: root, command: process.execPath, args: [onecrewEntry(), 'deck'] }),
   endpoints: {
     ...updatePage.endpoints,
-    status: () => supervisor.status(),
+    // Each running project with the first address it printed, so that the page can open it.
+    status: async () => {
+      const s = await supervisor.status();
+      return { ...s, entries: s.entries.map((e) => { const at = e.state === 'running' && e.kind === 'service' ? services([], supervisor.logs(e.name, 2000))[0]?.url : undefined; return at ? { ...e, address: at } : e; }) };
+    },
     workspace: () => ({ root, companions: supervisor.config.companions ?? {} }),
     // Background work, merged into one list the terminal's `jobs` also reads: jobs, supervised processes and schedules.
     jobs: async () => {
@@ -174,33 +173,8 @@ const web = new WebHost({
     commands: () => ({ commands: commandList() }),
     // Agent runs: the list, or one run with the events after `after`, so a browser that reconnects asks for what it missed.
     runs: runsEndpoint(new RunStore(root)),
-    // What each scheduled job ran and spent, the same table `schedule usage` prints.
-    jobusage: async (q) => {
-      let repo: string;
-      try { repo = repoRoot(root); } catch { return { jobs: [] }; }
-      const days = Number(q.get('days') ?? 30);
-      if (!Number.isFinite(days) || days <= 0) throw new Error('days must be a positive number');
-      const ledger = new LedgerStore(new AgentOpsStore(join(dataHome(), 'agentops')).ledgerRoot(), 'schedule-usage');
-      return { days, jobs: jobUsage(history(repo, 10_000), (await ledger.readAll()).records, Date.now(), days) };
-    },
-    // Every job run with what it changed and where it went, the same list `schedule audit` prints.
-    jobaudit: (q) => {
-      let repo: string;
-      try { repo = repoRoot(root); } catch { return { runs: [] }; }
-      const days = Number(q.get('days') ?? 30);
-      if (!Number.isFinite(days) || days <= 0) throw new Error('days must be a positive number');
-      return { days, runs: jobAudit(history(repo, 10_000), Date.now(), days).reverse().slice(0, 100) };
-    },
-    // What the scheduled jobs told the person, the same notices `schedule notices` lists.
-    notices: () => {
-      let repo: string;
-      try { repo = repoRoot(root); } catch { return { notices: [] }; }
-      return { notices: recentNotices(stateDir(repo)) };
-    },
     // The requests waiting for a person in any workspace on this computer, so the page can show them.
     approvals: () => ({ approvals: pendingAcross(new PaneStore(root)) }),
-    // Automations running, waiting and finished: the same rows the terminal's Agents overview shows.
-    automations: () => automationsView(root),
     // Every agent session with its sub-agents, context and uncommitted files.
     // The role pages: Inbox, Briefings, Roles, Connections and Runs, read through the role service.
     ...rolePages.endpoints,
@@ -398,8 +372,9 @@ const handlers: Record<string, Handler> = {
 for (const name of Object.keys(repoApi)) handlers[name] = (p: never) => callRepo(root as string, name, p);
 
 function biz(): BizLayout {
-  const b = supervisor.config.companions?.business;
-  if (!b) throw new Error('this workspace has no business companion; set one with: onecrew init --business <path>');
+  const own = join(supervisor.root, 'business');
+  const b = supervisor.config.companions?.business ?? (existsSync(own) ? own : undefined);
+  if (!b) throw new Error('there is no business folder yet. Make one here: onecrew init --business business --create, or name yours: onecrew init --business <path>');
   if (!existsSync(b)) throw new Error(`the business companion ${b} does not exist; create it with: onecrew init --business ${b} --create`);
   return bizLayout(b);
 }
@@ -430,57 +405,60 @@ async function runModel(product: string, model: string | undefined, env?: Record
 }
 
 function configure(p: { action: 'get' | 'set' | 'unset' | 'list'; key?: string; value?: string }): unknown {
-  const cfg: Config = { ...supervisor.config };
-  if (p.action === 'list') return cfg;
-  const key = p.key ?? '';
-  const isReload = key.startsWith('reloadKeys.');
-  const isOptions = key.startsWith('startOptions.');
-  if (!isReload && !isOptions && !(CONFIG_KEYS as readonly string[]).includes(key)) {
-    throw new Error(`unknown setting '${key}'. Settings: ${CONFIG_KEYS.join(', ')}, reloadKeys.<project>, startOptions.<project>`);
-  }
-  if (p.action === 'get') {
-    if (isReload) return cfg.reloadKeys?.[key.slice(11)] ?? null;
-    if (isOptions) return cfg.startOptions?.[key.slice(13)] ?? null;
-    return (cfg as Record<string, unknown>)[key] ?? null;
-  }
-  const bag = cfg as Record<string, unknown>;
-  if (p.action === 'unset') {
-    if (isReload) { const r = { ...(cfg.reloadKeys ?? {}) }; delete r[key.slice(11)]; cfg.reloadKeys = r; }
-    else if (isOptions) { const o = { ...(cfg.startOptions ?? {}) }; delete o[key.slice(13)]; cfg.startOptions = o; }
-    else delete bag[key];
-  } else {
-    const v = p.value ?? '';
-    if (isOptions) {
-      cfg.startOptions = { ...(cfg.startOptions ?? {}), [key.slice(13)]: v.split(/\s+/).filter(Boolean) };
-    } else if (key === 'autoStart') {
-      const names = v.split(',').map((s) => s.trim()).filter(Boolean);
-      const known = new Set(supervisor.projects().map((x) => x.name));
-      const bad = names.filter((n) => !known.has(n));
-      if (bad.length) throw new Error(`unknown project(s): ${bad.join(', ')}; known: ${[...known].join(', ')}`);
-      cfg.autoStart = names;
-    } else if (key === 'autoStartOnOpen') {
-      cfg.autoStartOnOpen = /^(1|true|yes|on)$/i.test(v);
-    } else if (isReload) {
-      const [reload = 'r', full = 'R'] = v.split(',').map((s) => s.trim());
-      cfg.reloadKeys = { ...(cfg.reloadKeys ?? {}), [key.slice(11)]: { reload, full } };
-    } else if (key === 'defaultProjects') {
-      cfg.defaultProjects = v.split(',').map((s) => s.trim()).filter(Boolean);
-    } else if (key === 'agent') {
-      // Records which agent and how it signs in; never a key (anything else, a key included, is refused).
-      cfg.agent = parseAgentSetting(v, cfg.agent);
-    } else if (key === 'autoDash') {
-      cfg.autoDash = /^(1|true|yes|on)$/i.test(v);
-    } else if (key === 'graceMs') {
-      const n = Number(v);
-      if (!Number.isFinite(n) || n < 0) throw new Error('graceMs must be a number of milliseconds');
-      cfg.graceMs = n;
-    } else {
-      bag[key] = v;
+  // Read again rather than taken from memory: the file may have been changed by a command or by hand since.
+  return withLock(`${paths.config}.lock`, () => {
+    const cfg: Config = loadConfig(paths.config);
+    if (p.action === 'list') return cfg;
+    const key = p.key ?? '';
+    const isReload = key.startsWith('reloadKeys.');
+    const isOptions = key.startsWith('startOptions.');
+    if (!isReload && !isOptions && !(CONFIG_KEYS as readonly string[]).includes(key)) {
+      throw new Error(`unknown setting '${key}'. Settings: ${CONFIG_KEYS.join(', ')}, reloadKeys.<project>, startOptions.<project>`);
     }
-  }
-  writeJsonAtomic(paths.config, cfg);
-  supervisor.reloadConfig();
-  return supervisor.config;
+    if (p.action === 'get') {
+      if (isReload) return cfg.reloadKeys?.[key.slice(11)] ?? null;
+      if (isOptions) return cfg.startOptions?.[key.slice(13)] ?? null;
+      return (cfg as Record<string, unknown>)[key] ?? null;
+    }
+    const bag = cfg as Record<string, unknown>;
+    if (p.action === 'unset') {
+      if (isReload) { const r = { ...(cfg.reloadKeys ?? {}) }; delete r[key.slice(11)]; cfg.reloadKeys = r; }
+      else if (isOptions) { const o = { ...(cfg.startOptions ?? {}) }; delete o[key.slice(13)]; cfg.startOptions = o; }
+      else delete bag[key];
+    } else {
+      const v = p.value ?? '';
+      if (isOptions) {
+        cfg.startOptions = { ...(cfg.startOptions ?? {}), [key.slice(13)]: v.split(/\s+/).filter(Boolean) };
+      } else if (key === 'autoStart') {
+        const names = v.split(',').map((s) => s.trim()).filter(Boolean);
+        const known = new Set(supervisor.projects().map((x) => x.name));
+        const bad = names.filter((n) => !known.has(n));
+        if (bad.length) throw new Error(`unknown project(s): ${bad.join(', ')}; known: ${[...known].join(', ')}`);
+        cfg.autoStart = names;
+      } else if (key === 'autoStartOnOpen') {
+        cfg.autoStartOnOpen = /^(1|true|yes|on)$/i.test(v);
+      } else if (isReload) {
+        const [reload = 'r', full = 'R'] = v.split(',').map((s) => s.trim());
+        cfg.reloadKeys = { ...(cfg.reloadKeys ?? {}), [key.slice(11)]: { reload, full } };
+      } else if (key === 'defaultProjects') {
+        cfg.defaultProjects = v.split(',').map((s) => s.trim()).filter(Boolean);
+      } else if (key === 'agent') {
+        // Records which agent and how it signs in; never a key (anything else, a key included, is refused).
+        cfg.agent = parseAgentSetting(v, cfg.agent);
+      } else if (key === 'autoDash') {
+        cfg.autoDash = /^(1|true|yes|on)$/i.test(v);
+      } else if (key === 'graceMs') {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) throw new Error('graceMs must be a number of milliseconds');
+        cfg.graceMs = n;
+      } else {
+        bag[key] = v;
+      }
+    }
+    writeJsonAtomic(paths.config, cfg);
+    supervisor.reloadConfig();
+    return supervisor.config;
+  });
 }
 
 function onConnection(socket: Socket): void {

@@ -1,5 +1,5 @@
 /**
- * Setting the company Drive up and writing records into it (issue 171). Setup creates the layout's folders that are
+ * Setting the company Drive up and writing records into it. Setup creates the layout's folders that are
  * missing, under the top folder the company shared, and records their ids; it never renames, moves or removes a folder
  * that exists. Exports write OneCrew's records as Sheets in their department's folder: one Sheet per week for the
  * timeclock, made the first time and updated after.
@@ -7,17 +7,20 @@
 import type { DriveApi, DriveFile } from './api.ts';
 import { FOLDER, SHEET } from './api.ts';
 import { mayOpen, type Person } from './access.ts';
-import { parentKey, type DriveConfig, type Expanded } from './layout.ts';
+import { depthOf, parentKey, TOP, type DriveConfig, type Expanded } from './layout.ts';
 
 /** Folders the layout needs that the company's Drive does not have yet, made in order, parents first. */
 export async function setUp(api: DriveApi, layout: Expanded[], config: DriveConfig, rootId: string): Promise<{ config: DriveConfig; made: string[]; kept: string[] }> {
-  const folders: Record<string, string> = { ...config.folders, company: config.folders.company ?? rootId };
+  const folders: Record<string, string> = { ...config.folders };
+  // The folder the company gave holds the structure and is no part of it.
+  for (const [k, id] of Object.entries(folders)) if (id === rootId) delete folders[k];
+  // Unless it is the top folder itself, as when OneCrew made it.
+  if ((await api.file(rootId))?.name === TOP) folders.onecrew = rootId;
   const made: string[] = [];
   const kept: string[] = [];
-  const ordered = [...layout].sort((a, b) => a.key.split('/').length - b.key.split('/').length);
+  const ordered = [...layout].sort((a, b) => depthOf(layout, a) - depthOf(layout, b));
   for (const e of ordered) {
-    if (e.key === 'company') { kept.push(e.key); continue; }
-    const parent = folders[parentKey(e.key) ?? 'company'] ?? folders.company!;
+    const up = parentKey(e), parent = up === undefined ? rootId : folders[up]!;
     if (folders[e.key] && (await api.file(folders[e.key]!))) { kept.push(e.key); continue; }
     // A folder of the same name already under the parent is used as it is, not made again.
     const existing = (await api.children(parent)).find((f) => f.mimeType === FOLDER && f.name === e.name);

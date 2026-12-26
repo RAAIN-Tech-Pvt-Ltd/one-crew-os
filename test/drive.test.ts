@@ -1,4 +1,4 @@
-// The company Drive (issue 171): one layout every company gets, access from the employee registry and the Drive's own
+// The company Drive: one layout every company gets, access from the employee registry and the Drive's own
 // sharing, read fresh at every check, a stand-in Drive to build against, and no way to delete or move anything.
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
@@ -77,9 +77,9 @@ test('a file outside every mapped folder is closed to everyone', async () => {
   const { api, layout, config } = await company();
   const stray = await api.create(api.root().id, 'Unsorted', 'application/vnd.google-apps.folder');
   const f = await api.create(stray.id, 'notes', 'text/plain', { text: 'x', type: 'text/plain' });
-  // The stray folder is under the top folder, so it falls under Company: everyone reads, only the owner writes.
-  assert.equal((await mayOpen(api, layout, config, eli, f.id)).ok, true);
-  assert.equal((await mayOpen(api, layout, config, eli, f.id, true)).ok, false);
+  // Beside the structure, a folder belongs to no entry of it, so nobody opens it through OneCrew.
+  assert.match((await mayOpen(api, layout, config, eli, f.id)).why, /outside every folder/);
+  assert.match((await mayOpen(api, layout, config, owner, f.id)).why, /outside every folder/);
   const unmapped = { ...config, folders: {} };
   assert.match((await mayOpen(api, layout, unmapped, owner, f.id)).why, /outside every folder/);
 });
@@ -87,7 +87,8 @@ test('a file outside every mapped folder is closed to everyone', async () => {
 test('setup makes only what is missing, uses a folder of the same name, and changes nothing that exists', async () => {
   const api = new StandInDrive(undefined, [{ type: 'domain', role: 'writer', domain: 'acme.test' }]);
   const top = api.root();
-  const legal = await api.create(top.id, 'Legal and certificates', 'application/vnd.google-apps.folder');
+  const os = await api.create(top.id, 'OneCrew OS', 'application/vnd.google-apps.folder'), restricted = await api.create(os.id, 'Restricted', 'application/vnd.google-apps.folder');
+  const legal = await api.create(restricted.id, 'Legal', 'application/vnd.google-apps.folder');
   const layout = expand(people);
   const first = await setUp(api, layout, { version: 1, backend: 'stand-in', folders: {} }, top.id);
   assert.equal(first.config.folders['company/legal'], legal.id, 'the existing folder is used');
@@ -152,8 +153,8 @@ test('onecrew company drive: setup on the stand-in, the layout for one person, a
   const config: DriveConfig = readConfig(root);
   assert.ok(config.folders['hr/employees/eli'] && config.folders['departments/engineering']);
   const layout = (await run('layout', '--as', 'eli')).text;
-  assert.match(layout, /— {3} {2} {2}Contracts/);
-  assert.match(layout, /open {2} {4}eli/);
+  assert.match(layout, /— {3} +Contracts/);
+  assert.match(layout, /open {2} +eli/);
   assert.match((await run('files', '--as', 'eli')).text, /eli may open no files yet/);
   setStatus(root, 'eli', 'offboarded');
   assert.match((await run('check', config.folders['company/knowledge']!, '--as', 'eli')).text, /^no:/);

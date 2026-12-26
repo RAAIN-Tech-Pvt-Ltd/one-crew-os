@@ -13,7 +13,7 @@ import type { Pack } from '../src/core/roles/pack.ts';
 import { answerItem, storeAt, type Where } from '../src/core/roles/service.ts';
 import { recordRun } from '../src/core/roles/store.ts';
 
-// A GitHub issue as a delivery target, and answering an Inbox item from it (issue 260).
+// A GitHub issue as a delivery target, and answering an Inbox item from it.
 
 interface FakeIssue { number: number; title: string; body: string; state: string; comments: { id: number; body: string; user: { id: number; login: string; type?: string } }[] }
 /** An in-memory GitHub: issues, comments, search by body text. Records every write. */

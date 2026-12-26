@@ -1,5 +1,5 @@
 /**
- * A note nobody answers moves up on a deadline (ADR 0014, issue 275). Each severity has a time to answer; a note still
+ * A note nobody answers moves up on a deadline. Each severity has a time to answer; a note still
  * open past it closes for the role that missed it and goes to the next role that is on up the chart, and past the top
  * to a person. The move is recorded on the finding with the note's age and why the role did not answer, and the role's
  * next prompt says which of its notes moved.
@@ -60,33 +60,35 @@ function nextUp(role: string, chart: Readonly<Record<string, readonly string[]>>
 
 /** Moves every role note that is past its deadline one level up. Returns what moved; running it again moves nothing more until a new deadline passes. */
 export function escalateOverdue(store: RoleStore, packs: readonly Pick<Pack, 'name' | 'reportsTo'>[], enabled: readonly string[], limits: Readonly<Record<Severity, number>>, now: number): Moved[] {
-  const s = store.load();
-  const chart = Object.fromEntries(packs.map((p) => [p.name, p.reportsTo]));
-  const on = new Set(enabled);
-  const moved: Moved[] = [];
-  const open = (i: Item): boolean => i.status === 'open' || i.status === 'failed';
-  for (const it of [...s.items]) {
-    if (!it.to || it.status !== 'open' || now - it.createdAt < limits[it.severity]) continue;
-    const from = it.to;
-    const to = nextUp(from, chart, on);
-    const took = age(now - it.createdAt);
-    const why = whyUnanswered(store, from, it.createdAt);
-    Object.assign(it, { status: 'read', reason: `${ESCALATED}no answer from ${from} in ${took}; ${why}`, updatedAt: now });
-    const f = s.findings.find((x) => x.id === it.findingId);
-    const there = s.items.some((i) => i.findingId !== undefined && i.findingId === it.findingId && i.id !== it.id && open(i) && (to === null ? !i.to : i.to === to));
-    let item: string | undefined;
-    if (!there) {
-      item = `I-${String(s.next.I++).padStart(4, '0')}`;
-      s.items.push({ id: item, kind: it.kind, role: it.role, title: it.title, severity: it.severity, ...(it.findingId ? { findingId: it.findingId } : {}), text: [`Moved up: ${from} did not answer in ${took} (${why}).`, ...(it.text ?? [])], status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
+  return store.alone(() => {
+    const s = store.load();
+    const chart = Object.fromEntries(packs.map((p) => [p.name, p.reportsTo]));
+    const on = new Set(enabled);
+    const moved: Moved[] = [];
+    const open = (i: Item): boolean => i.status === 'open' || i.status === 'failed';
+    for (const it of [...s.items]) {
+      if (!it.to || it.status !== 'open' || now - it.createdAt < limits[it.severity]) continue;
+      const from = it.to;
+      const to = nextUp(from, chart, on);
+      const took = age(now - it.createdAt);
+      const why = whyUnanswered(store, from, it.createdAt);
+      Object.assign(it, { status: 'read', reason: `${ESCALATED}no answer from ${from} in ${took}; ${why}`, updatedAt: now });
+      const f = s.findings.find((x) => x.id === it.findingId);
+      const there = s.items.some((i) => i.findingId !== undefined && i.findingId === it.findingId && i.id !== it.id && open(i) && (to === null ? !i.to : i.to === to));
+      let item: string | undefined;
+      if (!there) {
+        item = `I-${String(s.next.I++).padStart(4, '0')}`;
+        s.items.push({ id: item, kind: it.kind, role: it.role, title: it.title, severity: it.severity, ...(it.findingId ? { findingId: it.findingId } : {}), text: [`Moved up: ${from} did not answer in ${took} (${why}).`, ...(it.text ?? [])], status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
+      }
+      if (f) {
+        if (to === null) f.level = 'person';
+        f.history.push({ at: now, change: `escalated from ${from} to ${to ?? 'a person'} after ${took} without an answer: ${why}` });
+      }
+      moved.push({ note: it.id, from, to, age: took, why, title: it.title, severity: it.severity, ...(item ? { item } : {}) });
     }
-    if (f) {
-      if (to === null) f.level = 'person';
-      f.history.push({ at: now, change: `escalated from ${from} to ${to ?? 'a person'} after ${took} without an answer: ${why}` });
-    }
-    moved.push({ note: it.id, from, to, age: took, why, title: it.title, severity: it.severity, ...(item ? { item } : {}) });
-  }
-  if (moved.length) store.save(s);
-  return moved;
+    if (moved.length) store.save(s);
+    return moved;
+  });
 }
 
 /** The notes to `role` that moved up because it did not answer them, since its last successful run. */

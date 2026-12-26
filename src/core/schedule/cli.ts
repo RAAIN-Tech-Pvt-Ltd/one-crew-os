@@ -181,7 +181,7 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
     for (const w of [...scheduleWarnings(schedule), ...sharedProblems(schedule, runnerName())]) io.out(`Warning: ${w}`);
     if (schedule.defaultRunner) io.out(`Jobs that name no runner run on ${schedule.defaultRunner}.`);
     const cap = platformCap(licenseCheck(io));
-    io.out(`Automations on our platform: ${onPlatform(schedule.jobs).length} of ${cap}. On this computer or your own server: no limit (use --runner <name>; the name ${PLATFORM_RUNNER} is ours).`);
+    if (onPlatform(schedule.jobs).length) io.out(`Automations on our platform: ${onPlatform(schedule.jobs).length} of ${cap}. On this computer or your own server: no limit (use --runner <name>; the name ${PLATFORM_RUNNER} is ours).`);
     io.out('');
     io.out(on ? `This computer runs them every 15 minutes (${p.system}).` : 'This computer does not run them yet: onecrew schedule install (or onecrew schedule export github).');
     return 0;

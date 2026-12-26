@@ -1,5 +1,5 @@
 /**
- * Asking a person in their chat to approve a post (issue 386). This is the one message that carries what it is about: the
+ * Asking a person in their chat to approve a post. This is the one message that carries what it is about: the
  * approver has to read the whole post. So it never goes through the delivery rules, which could reach anyone: it is sent
  * to one approver at a time, to the id the employee registry holds for them. With a key its buttons answer through the
  * company's hub; without one it says where to answer.

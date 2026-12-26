@@ -13,7 +13,7 @@ import type { GitHubApi } from '../roles/github.ts';
 import { ISSUE_TYPES, type IssueType } from '../roles/store.ts';
 import { alive } from '../runs/store.ts';
 import { askHealth } from '../services/health.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { readCases, type Case, type Target } from './cases.ts';
 import { failureOf } from './findings.ts';
 import { itemsUnder } from './issue.ts';
@@ -42,11 +42,11 @@ export const openPulls = (api: GitHubApi, repo: string): Pull[] => (api.call('GE
 const stateFile = (root: string, home?: string): string => join(qaDir(root, home), 'pulls.json');
 /** What is known of each pull request, the newest first. A test whose process is gone did not finish. */
 export function pullRecords(root: string, home?: string): PullRecord[] {
-  return Object.values(readJson<Record<string, PullRecord>>(stateFile(root, home), {}))
+  return Object.values(readRecord<Record<string, PullRecord>>(stateFile(root, home), {}))
     .map((r) => (r.outcome === 'running' && !(r.pid && alive(r.pid)) ? { ...r, outcome: 'blocked' as const, said: 'the test ended before it was done' } : r)).sort((a, b) => b.at - a.at);
 }
 export function keepRecord(root: string, r: PullRecord, home?: string): void {
-  const all = readJson<Record<string, PullRecord>>(stateFile(root, home), {});
+  const all = readRecord<Record<string, PullRecord>>(stateFile(root, home), {});
   all[r.number] = r;
   const kept = Object.values(all).sort((a, b) => b.at - a.at).slice(0, 200);
   mkdirSync(qaDir(root, home), { recursive: true, mode: 0o700 });
@@ -170,7 +170,7 @@ async function bringUp(d: RunDeps, code: string, api: GitHubApi, repo: string, p
       }
       if (!how?.start) {
         if (code === d.root) { where.push('this checkout'); continue; }
-        throw new Error(`nothing says how a pull request of ${name} is started. Add projects.${name}.pulls to .onecrew/qa.json: "start" with the command that runs the app, or "preview" with the address your previews get`);
+        throw new Error(`nothing says how a pull request of ${name} is started. Say it: onecrew qa app ${name} --start "<command>", or --preview with the address your previews get`);
       }
       const folder = join(code, relative(d.root, d.folder(name) ?? d.root)), ask = { ...(project.url ? { url: project.url } : {}), ...(project.health ? { healthPath: project.health } : {}) };
       if (project.url && (await askHealth(ask)).health === 'ok') throw new Error(`${project.url} is already in use by another copy of the app; stop it, or give pull requests a preview address`);

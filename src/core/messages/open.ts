@@ -1,5 +1,5 @@
 /**
- * Handing a message to the app a person already uses (issue 81): an address that opens the app with the words in it, so
+ * Handing a message to the app a person already uses: an address that opens the app with the words in it, so
  * they read it there and press Send themselves. It needs no bot and no secret. Slack and Discord take no words in an
  * address, so for those the words go on the clipboard first.
  */

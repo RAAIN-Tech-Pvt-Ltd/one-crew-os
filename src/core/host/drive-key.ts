@@ -10,7 +10,7 @@ import type { DriveApi } from '../drive/api.ts';
 import { setUp } from '../drive/company-drive.ts';
 import { GoogleDrive, type OAuthKey, type ServiceKey } from '../drive/google.ts';
 import { expand, readConfig, writeConfig } from '../drive/layout.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 
 const file = (home: string): string => join(home, 'host', 'drive-key.json');
 
@@ -21,7 +21,7 @@ export function useDriveKey(home: string, env: NodeJS.ProcessEnv = process.env):
 }
 
 const driveAccount = (home: string): string | undefined => { const k = readKept(home); return k.account ?? k.client_email; };
-export const readKept = (home: string): Partial<ServiceKey & OAuthKey> => readJson(file(home), {});
+export const readKept = (home: string): Partial<ServiceKey & OAuthKey> => readRecord(file(home), {});
 export function keepDriveKey(home: string, key: ServiceKey | OAuthKey): void { writeJsonAtomic(file(home), key, 0o600); useDriveKey(home); }
 
 export function driveState(root: string, home: string): { account?: string; folders: number; of: number } {

@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Gh } from '../git/github.ts';
+import { readQueueFile } from '../work/queue-file.ts';
 import { checkState, linkedIssues, type IssueSnapshot, type PullSnapshot, type Snapshot } from './reconcile.ts';
 
 export interface ProjectRef { owner: string; number: number }
@@ -13,7 +14,7 @@ export interface ProjectRef { owner: string; number: number }
 export function claimsOf(root: string): Map<number, string> {
   const read = (path: string): Record<string, unknown> => { try { return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> : {}; } catch { return {}; } };
   const dir = read(join(root, '.onecrew', 'standards.json')).workDir;
-  const items = read(join(root, typeof dir === 'string' ? dir : '.todo', 'queue.json')).items as Record<string, { status?: string; key?: string; claim?: { agent?: string } }> | undefined;
+  const items = readQueueFile(join(root, typeof dir === 'string' ? dir : '.todo', 'queue.json'))?.items;
   const out = new Map<number, string>();
   for (const i of Object.values(items ?? {})) {
     const n = /#(\d+)$/.exec(i.key ?? '')?.[1];

@@ -31,8 +31,8 @@ only to change something.
 ```
 onecrew setup            # asks; one repository takes four questions
 onecrew setup --all      # every step
-onecrew setup --yes      # take every default (leaves the standards kit out)
-onecrew setup --yes --standards standard   # the defaults, with the standards kit
+onecrew setup --yes      # no questions: the defaults for one repository, without the rules
+onecrew setup --yes --standards standard   # the same, with the standards kit
 onecrew setup --help     # flags that pre-answer steps
 ```
 

@@ -6,8 +6,9 @@ import { Building2, Laptop, LogOut, Menu, MessageCircle, Moon, PanelLeftClose, S
 import { PAGES, pageFor, PLACE_ICONS, PLACES } from '../pages.ts';
 import type { WhereBadge } from '../../../../core/places.ts';
 import { navigate, useLocation } from '../router.ts';
-import { useApi, via, type CompanySwitch, type HostInfo } from '../api.ts';
-import { Notice, openCompany } from './app.tsx';
+import { act, GONE, onHost, useApi, useReach, via, type CompanySwitch, type HostInfo } from '../api.ts';
+import { Notice, openCompany, perform } from './app.tsx';
+import { NativeSelect } from './ui/input.tsx';
 import { cn } from '../lib/utils.ts';
 import { Button } from './ui/button.tsx';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog.tsx';
@@ -106,6 +107,28 @@ function Whose({ view }: { view: CompanySwitch }) {
   return <div role="group" aria-label="Whose pages to show" className="mx-3 mt-3 flex gap-1 rounded-lg bg-muted p-1">{choice(false, 'My computer', Laptop, 'Your projects, agents and files')}{choice(true, 'Company', Building2, `What ${name} holds, as you`)}</div>;
 }
 
+/** Which part of the company the Inbox, reports and runs are about, for a company that has more than one. */
+function ScopePick() {
+  const d = useApi<{ scope: string; choices: string[] }>('scope').data;
+  if (!d?.choices || d.choices.length < 2) return null;
+  const name = (c: string): string => { const [kind = '', id] = c.split(':'); return id ? `${id} (${kind})` : 'The whole company'; };
+  return <label className="mx-3 mt-3 grid gap-1 text-xs text-muted-foreground">Showing
+    <NativeSelect value={d.scope} onChange={(e) => void perform(() => act('scope', { scope: e.target.value }), () => location.reload())}>{d.choices.map((c) => <option key={c} value={c}>{name(c)}</option>)}</NativeSelect></label>;
+}
+
+/** Says that what is shown is from before, when the server behind the page stopped or no longer knows this sign-in. */
+function Unreachable() {
+  const reach = useReach();
+  if (reach === 'ok') return null;
+  const start = <>Run <code className="font-mono">onecrew ui start</code> in a terminal and open the link it prints.</>;
+  return (
+    <div role="alert" className="mb-6"><Notice tone="warning"><span className="flex flex-wrap items-center justify-between gap-2">
+      <span><b>{reach === 'gone' ? GONE : 'You are signed out.'}</b> What you see here may be out of date. {onHost ? (reach === 'gone' ? 'This page looks again by itself.' : '') : start}</span>
+      {onHost && reach === 'signed-out' ? <Button size="sm" variant="outline" onClick={() => { location.href = `/?back=${encodeURIComponent(location.pathname + location.search)}`; }}>Sign in again</Button> : null}
+    </span></Notice></div>
+  );
+}
+
 export function Shell({ children, terminal, host, where, view }: { view?: CompanySwitch; children: ReactNode; terminal: boolean; /** Where the product runs, as the badge says it. */ where?: WhereBadge; /** On a company server: whose it is, who is signed in and the pages it has. */ host?: HostInfo }) {
   const pages = host?.pages ? PAGES.filter((p) => host.pages!.includes(p.path) || host.elsewhere?.includes(p.path)) : PAGES;
   // One panel beside the page at a time: the company chat, or one agent session.
@@ -165,6 +188,7 @@ export function Shell({ children, terminal, host, where, view }: { view?: Compan
             <Button variant="ghost" size="icon-sm" className="ml-auto lg:hidden" aria-label="Close the menu" onClick={() => setNav(false)}><PanelLeftClose /></Button>
           </div>
           {view ? <Whose view={view} /> : null}
+          {host ? null : <ScopePick />}
           <nav className="flex-1 overflow-y-auto px-3 py-3">
             <ul className="grid gap-1">
               {places.map((g) => {
@@ -193,20 +217,20 @@ export function Shell({ children, terminal, host, where, view }: { view?: Compan
             </nav>
             {where ? <Tooltip label={where.about}><Badge variant={WHERE[where.kind]} tabIndex={0} className="min-w-0 shrink" aria-label={`${where.label}. ${where.about}`}><span className="truncate max-md:hidden">{where.label}</span><span className="md:hidden">{where.short}</span></Badge></Tooltip> : null}
             {newer.data?.update ? <Link to="/settings?tab=version" className="shrink-0"><Badge variant="warning">Update {newer.data.update}</Badge></Link> : null}
-            <button onClick={() => setPalette(true)} className="ml-auto flex h-9 w-full max-w-xs items-center gap-2 rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted max-sm:w-9 max-sm:px-2.5" aria-label="Search everything">
-              <Search className="size-4 shrink-0" aria-hidden /><span className="max-sm:hidden">Search…</span><kbd className="ml-auto rounded border bg-card px-1.5 font-mono text-[11px] max-sm:hidden">Ctrl K</kbd>
+            <button onClick={() => setPalette(true)} className="ml-auto flex h-9 w-full max-w-xs items-center gap-2 rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted max-sm:w-9 max-sm:px-2.5" title="Search everything">
+              <Search className="size-4 shrink-0" aria-hidden /><span className="max-sm:sr-only">Search…</span><kbd aria-hidden className="ml-auto rounded border bg-card px-1.5 font-mono text-[11px] max-sm:hidden">Ctrl K</kbd>
             </button>
             <Tooltip label={`Theme: ${themeName}`}><Button variant="ghost" size="icon" aria-label={`Theme: ${themeName}. Switch to ${nextName}`} onClick={() => setTheme(next[theme])}><ThemeIcon /></Button></Tooltip>
             <Tooltip label="Ask about your company"><Button variant={chat ? 'secondary' : 'ghost'} size="icon" aria-label={chat ? 'Close the company chat' : 'Open the chat'} aria-pressed={chat} onClick={() => (chat ? close() : setPanel({ kind: 'chat' }))}><MessageCircle /></Button></Tooltip>
             {terminal ? <Tooltip label={drawer ? 'Hide the terminal (Ctrl `)' : 'Show the terminal (Ctrl `)'}><Button variant={drawer ? 'secondary' : 'ghost'} size="icon" aria-pressed={drawer} aria-label={drawer ? 'Hide the terminal' : 'Show the terminal'} onClick={() => setDrawer((d) => !d)}><SquareTerminal /></Button></Tooltip> : null}
           </header>
-          {parts.length > 1 ? <nav aria-label={`Parts of ${page!.group}`} className="shrink-0 overflow-x-auto border-b bg-card/80 px-4"><ul ref={tabs} className="flex w-max gap-1">
-            {parts.map((p) => <li key={p.path}><Link to={p.path} aria-current={p.path === path ? 'page' : undefined} className={cn('-mb-px flex h-10 items-center gap-2 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors', p.path === path ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{p.title}{away(p.path) ? <Laptop className="size-3.5 shrink-0 opacity-60" role="img" aria-label="On your own computer" /> : null}</Link></li>)}
+          {parts.length > 1 ? <nav aria-label={`Parts of ${page!.group}`} className="shrink-0 overflow-x-auto overflow-y-hidden border-b bg-card/80 px-4"><ul ref={tabs} className="flex w-max gap-1">
+            {parts.map((p) => <li key={p.path}><Link to={p.path} aria-current={p.path === path ? 'page' : undefined} className={cn('flex h-10 items-center gap-2 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors', p.path === path ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{p.title}{away(p.path) ? <Laptop className="size-3.5 shrink-0 opacity-60" role="img" aria-label="On your own computer" /> : null}</Link></li>)}
           </ul></nav> : null}
           <div className="relative flex min-h-0 flex-1">
             {/* Positioned, so a label hidden from sight far down a page is placed in it and does not make the window scroll too. */}
             <main id="content" tabIndex={-1} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto outline-none', panel && full && 'hidden')}>
-              {/* Pages lay out by the space they have, which an open panel takes from. */}<div className="@container mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 sm:py-8"><PanelContext.Provider value={{ panel, open: setPanel }}>{view && !view.on && page?.place === 'company' ? <div className="mb-6"><Notice tone="info"><span className="flex flex-wrap items-center justify-between gap-2">These are the records kept on this computer. Your company's are on {new URL(view.address).host}.<Button size="sm" variant="outline" onClick={() => openCompany(true)}>Show the company's</Button></span></Notice></div> : null}{children}</PanelContext.Provider></div>
+              {/* Pages lay out by the space they have, which an open panel takes from. */}<div className="@container mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 sm:py-8"><PanelContext.Provider value={{ panel, open: setPanel }}><Unreachable />{view && !view.on && page?.place === 'company' ? <div className="mb-6"><Notice tone="info"><span className="flex flex-wrap items-center justify-between gap-2">These are the records kept on this computer. Your company's are on {new URL(view.address).host}.<Button size="sm" variant="outline" onClick={() => openCompany(true)}>Show the company's</Button></span></Notice></div> : null}{children}</PanelContext.Provider></div>
             </main>
             {chat ? <Suspense fallback={null}><ChatPanel key={panel?.kind === 'chat' ? `${panel.as ?? ''}:${panel.ask ?? ''}` : ''} {...(panel?.kind === 'chat' ? { start: { ask: panel.ask ?? '', as: panel.as ?? '' } } : {})} full={full} setFull={setFull} onClose={close} /></Suspense> : null}
             {panel?.kind === 'session' ? <Suspense fallback={null}><SessionPanel key={panel.id} id={panel.id} full={full} setFull={setFull} onClose={close} /></Suspense> : null}

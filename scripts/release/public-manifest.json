@@ -45,6 +45,7 @@
     "test/platform-services.test.ts",
     "test/platform-feedback.test.ts",
     "test/module-platform.test.ts",
+    "test/billing-two-subscriptions.test.ts",
     "test/paid-module.test.ts",
     "test/deploy.test.ts",
     "test/brand.test.ts",
@@ -116,6 +117,18 @@
         "scripts/"
       ],
       "why": "published code must not import the closed/ folder (exclude the file, or move what it needs out of closed/)"
+    },
+    {
+      "pattern": "(^|\\n)[^\\n]*(//|\\*|# [^\\n]) ?[^\\n]*(\\bADRs? \\d{4}|\\((issues?|decisions?) #?\\d+|\\(W-\\d+\\))",
+      "in": [
+        "src/",
+        "bin/",
+        "test/",
+        "packaging/",
+        "scripts/",
+        "deploy/"
+      ],
+      "why": "a comment names an issue or a decision record nobody outside can open: say the reason in words"
     }
   ]
 }

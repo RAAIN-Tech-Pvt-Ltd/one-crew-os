@@ -795,7 +795,11 @@ async function usage(args: string[], json: boolean, io: OpsIO): Promise<number> 
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' });
       res.end(dashboardHtml('onecrew usage', s2, io.now()));
     });
-    await new Promise<void>((ok) => server.listen(port, '127.0.0.1', ok));
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Usage('--port is a number from 1 to 65535');
+    await new Promise<void>((ok, fail) => {
+      server.once('error', (e: NodeJS.ErrnoException) => fail(e.code === 'EADDRINUSE' ? new Usage(`port ${port} is in use, perhaps by a dashboard that is already open: http://127.0.0.1:${port}/. Take another one: onecrew usage dashboard --port ${port + 1}`) : e));
+      server.listen(port, '127.0.0.1', ok);
+    });
     io.out(`Dashboard on http://127.0.0.1:${port}/ (this machine only). Stop with Ctrl+C.`);
     await new Promise(() => undefined);
     return 0;

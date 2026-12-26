@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataHome } from '../paths.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { Job } from './schedule.ts';
 
 export type Template = Partial<Omit<Job, 'id' | 'at' | 'paused' | 'lastRun'>> & { description?: string };
@@ -65,7 +65,7 @@ const userFile = (home?: string): string => join(home ?? dataHome(), 'job-templa
 const repoFile = (root: string): string => join(root, '.onecrew', 'job-templates.json');
 
 type Store = Record<string, Template>;
-const read = (file: string): Store => readJson<Store>(file, {});
+const read = (file: string): Store => readRecord<Store>(file, {});
 
 export interface Found { name: string; scope: Scope; template: Template }
 

@@ -315,7 +315,7 @@ test('an Inbox summary carries titles, states and what approving would write, ne
   const text = JSON.stringify(s);
   const review = s.items.find((i) => i.kind === 'review')!;
   assert.equal(review.severity, 'high');
-  assert.equal(review.wouldWrite, 'would file in o/r: fix: the app starts again', 'one line: where and under what title');
+  assert.equal(review.wouldWrite, 'Creates an issue in o/r: fix: the app starts again', 'one line: where and under what title');
   assert.ok(s.briefings.length >= 1 && s.roles.some((r) => r.name === 'fixture-role'));
   for (const kept of ['PRIVATE-DETAIL', 'evidence-ref-77', '"evidence"', '"detail"']) assert.ok(!text.includes(kept), `the summary leaves out ${kept}`);
 
@@ -598,7 +598,7 @@ test('the phone page shows what approving writes before it keeps the answer', as
   assert.match(list, /Approve…/);
   assert.doesNotMatch(list, /name="action" value="approve"/, 'the list itself has no one-tap approve');
   const confirm = await (await fetch(`${h.origin}/inbox/confirm?workspace=shop&item=${review.id}`, { headers: { cookie } })).text();
-  assert.match(confirm, /would file in o\/r: fix: the app starts again/);
+  assert.match(confirm, /Creates an issue in o\/r: fix: the app starts again/);
   const kept = await fetch(`${h.origin}/inbox/decide`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: h.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: `workspace=shop&item=${review.id}&version=${review.version}&action=approve` });
   assert.equal(kept.headers.get('location'), '/inbox');
   assert.match(await (await fetch(`${h.origin}/inbox`, { headers: { cookie } })).text(), /Answered; waiting for your computer/);

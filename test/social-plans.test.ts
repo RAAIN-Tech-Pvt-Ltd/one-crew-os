@@ -1,4 +1,4 @@
-/** Post plans and the draft jobs they create, on a fixed clock (#382). */
+/** Post plans and the draft jobs they create, on a fixed clock. */
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';

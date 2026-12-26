@@ -1,4 +1,4 @@
-// Requiring the sign-in (issue 215): once a company turns it on, a typed --as <id> is refused everywhere a person is
+// Requiring the sign-in: once a company turns it on, a typed --as <id> is refused everywhere a person is
 // named, and --as me, which GitHub vouches for, is the only way to say who you are.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from 'node:fs';

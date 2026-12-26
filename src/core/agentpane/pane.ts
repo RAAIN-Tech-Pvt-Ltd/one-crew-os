@@ -560,7 +560,7 @@ export class AgentPane {
 
   /**
    * `continue free`: carries a session on to the first free OpenCode model the trust filter allows, with the request it
-   * stopped on, its conversation and its edit setting. Offered when a session stops at its account's limit (#82).
+   * stopped on, its conversation and its edit setting. Offered when a session stops at its account's limit.
    */
   async carryFree(from: PaneSession, client: Pick<Client, 'call' | 'root'>): Promise<string> {
     if (from.provider === 'opencode') return `${from.id} already runs on OpenCode`;
@@ -783,7 +783,7 @@ export class AgentPane {
     const hit = this.changes.get(dir);
     if (!hit || Date.now() - hit.at > 5000) {
       this.changes.set(dir, { files: [], ...hit, at: Date.now() });
-      execFile('git', ['status', '--porcelain', '--', '.'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 5000 }, (err, out) => {
+      execFile('git', ['-c', 'core.quotepath=false', 'status', '--porcelain', '--', '.'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 5000 }, (err, out) => {
         this.changes.set(dir, { at: Date.now(), files: err ? [] : out.split('\n').filter(Boolean), ...(err ? { problem: 'not a Git repository, or Git did not answer' } : {}) });
       });
     }

@@ -1,5 +1,5 @@
 /**
- * Leave requests (issue 172). A person asks for a span of whole days; someone `mayApprove` allows for `leave` approves
+ * Leave requests. A person asks for a span of whole days; someone `mayApprove` allows for `leave` approves
  * or rejects it, and a rejection carries a reason. A request is never edited after it is decided: it is cancelled and
  * asked for again, and each step is kept with who took it and when.
  */

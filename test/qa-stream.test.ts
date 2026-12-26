@@ -1,4 +1,4 @@
-/** The moving picture of a phone: cut from the recorder's stream, read while it grows, and kept as a video (#398). */
+/** The moving picture of a phone: cut from the recorder's stream, read while it grows, and kept as a video. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';

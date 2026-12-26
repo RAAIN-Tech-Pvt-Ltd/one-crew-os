@@ -1,5 +1,5 @@
 /**
- * The Models page's data and actions (issue 380). Every read and change is the terminal's own command (`models`,
+ * The Models page's data and actions. Every read and change is the terminal's own command (`models`,
  * `usage free-models`, `usage phase-budget`), run in this process: the page keeps no rule of its own, and a mistake gets
  * the answer the terminal gives.
  */

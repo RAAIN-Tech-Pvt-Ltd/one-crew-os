@@ -1,5 +1,5 @@
 /**
- * Phone notifications from the hub (#262): standard Web Push, so a paired phone is told when something new reaches its
+ * Phone notifications from the hub: standard Web Push, so a paired phone is told when something new reaches its
  * person's Inbox instead of having to look.
  *
  * - The hub signs every push with its own key pair (VAPID, RFC 8292), made on first use and kept in a file only the hub's

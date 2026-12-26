@@ -86,7 +86,7 @@ test('settings that are not valid JSON are refused, not replaced', async () => {
   const root = workspace({});
   mkdirSync(workspacePaths(root).dir, { recursive: true });
   writeFileSync(workspacePaths(root).config, '{ broken');
-  await assert.rejects(projectsCommand(['add', 'site', '--dir', '.', '--command', 'x'], root, root), /not valid JSON/);
+  await assert.rejects(projectsCommand(['add', 'site', '--dir', '.', '--command', 'x'], root, root), /cannot be read, so nothing goes by it/);
   assert.equal(readFileSync(workspacePaths(root).config, 'utf8'), '{ broken');
 });
 

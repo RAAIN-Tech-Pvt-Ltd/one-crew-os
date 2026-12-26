@@ -1,4 +1,4 @@
-/** Watching a run: its screen as it happens, for a signed-in viewer only, and gone when it is over (#397). */
+/** Watching a run: its screen as it happens, for a signed-in viewer only, and gone when it is over. */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { runCases } from '../src/core/qa/run.ts';

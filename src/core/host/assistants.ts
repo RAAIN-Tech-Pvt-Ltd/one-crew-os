@@ -1,7 +1,7 @@
 /**
  * Role assistants on a company server. Most are read by the engine itself: they read the company's records and what the
  * server's GitHub sign-in reaches, start no coding agent and spend nothing. One that works through a coding agent is given
- * only what was fetched for it: the agent the server's chat uses, with its tools off and no folder (ADR 0024).
+ * only what was fetched for it: the agent the server's chat uses, with its tools off and no folder.
  *
  * Each runs as its own short program, one at a time, at the times its pack says. It is placed on the runner
  * `company-server`, so a computer that serves the same schedule does not run it a second time.

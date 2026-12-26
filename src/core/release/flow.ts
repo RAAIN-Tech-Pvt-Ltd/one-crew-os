@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { redact } from '../agentops/failures.ts';
 import { findSecrets } from '../standards/checks.ts';
 import { loadOptions } from '../standards/options.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { storeFor } from '../work/brief.ts';
 import { calendarVersion, type Scheme } from './versioning.ts';
 
@@ -68,7 +68,7 @@ export interface Release {
 }
 
 export function config(root: string): ReleaseConfig {
-  const own = readJson<{ release?: Partial<ReleaseConfig> }>(join(root, '.onecrew', 'standards.json'), {}).release ?? {};
+  const own = readRecord<{ release?: Partial<ReleaseConfig> }>(join(root, '.onecrew', 'standards.json'), {}).release ?? {};
   const o = loadOptions(root);
   return {
     base: own.base ?? o?.baseBranch ?? 'main',

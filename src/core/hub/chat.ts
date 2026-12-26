@@ -1,5 +1,5 @@
 /**
- * What chat services send to the hub when a person presses a button on a post (issues 386 and 387). Each request is
+ * What chat services send to the hub when a person presses a button on a post. Each request is
  * checked to come from the service before anything in it is read, and the person is the one the service names, never a
  * name in the text. The secrets are the hub process's own environment; a service whose secret is not set has no address.
  */

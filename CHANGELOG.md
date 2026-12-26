@@ -2,6 +2,40 @@
 
 Every release of OneCrew OS, newest first. Install a given version with the commands in the README.
 
+## v0.1.4 (2026-12-26)
+
+### Security
+
+- A push cannot change who may do what
+
+### Added
+
+- An account can be downloaded and deleted
+- Pages and commands in plain words
+- Say where your app answers without editing a file
+- One Access page decides who can open which company document and Drive folder, and backs up staff records
+- The chat reads GitHub issues and boards, and every source opens
+- The chat reads documents, answers live and keeps conversations
+- Repository access, seen and changed in OneCrew
+- Sign-in that lasts, and sign-in pages that look like the product
+- Test accounts are kept by OneCrew, with authenticator codes
+
+### Changed
+
+- The Inbox says what each button does, and does it
+
+### Fixed
+
+- Errors say what to do, and tests clean up
+- A mistyped option changes nothing, and --help never starts anything
+- Open pages stay current, and every server answers odd addresses
+- Every page works with a keyboard and a screen reader
+- Records survive merges, parallel writes and damaged files
+- Connections that drop, and accounts that change
+- The first commands you are told to run next work in a new project
+- Reports count days on your own clock
+- Answers for scripts, odd file names, and who paid for what
+
 ## v0.1.3 (2026-12-26)
 
 ### Added

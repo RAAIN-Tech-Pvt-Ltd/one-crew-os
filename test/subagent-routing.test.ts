@@ -1,4 +1,4 @@
-/** A sub-agent runs on the model its own list gives it, or on its parent's, and the run says which (#379). */
+/** A sub-agent runs on the model its own list gives it, or on its parent's, and the run says which. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';

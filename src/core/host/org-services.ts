@@ -1,5 +1,5 @@
 /**
- * Google Drive and Slack for the whole company, connected by signing in on their own pages (ADR 0026). Both want the
+ * Google Drive and Slack for the whole company, connected by signing in on their own pages. Both want the
  * company to register its app once; its id and secret are kept here, so connecting again later is one press.
  */
 import { randomBytes } from 'node:crypto';
@@ -15,14 +15,14 @@ import { setUp } from '../drive/company-drive.ts';
 import { GoogleDrive, SCOPE, type OAuthKey } from '../drive/google.ts';
 import { expand, readConfig, writeConfig } from '../drive/layout.ts';
 import { httpFetch, type Http } from '../hub/signin.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import { SECRETS_KEY, secretStore } from '../storage/vault.ts';
 import { folderId, keepDriveKey } from './drive-key.ts';
 
 export type Service = 'google' | 'slack';
 export interface OrgApp { clientId: string; clientSecret: string }
 const file = (home: string): string => join(home, 'host', 'org-apps.json');
-const apps = (home: string): Partial<Record<Service, OrgApp>> => readJson(file(home), {});
+const apps = (home: string): Partial<Record<Service, OrgApp>> => readRecord(file(home), {});
 export const orgApp = (home: string, s: Service): OrgApp | undefined => apps(home)[s];
 
 export function keepApp(home: string, s: Service, clientId: unknown, clientSecret: unknown): OrgApp {

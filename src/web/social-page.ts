@@ -1,5 +1,5 @@
 /**
- * The web app's side of company posts: the Posts page (issue 392) and the accounts on the Connections page (issue 388). Each read and change is
+ * The web app's side of company posts: the Posts page and the accounts on the Connections page. Each read and change is
  * the function the `social` command calls, so the page allows and refuses exactly what the terminal does.
  */
 import { existsSync } from 'node:fs';
@@ -89,7 +89,7 @@ export function socialPageApi(o: { root: string; api?: GitHubApi; /** A company 
         const list = (v: unknown): string[] => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
         const w = who(b);
         const plan = d.store.addPlan(planFrom(root, {
-          topic: text(b.topic, 'what the posts are about'), accounts: list(b.accounts), at: text(b.at, 'when'),
+          topic: text(b.topic, 'the subject of the posts'), accounts: list(b.accounts), at: text(b.at, 'the time'),
           sources: list(b.documents).map((path) => ({ kind: 'document', path })),
           ...(typeof b.tone === 'string' && b.tone.trim() ? { tone: b.tone.trim() } : {}), ...(w ? { owner: w.id } : {}),
           media: { ...(b.brand === true ? { brand: true } : {}), ...(b.generate === true ? { generate: true } : {}) },

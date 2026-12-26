@@ -11,7 +11,7 @@ function filesOf(root: string, now = Date.now()): string[] {
   if (had && now - had.at < 5_000) return had.files;
   let files: string[] = [];
   try {
-    files = execFileSync('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }).split('\n').filter(Boolean);
+    files = execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }).split('\0').filter(Boolean);
   } catch { /* not a repository: nothing is offered, and a typed path is still sent as it is */ }
   known.set(root, { at: now, files });
   return files;

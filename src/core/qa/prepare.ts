@@ -1,12 +1,14 @@
 /**
- * What has to be true before a case runs (issue 395): its services run, the app answers, the test data is loaded, and the
+ * What has to be true before a case runs: its services run, the app answers, the test data is loaded, and the
  * test accounts are known. Whatever is missing stops the run with its reason, and what the run started it stops again.
  */
 import { spawn } from 'node:child_process';
 import { discoverServices } from '../services/discover.ts';
 import { askHealth, waitHealthy } from '../services/health.ts';
 import type { ServiceControl } from '../repo/commands.ts';
+import type { SecretStore } from '../storage/types.ts';
 import type { Case } from './cases.ts';
+import { accountSecrets, accountValues, isCode } from './accounts.ts';
 import { openGate, type Gate } from './gate.ts';
 import { originOf, projectOf, type QaProject, type QaSettings } from './settings.ts';
 
@@ -17,6 +19,9 @@ export interface PrepareIO {
   folder: (project: string) => string | undefined;
   services?: ServiceControl;
   env: NodeJS.ProcessEnv;
+  home?: string;
+  /** Replaced in tests: where the test accounts are kept. */
+  secrets?: SecretStore;
   log: (t: string) => void;
   /** How often an app that does not answer yet is asked again. */
   everyMs?: number;
@@ -28,19 +33,11 @@ export interface Ready {
   gate?: Gate;
   /** The test accounts, as names a case can use and the values behind them. They stay in memory and in the browser's own secrets file. */
   secrets: Record<string, string>;
+  /** The names whose value is an authenticator's code: another one every time it is read. */
+  codes: string[];
   /** Loads a case's test data; the same data is loaded again for each case that names it. */
   load: (c: Case) => Promise<void>;
   close: () => Promise<void>;
-}
-
-/** `user.password` of the settings is `USER_PASSWORD` to whoever carries out the case. */
-export const secretName = (who: string, field: string): string => `${who}_${field}`.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase();
-
-export function readAccounts(p: QaProject, env: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = {}, missing: string[] = [];
-  for (const [who, fields] of Object.entries(p.accounts)) for (const [field, name] of Object.entries(fields)) { const v = env[name]; if (v) out[secretName(who, field)] = v; else missing.push(name); }
-  if (missing.length) throw new Error(`the test accounts need ${missing.join(', ')} in the environment`);
-  return out;
 }
 
 /** Runs a command of the project's own, and gives its last words when it fails. */
@@ -56,12 +53,12 @@ export const command = (run: string, cwd: string, env: NodeJS.ProcessEnv, timeou
 /** Gets one project ready for its cases. */
 export async function prepare(io: PrepareIO, project: string | undefined, cases: readonly Case[]): Promise<Ready> {
   const { name, project: p } = projectOf(io.settings, project);
-  const secrets = readAccounts(p, io.env);
+  const values = accountValues({ root: io.root, env: io.env, ...(io.home ? { home: io.home } : {}), ...(io.secrets ? { secrets: io.secrets } : {}) }, name, p), secrets = accountSecrets(p, values);
   const cwd = io.folder(name) ?? io.root;
   for (const c of cases) if (c.data && !p.data[c.data]) throw new Error(`${c.id} needs the data '${c.data}', and .onecrew/qa.json has no command for it under projects.${name}${p.on ? `.environments.${p.on}` : ''}.data`);
   const web = cases.some((c) => c.target === 'web' || c.target === 'api');
   for (const t of ['android', 'ios'] as const) if (cases.some((c) => c.target === t) && !p[t]) throw new Error(`.onecrew/qa.json does not name the ${t === 'ios' ? 'iOS' : 'Android'} app of ${name}: add projects.${name}.${t}.app`);
-  if (web && !p.url) throw new Error(`.onecrew/qa.json does not say where ${name} answers: add projects.${name}.url, such as http://localhost:3000`);
+  if (web && !p.url) throw new Error(`.onecrew/qa.json does not say where ${name} answers: onecrew qa app ${name} --url http://localhost:3000`);
 
   // What runs somewhere else is running there already; starting it here would test nothing.
   const needs = p.on ? [] : [...new Set(cases.flatMap((c) => c.needs))];
@@ -83,10 +80,10 @@ export async function prepare(io: PrepareIO, project: string | undefined, cases:
     const origins = [...new Set([...(p.url ? [originOf(p.url)] : []), ...declared.map((s) => `http://localhost:${s.port}`), ...p.allowedOrigins])];
     if (web) gate = await openGate(origins);
     return {
-      name, project: p, origins, secrets, close, ...(gate ? { gate } : {}),
+      name, project: p, origins, secrets, codes: Object.keys(secrets).filter(isCode), close, ...(gate ? { gate } : {}),
       load: async (c) => {
         if (!c.data) return;
-        try { await command(p.data[c.data]!, cwd, io.env, p.timeoutSec * 1000); } catch (e) { throw new Error(`the test data '${c.data}' did not load: ${(e as Error).message}`); }
+        try { await command(p.data[c.data]!, cwd, { ...io.env, ...values }, p.timeoutSec * 1000); } catch (e) { throw new Error(`the test data '${c.data}' did not load: ${(e as Error).message}`); }
       },
     };
   } catch (e) { await close(); throw e; }

@@ -1,4 +1,4 @@
-/** Approving a post from WhatsApp: a template first, the post once the person writes, and a press that counts once (#387). */
+/** Approving a post from WhatsApp: a template first, the post once the person writes, and a press that counts once. */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';

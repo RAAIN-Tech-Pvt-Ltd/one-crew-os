@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Install smoke test (issues 15, 18 and 52): installs the self-contained artifact for this system the way a person
+// Install smoke test: installs the self-contained artifact for this system the way a person
 // would, with no Node.js on PATH, sets up a fresh project, runs the everyday read-only commands there, and uninstalls.
 // It works on Linux, macOS and Windows, with the installer of each.
 //

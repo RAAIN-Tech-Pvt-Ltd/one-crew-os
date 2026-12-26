@@ -198,7 +198,7 @@ test('a browser that reconnects asks for the events after the last number it hol
     const get = async (q: string) => { const res = await fetch(`${base}/api/runs${q}`, { headers: { cookie } }); const body = (res.ok ? await res.json() : await res.text()) as { runs: { id: string }[]; events: { seq: number }[] }; return { status: res.status, body }; };
     assert.equal((await get('')).body.runs[0]!.id, r.id);
     assert.deepEqual((await get(`?id=${r.id}&after=1`)).body.events.map((e) => e.seq), [2, 3]);
-    assert.equal((await get('?id=r-none')).status, 500);
+    assert.equal((await get('?id=r-none')).status, 400);
   } finally { await host.stop(); done(); }
 });
 
@@ -248,8 +248,6 @@ test('the endpoint, the page and runs show carry the same derived verification, 
     assert.deepEqual([list.runs[0]!.id, list.runs[0]!.verification.state, list.runs[0]!.verification.why], [r.id, 'VERIFIED', '1 check(s) passed']);
     const one = (await (await fetch(`${base}/api/runs?id=${r.id}`, { headers: { cookie } })).json()) as { run: { verification: { state: string } } };
     assert.equal(one.run.verification.state, 'VERIFIED');
-    const page = await (await fetch(`${base}/status`, { headers: { cookie } })).text();
-    assert.match(page, /<th>verified<\/th>/);
     const out: string[] = [];
     assert.equal(await runsCommand(['show', r.id], { out: (t) => out.push(t), store }), 0);
     assert.match(out.join('\n'), /verification: VERIFIED - 1 check\(s\) passed/);
@@ -321,10 +319,6 @@ test('the status page lists the agent runs and follows one live', async () => {
     const login = await fetch(`${base}/login?token=${started.url!.split('token=')[1]}`, { redirect: 'manual' });
     await login.arrayBuffer();
     const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    const page = await (await fetch(`${base}/status`, { headers: { cookie } })).text();
-    assert.match(page, /<h3>agent runs<\/h3>/);
-    assert.match(page, /api\/runs\/stream\?id=' \+ encodeURIComponent\(id\)/, 'a run is followed through the server-sent stream, not by asking again');
-    assert.match(page, /WAITING_FOR_APPROVAL' \? 'waiting'/, 'a run asking for a person is marked, not shown as plain running');
     const list = (await (await fetch(`${base}/api/runs`, { headers: { cookie } })).json()) as { runs: { id: string }[] };
     assert.equal(list.runs[0]!.id, r.id, "the page's rows come from the same endpoint the terminal uses");
   } finally { await host.stop(); done(); }
@@ -639,29 +633,6 @@ test('the runs endpoint counts runs by group and filters by group and words, and
     assert.deepEqual((ask(new URLSearchParams('q=nothing-like-this')) as { runs: unknown[] }).runs, []);
     assert.throws(() => ask(new URLSearchParams('state=bogus')), /unknown state "bogus"/);
   } finally { done(); }
-});
-
-test('the status page has a group filter and a search box for runs, and its script is valid', async () => {
-  const { store, done } = fresh();
-  const host = new WebHost({ endpoints: { runs: runsEndpoint(store) }, streams: { runs: runsStream(store) } });
-  const started = await host.start();
-  const base = `http://127.0.0.1:${started.port}`;
-  try {
-    const login = await fetch(`${base}/login?token=${started.url!.split('token=')[1]}`, { redirect: 'manual' });
-    await login.arrayBuffer();
-    const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    const page = await (await fetch(`${base}/status`, { headers: { cookie } })).text();
-    assert.match(page, /id="runbar"/);
-    assert.match(page, /id="sessions"/);
-    assert.match(page, /fetch\('\/api\/automations'\)/, 'the page lists the automations');
-    assert.match(page, /fetch\('\/api\/sessions'\)/, 'the page lists the agent sessions');
-    assert.match(page, /fetch\('\/api\/notices'\)/, 'the page shows what the jobs told the person');
-    assert.match(page, /fetch\('\/api\/jobusage'\)/, 'the page shows what each job ran and cost');
-    assert.match(page, /fetch\('\/api\/jobaudit'\)/, 'the page shows what each job run changed');
-    assert.match(page, /q\.set\('state', g\)/);
-    assert.match(page, /awaiting approval/);
-    for (const script of page.match(/<script>[\s\S]*?<\/script>/g) ?? []) assert.doesNotThrow(() => new Function(script.replace(/<\/?script>/g, '')), 'the page script parses');
-  } finally { await host.stop(); done(); }
 });
 
 test('runs list in the terminal counts by group and filters like the web endpoint does', async () => {

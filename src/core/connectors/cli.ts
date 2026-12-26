@@ -10,7 +10,7 @@ import { parseFlags } from '../flags.ts';
 import { appendAudit, readAudit } from '../hub/audit.ts';
 import { dataHome } from '../paths.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
-import { readJson, writeJsonAtomic } from '../state.ts';
+import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { SecretStore } from '../storage/types.ts';
 import { secretNamed, secretStore } from '../storage/vault.ts';
 import { add, auditOf, changes, items, places, read, type Connector, type Resource, type Use } from './connector.ts';
@@ -33,7 +33,7 @@ export interface ConnectorIO { out: (t: string) => void; home?: string; env?: No
 /** What the company allowed, by whom and when. The token is not here, only the name it is kept under. */
 interface Allowed { secretEnv: string; by: string; at: string; team?: string }
 const fileOf = (root: string): string => companyFile(root, '.onecrew', 'connectors.json');
-const allowed = (root: string): Record<string, Allowed> => (existsSync(fileOf(root)) ? readJson<{ tools?: Record<string, Allowed> }>(fileOf(root), {}).tools ?? {} : {});
+const allowed = (root: string): Record<string, Allowed> => (existsSync(fileOf(root)) ? readRecord<{ tools?: Record<string, Allowed> }>(fileOf(root), {}).tools ?? {} : {});
 
 export const slackAllowed = (root: string): Allowed | undefined => allowed(root).slack;
 /** Allows the company's Slack under the name its token is kept by, or no longer when there is none. */

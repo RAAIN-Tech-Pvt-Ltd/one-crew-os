@@ -1,5 +1,5 @@
 /**
- * The company Drive's part of the asset inventory (issue 176): the documents in the mapped folders, read as one person,
+ * The company Drive's part of the asset inventory: the documents in the mapped folders, read as one person,
  * and records copied into the Drive when the storage plan keeps them there.
  *
  * The reports are files anyone in the workspace may read, so the restricted and personal folders (contracts, payroll,

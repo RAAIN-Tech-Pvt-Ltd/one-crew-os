@@ -6,10 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { porcelainPath, sessionBoard, sessionFileDiff } from '../src/core/agentpane/board.ts';
-import { pagesAsset } from '../src/web/pages.ts';
 import { PaneStore } from '../src/core/agentpane/sessions.ts';
 import { RunStore } from '../src/core/runs/store.ts';
-import { SESSIONS_SCRIPT } from '../src/web/sessions-page.ts';
 
 function fresh() {
   const dir = mkdtempSync(join(tmpdir(), 'oc-board-'));
@@ -58,7 +56,6 @@ test('a session carries its recorded requests: plan, tool calls, tests and usage
     assert.deepEqual(only!.runs[0]!.steps, ['Read a.ts']);
     assert.deepEqual(only!.runs[0]!.tests, [{ command: 'npm test', ok: false }]);
     assert.deepEqual(only!.runs[0]!.tokens, { input: 5, output: 2 });
-    new Function(SESSIONS_SCRIPT); // the page script parses
   } finally { done(); }
 });
 
@@ -99,8 +96,6 @@ test('an uncommitted file of a session opens as a diff, and nothing outside its 
     const long = sessionFileDiff(store, s.id, 'api/a.ts', () => ' M api/a.ts', () => 'x'.repeat(300_000));
     assert.equal(long.truncated, true);
     assert.equal(long.diff.length, 200_000);
-    new Function(SESSIONS_SCRIPT);
-    assert.match(pagesAsset('/pages.js')!.body, /sessions\?id=' \+ encodeURIComponent\(id\) \+ '&file=/, 'the Agents page asks for one file');
   } finally { done(); }
 });
 
@@ -116,6 +111,5 @@ test('a session that did a task for another one, and the one that handed it over
     assert.deepEqual(of(second.id).context.parent, { id: first.id, why: 'test work prefers codex:heavy' });
     assert.deepEqual(of(first.id).context.children, [{ id: second.id, provider: 'codex', why: 'test work prefers codex:heavy' }]);
     assert.deepEqual([of(first.id).state, of(first.id).asks], ['asks you', 'hand-over to codex']);
-    assert.match(SESSIONS_SCRIPT, /handed tasks to/);
   } finally { done(); }
 });

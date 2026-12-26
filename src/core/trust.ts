@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { dataHome, normalizeRoot, workspaceId } from './paths.ts';
 import { withLayers } from './standards/layers.ts';
 import type { StandardsOptions } from './standards/options.ts';
-import { readJson, writeJsonAtomic } from './state.ts';
+import { readRecord, writeJsonAtomic } from './state.ts';
 
 export type Kind = 'checks' | 'dev';
 type Record_ = Partial<Record<Kind, string>>;
@@ -44,14 +44,14 @@ export function checkCommands(root: string, own: StandardsOptions): string[] {
 /** Whether these commands may run. With none there is nothing to allow. ONECREW_TRUST=1 allows them, for CI. */
 export function allowed(root: string, kind: Kind, commands: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean {
   if (!commands.length || env.ONECREW_TRUST === '1') return true;
-  return readJson<Record_>(file(root), {})[kind] === hash(commands);
+  return readRecord<Record_>(file(root), {})[kind] === hash(commands);
 }
 
 export function allow(root: string, kind: Kind, commands: readonly string[]): void {
   if (!commands.length) return;
   const at = file(root);
   mkdirSync(folder(), { recursive: true });
-  writeJsonAtomic(at, { ...readJson<Record_>(at, {}), [kind]: hash(commands) });
+  writeJsonAtomic(at, { ...readRecord<Record_>(at, {}), [kind]: hash(commands) });
 }
 
 export const checksAllowed = (root: string, o: StandardsOptions, env?: NodeJS.ProcessEnv): boolean => allowed(root, 'checks', checkCommands(root, o), env);

@@ -321,7 +321,7 @@ export function validate(file: unknown): { ok: true; file: ScheduleFile } | { ok
 export const ownerOf = (job: Job, file: Pick<ScheduleFile, 'defaultRunner'>): string | undefined => job.runner ?? file.defaultRunner;
 
 /**
- * On a shared server (#267) every person's onecrew serves the same schedule, because it lives in the repository. A job
+ * On a shared server every person's onecrew serves the same schedule, because it lives in the repository. A job
  * then runs only for the person whose runner it names: one naming no runner, or the server's bare host name, which every
  * person shares, runs for nobody. Each problem says which jobs and the command that gives them to `runner`.
  */

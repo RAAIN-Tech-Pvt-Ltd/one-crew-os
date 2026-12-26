@@ -43,7 +43,7 @@ describe('daemon and supervisor', () => {
   });
 
   test('the file that holds the daemon token can be read only by its owner', { skip: isWindows }, () => {
-    // On a shared server another account could otherwise read the token and drive this person's daemon (#267).
+    // On a shared server another account could otherwise read the token and drive this person's daemon.
     assert.equal(statSync(workspacePaths(fx.root).daemonInfo).mode & 0o777, 0o600);
   });
 
@@ -154,7 +154,7 @@ describe('daemon and supervisor', () => {
 
   test('a job that ends while no daemon is running keeps its real exit code', async () => {
     await client.call('runTask', { project: 'web', task: 'slow', extra: [] });
-    // Under load a fixed wait was too short for the job to start, or to end, before the daemon came back (W-19). Wait
+    // Under load a fixed wait was too short for the job to start, or to end, before the daemon came back. Wait
     // for the job's own process instead: running before the daemon goes, gone before it returns.
     const job = await waitFor(async () => { const e = await entry('web:slow'); return e?.state === 'running' && e.pid ? e : false; }, 'the job running');
     const daemonPid = client.daemonPid;

@@ -1,4 +1,4 @@
-/** The kind of a request (#374): the person's word first, then the work, then the words of the request, and a small model only when asked for. */
+/** The kind of a request: the person's word first, then the work, then the words of the request, and a small model only when asked for. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classifyPrompt, decideKind, kindByRules, kindOf, KINDS, readClassified, SURE, type TaskKind } from '../src/core/routing/kinds.ts';

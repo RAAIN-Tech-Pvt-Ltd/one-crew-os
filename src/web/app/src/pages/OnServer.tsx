@@ -1,6 +1,6 @@
 // Pages of a company server that a computer fills from its own disk: here they show what GitHub and the server hold.
 import { Activity, CalendarClock, CircleAlert, CircleCheck, ExternalLink, FolderGit2, ShieldCheck } from 'lucide-react';
-import { useApi, when } from '../api.ts';
+import { can, onHost, useApi, when } from '../api.ts';
 import { navigate } from '../router.ts';
 import { Badge, type Tone } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -9,7 +9,7 @@ import { EmptyState, Loader, Notice, PageHeader } from '../components/app.tsx';
 import { Listed } from '../components/list.tsx';
 import { Frame, type Repo } from './GitHub.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
-import { MyJobs, type Hosted } from './Server.tsx';
+import { JobsOff, MyJobs, type Hosted } from './Server.tsx';
 
 interface Project { name: string; kind: string; repos: { repo: string; url: string; pulls: number; issues: number; pushed: string; run?: { state: string; url: string; at: string }; release?: { tag: string; url: string; at: string }; problem?: string }[] }
 const BAD = ['failure', 'timed_out', 'startup_failure', 'action_required'];
@@ -76,7 +76,7 @@ export function HostedAgentRunsPage() {
   return (
     <>
       <PageHeader icon={Activity} title="Runs" description="What your own jobs did on this server, newest first." />
-      <Loader loaded={data}>{(d) => !d.allowed ? <Notice tone="info">{d.why}</Notice> : <Card className="overflow-hidden">{d.lines.length ? <Listed items={d.lines} text={(l) => l} label="runs">{(shown) => <ul className="divide-y">{shown.map((l, i) => <li key={i} className="whitespace-pre-wrap break-words px-5 py-3 font-mono text-xs">{l}</li>)}</ul>}</Listed>
+      <Loader loaded={data}>{(d) => !d.allowed ? <JobsOff why={d.why} manages={onHost && can('server-member')} /> : <Card className="overflow-hidden">{d.lines.length ? <Listed items={d.lines} text={(l) => l} label="runs">{(shown) => <ul className="divide-y">{shown.map((l, i) => <li key={i} className="whitespace-pre-wrap break-words px-5 py-3 font-mono text-xs">{l}</li>)}</ul>}</Listed>
         : <EmptyState icon={Activity} title="None of your jobs has run yet" action={<Button onClick={() => navigate('/jobs')}><ExternalLink />Scheduled jobs</Button>}>Add a job, and what it did is listed here.</EmptyState>}</Card>}</Loader>
     </>
   );

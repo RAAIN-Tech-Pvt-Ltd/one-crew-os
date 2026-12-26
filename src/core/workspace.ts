@@ -7,7 +7,8 @@ import { platformOf } from './contract.ts';
 import { discoverScripts, pickStartScript } from './scripts.ts';
 import { DEPLOYMENT, hasManifest, isDatabaseFolder, underDeployment } from './stacks.ts';
 import { dataHome, normalizeRoot, workspacePaths } from './paths.ts';
-import { readJson, writeJsonAtomic } from './state.ts';
+import { withLock } from './lock.ts';
+import { readRecord, writeJsonAtomic, updateJson } from './state.ts';
 import { currentPerson, ownHome } from './tenancy.ts';
 import type { Person } from './tenancy.ts';
 
@@ -357,7 +358,7 @@ function isDir(p: string): boolean {
 // ---- workspace registry -------------------------------------------------------------------------------------------
 
 interface Registry {
-  /** owner: the OS user id that registered it (#267). Windows accounts have no such id. */
+  /** owner: the OS user id that registered it. Windows accounts have no such id. */
   workspaces: { root: string; companions: string[]; owner?: number }[];
 }
 
@@ -368,7 +369,7 @@ function visible(reg: Registry, who: Person | null): Registry['workspaces'] {
 
 /** The roots of the workspaces `who` registered in `home`. Another account's entries are never listed. */
 export function workspacesOf(home: string = dataHome(), who: Person | null = currentPerson()): string[] {
-  return visible(readJson<Registry>(registryPath(home), { workspaces: [] }), who).map((w) => w.root);
+  return visible(readRecord<Registry>(registryPath(home), { workspaces: [] }), who).map((w) => w.root);
 }
 
 function registryPath(home: string = dataHome()): string {
@@ -377,12 +378,14 @@ function registryPath(home: string = dataHome()): string {
 
 export function registerWorkspace(root: string, companions: string[], home: string = dataHome(), who: Person | null = currentPerson()): void {
   ownHome(home, who);
-  const reg = readJson<Registry>(registryPath(home), { workspaces: [] });
-  const key = normalizeRoot(root);
-  // Another account's entry for the same folder stays theirs; this person's replaces only their own.
-  reg.workspaces = reg.workspaces.filter((w) => normalizeRoot(w.root) !== key || (who !== null && w.owner !== undefined && w.owner !== who.uid));
-  reg.workspaces.push({ root: resolve(root), companions: companions.map((c) => resolve(c)), ...(who ? { owner: who.uid } : {}) });
-  writeJsonAtomic(registryPath(home), reg);
+  withLock(`${registryPath(home)}.lock`, () => {
+    const reg = readRecord<Registry>(registryPath(home), { workspaces: [] });
+    const key = normalizeRoot(root);
+    // Another account's entry for the same folder stays theirs; this person's replaces only their own.
+    reg.workspaces = reg.workspaces.filter((w) => normalizeRoot(w.root) !== key || (who !== null && w.owner !== undefined && w.owner !== who.uid));
+    reg.workspaces.push({ root: resolve(root), companions: companions.map((c) => resolve(c)), ...(who ? { owner: who.uid } : {}) });
+    writeJsonAtomic(registryPath(home), reg);
+  });
 }
 
 /**
@@ -395,7 +398,7 @@ export function registeredWorkspaceFor(dir: string, home: string = dataHome(), w
 }
 
 function registeredMatch(dir: string, home: string, who: Person | null = currentPerson()): { root: string; at: string; companion: boolean } | null {
-  const reg: Registry = { workspaces: visible(readJson<Registry>(registryPath(home), { workspaces: [] }), who) };
+  const reg: Registry = { workspaces: visible(readRecord<Registry>(registryPath(home), { workspaces: [] }), who) };
   const target = normalizeRoot(dir);
   const sep = process.platform === 'win32' ? '\\' : '/';
   let best: { root: string; at: string; companion: boolean; len: number } | null = null;
@@ -418,28 +421,30 @@ function registeredMatch(dir: string, home: string, who: Person | null = current
  */
 export function relocatePath(from: string, to: string, home: string = dataHome(), who: Person | null = currentPerson()): void {
   ownHome(home, who);
-  const old = normalizeRoot(from);
-  const sep = process.platform === 'win32' ? '\\' : '/';
-  const move = (p: string): string => {
-    const n = normalizeRoot(p);
-    return n === old || n.startsWith(old + sep) ? join(resolve(to), resolve(p).slice(resolve(from).length)) : p;
-  };
-  const reg = readJson<Registry>(registryPath(home), { workspaces: [] });
-  for (const w of reg.workspaces) {
-    if (who && w.owner !== who.uid) continue;
-    const root = move(w.root);
-    const configPath = workspacePaths(w.root, home).config;
-    const cfg = existsSync(configPath) ? loadConfig(configPath) : null;
-    if (cfg) {
-      if (cfg.companions) cfg.companions = Object.fromEntries(Object.entries(cfg.companions).map(([k, v]) => [k, v ? move(v) : v]));
-      if (cfg.extraProjects) cfg.extraProjects = cfg.extraProjects.map((e) => ({ ...e, dir: move(e.dir) }));
-      // A workspace whose own root moved is a new workspace id: its settings go with it.
-      writeJsonAtomic(root === w.root ? configPath : workspacePaths(root, home).config, cfg);
+  withLock(`${registryPath(home)}.lock`, () => {
+    const old = normalizeRoot(from);
+    const sep = process.platform === 'win32' ? '\\' : '/';
+    const move = (p: string): string => {
+      const n = normalizeRoot(p);
+      return n === old || n.startsWith(old + sep) ? join(resolve(to), resolve(p).slice(resolve(from).length)) : p;
+    };
+    const reg = readRecord<Registry>(registryPath(home), { workspaces: [] });
+    for (const w of reg.workspaces) {
+      if (who && w.owner !== who.uid) continue;
+      const root = move(w.root);
+      const configPath = workspacePaths(w.root, home).config;
+      const cfg = existsSync(configPath) ? loadConfig(configPath) : null;
+      if (cfg) {
+        if (cfg.companions) cfg.companions = Object.fromEntries(Object.entries(cfg.companions).map(([k, v]) => [k, v ? move(v) : v]));
+        if (cfg.extraProjects) cfg.extraProjects = cfg.extraProjects.map((e) => ({ ...e, dir: move(e.dir) }));
+        // A workspace whose own root moved is a new workspace id: its settings go with it.
+        writeJsonAtomic(root === w.root ? configPath : workspacePaths(root, home).config, cfg);
+      }
+      w.root = root;
+      w.companions = w.companions.map(move);
     }
-    w.root = root;
-    w.companions = w.companions.map(move);
-  }
-  writeJsonAtomic(registryPath(home), reg);
+    writeJsonAtomic(registryPath(home), reg);
+  });
 }
 
 /** True when `root` was set up: registered by init or setup, or carrying its own .onecrew folder or saved config. */
@@ -472,17 +477,17 @@ export function findWorkspaceRoot(from: string, plat: Platform = platformOf()): 
   for (;;) {
     // The temporary folder is nobody's workspace, and looking inside it can take minutes.
     if (dir.toLowerCase() === temp) return null;
-    if (discoverProjects(dir, {}, plat).length > 0) return dir;
+    // A folder above counts only when it is a project itself: one that just holds others is not what a new folder in it belongs to.
+    const found = discoverProjects(dir, {}, plat);
+    if (dir === resolve(from) ? found.length : found.some((p) => p.dir === dir)) return dir;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
   }
 }
 
-export function loadConfig(path: string): Config {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Config;
-  } catch {
-    return {};
-  }
-}
+/** The workspace's settings. A file that cannot be read stops here, because the next change would write over what is in it. */
+export const loadConfig = (path: string): Config => readRecord<Config>(path, {});
+
+/** Changes the workspace's settings while no other command can: `change` returns the new settings, or changes the ones it is given. */
+export const updateConfig = (path: string, change: (c: Config) => Config | void): Config => updateJson<Config>(path, {}, change);

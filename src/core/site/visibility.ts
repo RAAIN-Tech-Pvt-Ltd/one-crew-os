@@ -1,5 +1,5 @@
 /**
- * Visibility checks for a built site (issue 163): what search engines and AI readers need to find, read and name it.
+ * Visibility checks for a built site: what search engines and AI readers need to find, read and name it.
  * Free and local: it reads the built files only. Each problem names the file and what to fix; .docs/features/site-visibility.md
  * explains every check and its sources. The product's own site check uses this module, and so does `onecrew site check`.
  */

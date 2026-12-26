@@ -1,5 +1,5 @@
 /**
- * An app on a phone under test (issues 398 and 399). The agent gets a handful of actions a finger does, and each becomes
+ * An app on a phone under test. The agent gets a handful of actions a finger does, and each becomes
  * one Maestro command, so it cannot reach another app, run a script or open an address the settings do not name.
  */
 import { writeFileSync } from 'node:fs';

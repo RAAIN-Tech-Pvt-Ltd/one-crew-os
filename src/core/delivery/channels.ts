@@ -1,5 +1,5 @@
 /**
- * The Slack and email delivery targets (issue 258), free like every other target. Each sends what every target gets, a
+ * The Slack and email delivery targets, free like every other target. Each sends what every target gets, a
  * title, the source and the Inbox item, never a finding's detail or evidence. Their secrets come from the environment
  * variable the target names: the Slack webhook address, or the email account's password. The delivery file holds only
  * the variable's name.

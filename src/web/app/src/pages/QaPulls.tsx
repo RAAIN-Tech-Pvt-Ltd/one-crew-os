@@ -1,4 +1,6 @@
 // Testing by itself: each open pull request with how its test went, and what the team wants to follow from it.
+import { SayWhere, type AppPlace } from '../components/AppPlace.tsx';
+import { Unticked } from '../components/Unticked.tsx';
 import { useEffect } from 'react';
 import { Bot, ExternalLink, FileCode2, GitPullRequest, Play, Settings2, Workflow } from 'lucide-react';
 import { act, can, useApi, when } from '../api.ts';
@@ -14,7 +16,7 @@ import { Listed } from '../components/list.tsx';
 interface Moves { status?: string; addLabels?: string[]; removeLabels?: string[]; review?: string }
 interface Flow { started?: Moves; passed?: Moves; failed?: Moves; rework: { by: 'person' | 'agent'; ask: boolean; rounds: number } }
 interface PullLine { number: number; title: string; url: string; by?: string; draft?: boolean; fork?: boolean; sha: string; outcome?: string; stale?: boolean; said?: string; at?: number; run?: string; rounds?: number }
-interface Data { problem?: string; auto: { at: string; paused: boolean } | null; ticking: boolean; environments: string[]; flow: Flow; statuses: { value: string; label: string }[]; labels: string[]; workflow: boolean; pulls: PullLine[] }
+interface Data { problem?: string; apps?: AppPlace[]; auto: { at: string; paused: boolean } | null; ticking: boolean; environments: string[]; flow: Flow; statuses: { value: string; label: string }[]; labels: string[]; workflow: boolean; pulls: PullLine[] }
 
 const OUTCOME: Record<string, { text: string; tone: Tone }> = {
   running: { text: 'Testing now', tone: 'info' }, passed: { text: 'Passed', tone: 'success' }, failed: { text: 'Failed', tone: 'destructive' }, blocked: { text: 'Could not run', tone: 'warning' }, nothing: { text: 'Nothing to test', tone: 'secondary' },
@@ -65,11 +67,11 @@ export function PullTests() {
             {can('qa-auto') ? <Button size="sm" variant={d.auto ? 'outline' : 'default'} onClick={() => void perform(() => act('qa-auto', { on: !d.auto }), reload)}>{d.auto ? 'Turn off' : 'Turn on for this computer'}</Button> : null}
             {can('qa-ci') ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('qa-ci', {}), reload)}><Workflow />{d.workflow ? 'Update the GitHub Actions workflow' : 'Run on GitHub Actions instead'}</Button> : null}
           </div>
-          {d.auto && !d.ticking ? <Notice><span className="mb-2 block">This computer does not run scheduled jobs yet, so nothing starts by itself.</span><FormAction action="schedule-install" confirm label="Let this computer run them" size="sm" icon={Play} title="Run scheduled jobs on this computer?" submit="Turn it on" description="It adds an entry to this computer's own scheduler that looks for due jobs every 15 minutes, also when OneCrew is closed. onecrew schedule uninstall removes it." fields={[]} onDone={reload} /></Notice> : null}
+          {d.auto && !d.ticking ? <Unticked onDone={reload} /> : null}
           {d.problem ? <Notice>{d.problem}</Notice> : null}
         </CardContent></Card>
       <PageTabs small param="part" label="Parts of pull request tests" tabs={[
-        { id: 'pulls', label: 'Pull requests', content: () => <Card className="overflow-hidden">{d.pulls.length ? <Listed items={d.pulls} text={(p) => `#${p.number} ${p.title} ${p.by ?? ''} ${p.said ?? ''}`} label="pull requests" filter={{ label: 'Result', of: (p) => outcomeOf(p).text }}>{(shown) => <ul aria-label="Pull requests" className="divide-y">{shown.map((p) => (
+        { id: 'pulls', label: 'Open now', content: () => <Card className="overflow-hidden">{d.pulls.length ? <Listed items={d.pulls} text={(p) => `#${p.number} ${p.title} ${p.by ?? ''} ${p.said ?? ''}`} label="pull requests" filter={{ label: 'Result', of: (p) => outcomeOf(p).text }}>{(shown) => <ul aria-label="Pull requests" className="divide-y">{shown.map((p) => (
         <li key={p.number} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
           <div className="min-w-0 flex-1"><p className="break-words font-medium"><a className="hover:underline" href={p.url} target="_blank" rel="noreferrer">#{p.number} {p.title}<ExternalLink className="ml-1 inline size-3.5 text-muted-foreground" aria-label="opens GitHub" /></a></p>
             <p className="break-words text-sm text-muted-foreground">{[p.said && !p.stale ? p.said : '', p.by ? `by ${p.by}` : '', p.at ? when(p.at) : '', p.rounds ? `reworked by an agent ${p.rounds} ${p.rounds === 1 ? 'time' : 'times'}` : ''].filter(Boolean).join(' · ')}</p></div>
@@ -85,6 +87,6 @@ export function PullTests() {
         </li>))}</ul>}</Listed> : <EmptyState icon={GitPullRequest} title="No pull request is open">Open one on GitHub and it is listed here with its test.</EmptyState>}</Card> },
         { id: 'after', label: 'What follows a test', show: can('qa-flow'), content: () => <FlowCard d={d} onDone={reload} /> },
       ]} />
-      <p className="flex items-start gap-2 text-sm text-muted-foreground"><FileCode2 className="mt-0.5 size-4 shrink-0" aria-hidden />How a pull request&apos;s app is started, or where its preview is, stands in .onecrew/qa.json under projects, pulls.</p>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><FileCode2 className="size-4 shrink-0" aria-hidden />{(() => { const a = (d.apps ?? []).find((x) => x.start || x.preview); return a ? `Each is tested in a copy of its own: ${a.start ? `started with ${a.start}` : `its preview at ${a.preview}`}.` : 'Each is tested in a copy of its own. Nothing says yet how one is started.'; })()}{can('qa-app') ? <SayWhere apps={d.apps ?? []} pulls onDone={reload} /> : null}</div>
     </div>)}</Loader>;
 }

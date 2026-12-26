@@ -39,8 +39,8 @@ test('a file of the built app is served, and any other address under /app gets t
   assert.equal(appFile('/app/', ['/nowhere/']), 'not-built');
 });
 
-test('with the app built, the main page and the older pages lead to it, and the terminal page moves to /terminal', async () => {
-  const s = await signedIn({ app: true, appDirs: [built()] });
+test('the address alone opens the Inbox, a page address opens it in the app, and each needs a session', async () => {
+  const s = await signedIn({ appDirs: [built()] });
   try {
     const home = await s.get('/');
     assert.equal(home.status, 302);
@@ -61,21 +61,19 @@ test('with the app built, the main page and the older pages lead to it, and the 
   } finally { await s.stop(); }
 });
 
-test('without the option, or with the app not built, the pages are served as before', async () => {
-  for (const o of [{ appDirs: [built()] }, { app: true, appDirs: ['/nowhere/'] }]) {
-    const s = await signedIn(o);
-    try {
-      assert.equal((await s.get('/people')).status, 200);
-      const app = await s.get('/app/people');
-      assert.equal(app.status, o.app ? 503 : 404);
-    } finally { await s.stop(); }
-  }
-});
-
 test('the picture tool covers every page and reports what a person would see as broken', () => {
   assert.deepEqual([...SHOT_PAGES].sort(), PLACES.flatMap((p) => p.parts.flatMap((x) => (x.path ? [x.path.slice(1)] : []))).sort());
   assert.deepEqual(pageProblems({ text: 'Inbox. What your assistants found that needs you, most urgent first. Nothing needs you right now.', errors: [] }), []);
   assert.deepEqual(pageProblems({ text: 'This page could not be read.', errors: ['TypeError: x is undefined'] }), ['browser error: TypeError: x is undefined', 'the page says it could not be read', 'the page is empty']);
   assert.deepEqual(pageProblems({ text: 'Inbox. What your assistants found that needs you, most urgent first.', errors: [], covered: ['"A" and "B" lie over each other'] }), ['"A" and "B" lie over each other']);
   assert.match(pageProblems({ text: 'Spent $NaN this month on the CEO assistant and the CTO assistant.', errors: [] })[0]!, /leaked/);
+});
+
+test('a copy whose pages are not built says how to build them', async () => {
+  const s = await signedIn({ appDirs: ['/nowhere/'] });
+  try {
+    const r = await s.get('/app/people');
+    assert.equal(r.status, 503);
+    assert.match(await r.text(), /npm run web:build/);
+  } finally { await s.stop(); }
 });

@@ -107,7 +107,7 @@ test('a pull request is tested on its own code, and the result is on it, on its 
   // What a tester would file is proposed with its kind, and nothing is filed before a person says so.
   const where = { root: s.root, home: s.home }, items = inboxEntries(where);
   assert.ok(items.some((i) => /^QA run: pull request #12/.test(i.title)), 'a run nobody watched tells the Inbox');
-  const bug = items.find((i) => /would file a bug in acme\/shop/.test(i.wouldWrite[0] ?? ''))!, better = items.find((i) => /would file an improvement/.test(i.wouldWrite[0] ?? ''))!;
+  const bug = items.find((i) => /Creates a bug in acme\/shop/.test(i.wouldWrite[0] ?? ''))!, better = items.find((i) => /Creates an improvement/.test(i.wouldWrite[0] ?? ''))!;
   assert.ok(bug && better, items.map((i) => i.wouldWrite[0]).join('\n'));
   setConnection(s.root, 'github-issue', true);
   await answerItem(where, better.id, 'approve', { api: s.api });

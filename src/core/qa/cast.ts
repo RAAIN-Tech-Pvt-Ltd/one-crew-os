@@ -1,5 +1,5 @@
 /**
- * The screen of a run as it happens (issues 396 and 397). The browser sends a picture whenever it changes; the newest one
+ * The screen of a run as it happens. The browser sends a picture whenever it changes; the newest one
  * is one file that a viewer reads, and all of them become the run's video at the end.
  */
 import { execFile } from 'node:child_process';

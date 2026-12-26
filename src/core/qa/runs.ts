@@ -1,4 +1,4 @@
-/** The record of a QA run: one folder with `run.json` and, for each case, its evidence (issue 396). */
+/** The record of a QA run: one folder with `run.json` and, for each case, its evidence. */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
