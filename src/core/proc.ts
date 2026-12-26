@@ -106,7 +106,7 @@ export function descendants(table: ProcInfo[], pid: number): ProcInfo[] {
   return out;
 }
 
-const waitGone = (pid: number, ms: number): Promise<boolean> => waitAllGone([pid], ms);
+export const waitGone = (pid: number, ms: number): Promise<boolean> => waitAllGone([pid], ms);
 
 async function waitAllGone(pids: number[], ms: number): Promise<boolean> {
   const until = Date.now() + ms;
@@ -124,12 +124,23 @@ export interface KillResult {
 }
 
 /**
+ * Windows finds a family through its first process, so once that has gone the ones it started are ended by name. Each is
+ * checked first: its number may belong to another program by now. True when any was still there.
+ */
+export async function forceEach(family: ProcInfo[]): Promise<boolean> {
+  const now = await getProcessTable();
+  const left = family.filter((p) => isAlive(p.pid) && sameProcess(now, { pid: p.pid, created: p.created, marker: '' }, 0));
+  await Promise.all(left.map((p) => run('taskkill', ['/PID', String(p.pid), '/F'])));
+  return left.length > 0;
+}
+
+/**
  * Stop a process and everything it started. Asks first (graceful), then forces what is left after `graceMs`.
  * Windows: `taskkill /T`. POSIX: the process group (the child was started detached, so it leads its own group).
  */
 export async function killTree(pid: number, graceMs: number): Promise<KillResult> {
   if (!isAlive(pid)) return { method: 'already-gone', survivors: [] };
-  const before = descendants(await getProcessTable(), pid).map((p) => p.pid);
+  const family = descendants(await getProcessTable(), pid), before = family.map((p) => p.pid);
   let method: KillResult['method'] = 'graceful';
   const asked = Date.now();
   if (process.platform === 'win32') {
@@ -148,7 +159,8 @@ export async function killTree(pid: number, graceMs: number): Promise<KillResult
   const gone = await waitGone(pid, 3000);
   // The first process can end before the ones it started: give those the rest of the same time, then force the group.
   if (gone && !(await waitAllGone(before, Math.max(0, asked + graceMs - Date.now())))) {
-    if (process.platform !== 'win32') { try { process.kill(-pid, 'SIGKILL'); method = 'forced'; } catch { /* each left the group, and is reported */ } }
+    if (process.platform === 'win32') { if (await forceEach(family)) method = 'forced'; }
+    else { try { process.kill(-pid, 'SIGKILL'); method = 'forced'; } catch { /* each left the group, and is reported */ } }
     // A forced process still takes a moment to go, longer on a busy computer. Only what stays after that is left over.
     await waitAllGone(before, 2000);
   }

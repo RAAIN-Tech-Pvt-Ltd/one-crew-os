@@ -8,7 +8,7 @@
 # Without Node.js 24, npm or git here, it installs the download that brings its own Node.js instead, from the same release.
 # ONECREW_BUNDLE=1        that download also where Node.js is installed. ONECREW_BIN=... is where its command is linked
 #   (default ~/.local/bin). Run with --uninstall to remove it.
-# ONECREW_DOWNLOAD_BASE=...  another URL or folder for it, with SHA256SUMS and onecrew-<version>-<os>-<cpu>.tar.gz
+# ONECREW_DOWNLOAD_BASE=...  another URL or folder for it, with SHA256SUMS and onecrewos-cli-<version>-<os>-<cpu>.tar.gz
 # It never calls sudo and changes no system setting. Run it again to update, or with another version to move to it.
 set -eu
 
@@ -134,6 +134,7 @@ bundle_install() {
   "$bin/onecrew" --version
   case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to run: onecrew" ;; esac
   echo "Next, in your project's folder: onecrew setup"
+  echo "It offers to install a coding agent too, and does so only when you choose one."
 }
 
 fail() {

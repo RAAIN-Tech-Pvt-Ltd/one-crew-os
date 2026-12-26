@@ -21,20 +21,27 @@ export interface DriveFile {
   webViewLink?: string;
   /** Who owns it, where the Drive says; a Shared Drive's files have no owner. */
   owners?: { emailAddress?: string }[];
+  /** Who it is shared with, where a search gave that together with the file. */
+  permissions?: DrivePermission[];
+  /** Bytes, for an uploaded file. */
+  size?: string;
 }
 
 export const FOLDER = 'application/vnd.google-apps.folder';
 export const SHEET = 'application/vnd.google-apps.spreadsheet';
 export const DOC = 'application/vnd.google-apps.document';
+export const SLIDES = 'application/vnd.google-apps.presentation';
 
 export interface DriveApi {
   /** What this connection is: the stand-in or Google, and as which account. */
   readonly kind: 'stand-in' | 'google';
   children(folderId: string): Promise<DriveFile[]>;
   file(fileId: string): Promise<DriveFile | undefined>;
+  /** Files anywhere in the Drive whose name or content has any of the words, best first; the latest files when no word is given. */
+  find(words: string[], limit: number): Promise<DriveFile[]>;
   /** Read at the moment of asking, never from a cache, so a change on the Drive side counts at once. */
   permissions(fileId: string): Promise<DrivePermission[]>;
-  /** The text of a file: a Google Sheet as CSV, a Google Doc as plain text, any other file as it is. */
+  /** The text of a file: a Google Sheet as CSV, a Google Doc or Slides as plain text, any other file as it is. */
   content(fileId: string): Promise<string>;
   /** A new folder or file under a parent. `asType` converts uploaded CSV or text into a Sheet or a Doc. */
   create(parentId: string, name: string, mimeType: string, body?: { text: string; type: string }): Promise<DriveFile>;

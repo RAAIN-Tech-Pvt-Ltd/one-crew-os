@@ -3,8 +3,8 @@
 Give onecrew a folder in your company's Google Drive, click by click, and keep HR and finance folders closed.
 
 onecrew can make and use a set of company folders in your Google Drive: knowledge, policies, legal, finance, HR and one for
-each department. This is optional. It is tested against a stand-in for Google, not yet
-against a real Google Drive.
+each department. This is optional. The chat can then answer from
+the files in your Drive. Connecting has been done with a real Google Drive; the rest is tested against a stand-in for Google.
 
 ## Read this first: who can open the folders
 
@@ -39,7 +39,7 @@ made the app.
 
 ## Step 1: Make a Google Cloud project
 
-1. On the server, open **Server**. Beside **Google Drive** press **Connect**. The window shows these steps with their links.
+1. On the server, open **Connections**, then **Company**. Beside **Google Drive** press **Connect**. The window shows these steps with their links.
 2. Open [the new project page](https://console.cloud.google.com/projectcreate), name it `onecrew` and press **Create**.
 3. Check that the project menu at the top of Google's page shows `onecrew`.
 
@@ -140,13 +140,32 @@ In PowerShell the first line is `$env:ONECREW_DRIVE_KEY = "C:\path\to\key.json"`
 | | Where |
 | --- | --- |
 | keep and open files | Google Drive, as always |
+| ask what your files say, or which ones there are | the chat, at the top right of the web app: [what it may read](#what-the-chat-reads-in-your-drive) |
 | see which files a person may open | `onecrew company drive files --as me`, in the terminal |
 | write a week's hours as a Sheet in the HR folder | `onecrew company drive export timeclock --as me`, in the terminal |
 | keep files of your own choice for a folder onecrew uses | `onecrew company drive map <key> <folder-id>` |
 
 On the server, an owner opens the terminal with the button at the top right of the web app.
 
-**Not built yet:** a page that lists Drive files, assistants or the chat reading Drive, and assistants writing documents to it.
+**Not built yet:** a page that lists Drive files, and assistants reading Drive or writing documents to it.
+
+## What the chat reads in your Drive
+
+For every question the chat searches the whole connected Drive, by file name and content, and checks each file for the person
+who asks. Nothing is kept from one question to the next, so a change in sharing counts at once.
+
+| Where the file is | Who gets it in an answer |
+| --- | --- |
+| In a company folder onecrew uses, or a folder inside it | a person whose role opens that folder, **and** whom Google Drive shares the file with |
+| Anywhere else in the Drive | a person Google Drive shares the file with, by their email, their company's domain or a group onecrew knows |
+| Shared only by "Anyone with the link" | nobody, outside the company folders |
+
+- The email that counts is the one on the person's profile in onecrew. Whoever pressed **Connect** also counts as the Google
+  account they signed in with, so they find everything that account owns, within the company folders' rules.
+- Text is read from Google Docs, Sheets and Slides, and from text files. For a PDF, a Word file or a picture the chat
+  gives the name and the link.
+- The parts that answer the question go to the coding agent that answers your chat, such as Claude Code, as with your
+  repositories.
 
 ## If something goes wrong
 
@@ -156,6 +175,7 @@ On the server, an owner opens the terminal with the button at the top right of t
 | "restricted to users within its organization", `org_internal` | the app is **Internal** and you chose an address outside its organization. A `gmail.com` address is always outside. Choose your Google Workspace address, or open [Audience](https://console.cloud.google.com/auth/audience), change the app to **External** and add the address under **Test users**. The Client ID and secret stay the same |
 | "administrator does not allow this app" | your Google Workspace administrator allows the client ID under **Security**, **Access and data control**, **API controls** |
 | "Google Drive was not ticked" | connect again and leave the Google Drive box ticked |
+| the chat says there is no file you may open | share the files with the email on your onecrew profile. If you connected the Drive yourself, press **Connect again** once, so onecrew knows that account is yours |
 | "Google ended the Drive sign-in" | press **Connect again**. It ends when the account's password changes, the access is removed, or after 7 days with **External** in testing: [publish the app](#step-3-say-who-may-use-it) |
 | "that is not a service account key" | paste the whole file, from the first `{` to the last `}` |
 | "that folder is not shared with ..." | share the folder with exactly that email, wait a minute, and connect again |
@@ -165,5 +185,5 @@ On the server, an owner opens the terminal with the button at the top right of t
 
 ## Disconnect it
 
-On **Server**, press **Disconnect** beside **Google Drive**. The server ends its access at Google and forgets it; the folders and
+On **Connections**, press **Disconnect** beside **Google Drive**. The server ends its access at Google and forgets it; the folders and
 files stay. A key file is only forgotten: delete the key itself under **Keys** in Google Cloud.

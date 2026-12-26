@@ -69,6 +69,8 @@ export interface HubContext {
   clientAddress?: (req: IncomingMessage) => string;
   /** Where the chat services' secrets are read; the hub process's own environment unless given. */
   env?: NodeJS.ProcessEnv;
+  /** Someone linked themselves in a chat app, so the company's records changed. */
+  linked?: (who: string, via: string) => void;
 }
 
 export interface ListenerOptions { root: string; host: string; port: number; cert: string; key: string; origin: string }
@@ -310,7 +312,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
 
   const pairHtml = (note = ''): string => page('Pair this phone', `<h1>Pair this phone</h1><p>On your computer, run <code>onecrew hub pair --hub ${esc(ctx.origin)}</code> and type the code it shows.</p>${note ? `<p>${esc(note)}</p>` : ''}<form method="post" action="/pair"><p><label>Code <input name="code" autocomplete="one-time-code" autocapitalize="characters" maxlength="9" required></label></p><p><label>Name for this phone <input name="name" maxlength="40" placeholder="phone"></label></p><button>Pair</button></form>`);
   const when = (t: number): string => (t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'unknown');
-  const PHONE_PAGES = [['Inbox', '/inbox'], ['Briefings', '/inbox/briefings'], ['Roles', '/inbox/roles'], ['Projects', '/inbox/projects'], ['Work', '/inbox/work'], ['Connections', '/inbox/connections'], ['Runs', '/inbox/runs'], ['Alerts', '/inbox/alerts']] as const;
+  const PHONE_PAGES = [['Inbox', '/inbox'], ['Reports', '/inbox/briefings'], ['Roles', '/inbox/roles'], ['Projects', '/inbox/projects'], ['Work', '/inbox/work'], ['Connections', '/inbox/connections'], ['Runs', '/inbox/runs'], ['Alerts', '/inbox/alerts']] as const;
   /** The start of one of the phone pages, up to and with each workspace's own part; the caller closes it. */
   const phoneHead = (title: typeof PHONE_PAGES[number][0], who: string, note: string): string =>
     page(title === 'Inbox' ? 'Your Inbox' : title, '').replace('</body></html>', '')
@@ -351,7 +353,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
     phonePage('Roles', who, note, all, (w) => controlsHtml(w, changes) || '<p>No roles or scheduled jobs here.</p>')
     + (changes.length ? `<h2>Your changes</h2><table><tr><th>What</th><th>Change</th><th>Where it stands</th></tr>${changes.slice(0, 20).map((c) => `<tr><td>${esc(c.workspace)}: ${esc(c.target)}</td><td>${esc(CHANGE_WORDS[c.action])}${c.at ? ` ${esc(c.at)}` : ''}</td><td>${esc(STATE_WORDS[c.state])}${c.detail ? `: ${esc(c.detail)}` : ''}</td></tr>`).join('')}</table>` : '') + '</main></body></html>';
   const briefingsHtml = (who: string, all: ReturnType<typeof inboxesOf>): string =>
-    phonePage('Briefings', who, '', all, (w) => w.briefings.length ? w.briefings.map((b) => `<h3>${esc(b.title)}${b.read ? '' : ' <small>(new)</small>'}</h3><p><small>${esc(b.role)}, ${esc(when(b.at))}</small></p>${b.lines.length ? `<ul>${b.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`).join('') : '<p>No briefings yet.</p>') + '<p><small>The first lines of each briefing; the rest is on your computer.</small></p></main></body></html>';
+    phonePage('Reports', who, '', all, (w) => w.briefings.length ? w.briefings.map((b) => `<h3>${esc(b.title)}${b.read ? '' : ' <small>(new)</small>'}</h3><p><small>${esc(b.role)}, ${esc(when(b.at))}</small></p>${b.lines.length ? `<ul>${b.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`).join('') : '<p>No briefings yet.</p>') + '<p><small>The first lines of each briefing; the rest is on your computer.</small></p></main></body></html>';
   const connectionsHtml = (who: string, all: ReturnType<typeof inboxesOf>): string =>
     phonePage('Connections', who, '', all, (w) => w.connections.length ? `<table><tr><th>Connection</th><th>Kind</th><th>State</th><th>Used by</th></tr>${w.connections.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.kind)}</td><td>${c.connected ? 'connected' : 'not connected'}</td><td>${esc(c.usedBy.join(', ') || 'no role')}</td></tr>`).join('')}</table>` : '<p>No connections listed.</p>') + '<p><small>Connect or disconnect on your computer: <code>onecrew role connect &lt;name&gt;</code>. A connection can need a secret, and none goes through the phone.</small></p></main></body></html>';
   const runsHtml = (who: string, all: ReturnType<typeof inboxesOf>): string =>
@@ -393,7 +395,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
         if (checked !== undefined) { send(res, 200, checked, 'text/plain'); return; }
         if (!hook) { json(res, 404, { error: 'not found' }); return; }
         if (!hookLimit.allow(from, now())) { json(res, 429, { error: 'too many requests; wait a minute' }); return; }
-        const r = await hook({ root: ctx.root, home: ctx.home, audit, http, now, env: ctx.env ?? process.env, botKeys }, req.headers, await readBody(req, MAX_BODY), from);
+        const r = await hook({ root: ctx.root, home: ctx.home, audit, http, now, env: ctx.env ?? process.env, botKeys, ...(ctx.linked ? { linked: ctx.linked } : {}) }, req.headers, await readBody(req, MAX_BODY), from);
         json(res, r.status, r.body ?? {});
         return;
       }
@@ -772,7 +774,7 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
           appendAudit(audit, { who: me, what: 'inbox read', scope: 'self', outcome: 'ok', from, detail: `${p.device.id}: ${view[0].toLowerCase()}, ${all.length} workspace(s)` });
           send(res, 200, view[0] === 'Inbox' ? inboxHtml(me, all, decisionsOf(ctx.home, me))
             : view[0] === 'Roles' ? rolesHtml(me, all, changesOf(ctx.home, me))
-            : view[0] === 'Briefings' ? briefingsHtml(me, all)
+            : view[0] === 'Reports' ? briefingsHtml(me, all)
             : view[0] === 'Projects' ? projectsHtml(me, all)
             : view[0] === 'Work' ? workHtml(me, all)
             : view[0] === 'Connections' ? connectionsHtml(me, all)

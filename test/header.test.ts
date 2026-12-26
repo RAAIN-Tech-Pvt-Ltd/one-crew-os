@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hintLine } from '../src/core/agentpane/pane.ts';
 import { whereBadge } from '../src/core/places.ts';
 import { setColor } from '../src/ui/ansi.ts';
 import { headerRow } from '../src/ui/header.ts';
@@ -30,4 +31,11 @@ test('with colour the badge is filled, each kind in its own, and takes the same 
     assert.equal(badge(whereBadge({})).t.length, filled[0]!.t.length);
     assert.equal(badge(whereBadge({})).ansi, undefined);
   } finally { setColor(true); }
+});
+
+test('the hints under the input are whole: what does not fit is left out from the end', () => {
+  const help = ' Type to search  |  PageUp and PageDown move  |  Enter runs the line  |  Esc goes back';
+  assert.equal(hintLine(help, 200), help);
+  assert.equal(hintLine(help, help.length - 3), ' Type to search  |  PageUp and PageDown move  |  Enter runs the line');
+  assert.equal(hintLine(' One hint with no end', 10), ' One hint…');
 });

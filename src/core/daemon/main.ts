@@ -152,6 +152,7 @@ const web = new WebHost({
   app: true,
   files: { ...socialPage.files, ...qaPage.files },
   screens: qaPage.screens,
+  tapes: qaPage.tapes,
   terminal: new WebTerminal({ cwd: root, command: process.execPath, args: [onecrewEntry(), 'deck'] }),
   endpoints: {
     ...updatePage.endpoints,

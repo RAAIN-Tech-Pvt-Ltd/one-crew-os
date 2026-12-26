@@ -36,8 +36,8 @@ onecrew message list          what was sent
 onecrew message replies       fetch the answers now
 ```
 
-Answers arrive in your [Inbox](roles-and-inbox.md) when your company runs a [hub](company-os.md). Discord is the
-exception: answers there stay in Discord.
+Answers arrive in your [Inbox](roles-and-inbox.md) when your company runs a [hub](company-os.md). On Discord, press
+**Reply** under the message.
 
 ## When a coding agent wants to write
 
@@ -55,11 +55,25 @@ before it keeps anything. You must be a company owner or system administrator.
 | App | What you copy | What is left after that |
 | --- | --- | --- |
 | Discord | one bot token, from the Discord Developer Portal | press **Add to your server** |
-| Telegram | one bot token, from @BotFather | each person sends the bot one message first |
+| Telegram | one bot token, from @BotFather | nothing |
 | WhatsApp | App ID, App secret and a system user's access token, from Meta | paste the address and the word the page shows into your app's webhook settings at Meta |
 | Microsoft Teams | App ID, tenant ID and a client secret, from the Azure Bot a Microsoft 365 administrator makes | press **Teams app** and upload the file in Teams |
 
-Then, under **People in chat apps**, say who each person is there, and press **Test** to send yourself a message.
+### Link yourself
+
+On the company server, everyone links their own account under **Settings**, **Connections**, **You in chat apps**. Press **Link me**:
+
+| App | What happens |
+| --- | --- |
+| Telegram | the bot opens. Press **Start** |
+| WhatsApp, Microsoft Teams | a chat with the company's number or bot opens with a code written. Press **Send** |
+| Discord | copy the line the page shows and send it in your company's Discord server. Only you see the answer |
+
+The code is yours, works once and for 15 minutes. An owner can still fill in anyone's id under **People in chat apps**, and does so for
+Slack; whoever connects Slack is linked by that. Then press **Test** to send yourself a message.
+
+A person must be in the Discord server the bot was added to. Teams needs the Teams app installed first, and WhatsApp the webhook set at
+Meta: WhatsApp takes that [only in its own dashboard](https://developers.facebook.com/docs/graph-api/reference/app/subscriptions/) (read 2026-12-26).
 
 Connect them on the company server when you want answers back. On your own computer messages only go out. These connections are
 tested against stand-ins for each service, not yet with real accounts.

@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { notTested, testedCode } from '../../apps/onecrew-website/src/collect-status.mjs';
 import { sectionOf } from './prepare.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -60,8 +61,10 @@ if (!sectionOf(changelog, version)) { console.error(`CHANGELOG.md has no notes f
 
 // 2. Verify.
 if (!opt.skipTests) {
-  run('npm', ['run', 'typecheck']);
-  run('npm', ['test']);
+  // prepare.mjs ran the typecheck and every test and recorded which code that was. The same code is not tested twice.
+  const again = notTested(JSON.parse(readFileSync(join(ROOT, 'apps', 'onecrew-website', 'status.json'), 'utf8')), version, testedCode());
+  if (again) { console.log(`Running every test: ${again}.`); run('npm', ['run', 'typecheck']); run('npm', ['test']); }
+  else console.log(`Not repeated: the typecheck and every test passed on exactly these files when v${version} was prepared.`);
   run('npm', ['run', 'site:build']);
   run('npm', ['run', 'site:check']);
   run('npm', ['run', 'web:build']);

@@ -60,6 +60,17 @@ function serve(port) {
   }).listen(port, '127.0.0.1');
 }
 
+/** The recorder of a phone: its pictures as H.264 in pieces of any size, then a still screen until it is interrupted. */
+function record() {
+  if (read().recorder === false) return;
+  const film = readFileSync(new URL('screen.h264', import.meta.url));
+  out(`${process.pid}\n`);
+  let at = 0;
+  const piece = setInterval(() => { out(film.subarray(at, at += 997)); if (at >= film.length) clearInterval(piece); }, 10);
+  const still = setTimeout(() => process.exit(0), 30_000);
+  process.once('SIGINT', () => { clearInterval(piece); clearTimeout(still); out(film.subarray(at)); });
+}
+
 if (tool === 'maestro') {
   // It adds what it was given to its answer, and a careless reader would pass that on.
   createInterface({ input: process.stdin }).on('line', (l) => {
@@ -101,6 +112,8 @@ if (tool === 'maestro') {
     else if (w.startsWith('shell am start')) { change((x) => start(x, 'cart')); out('Status: ok\n'); }
     else if (w.startsWith('shell pidof')) out('4242\n');
     else if (w.startsWith('shell date')) out('12-24 01:00:00.000\n');
+    else if (c[0] === 'exec-out' && c[1].includes('screenrecord')) record();
+    else if (w.startsWith('shell kill -2')) process.kill(Number(c[3]), 'SIGINT');
     else if (c[0] === 'exec-out') process.stdout.write(readFileSync(join(dir, `${s.screen}.png`)));
     else if (c[0] === 'logcat') out('12-24 01:00:01.000  4242  4242 I Shop: opened\n12-24 01:00:01.000  9  9 I Other: private\n12-24 01:00:02.000  4242  4242 D Shop: signed in with hunter2-of-the-test\n');
   } else if (tool === 'xcrun') {
@@ -114,6 +127,7 @@ if (tool === 'maestro') {
     else if (c === 'get_app_container') { if (s.installed) out('/sim/Bundle/Shop.app\n'); else { process.stderr.write('No such file or directory\n'); process.exit(2); } }
     else if (c === 'launch') change((x) => start(x));
     else if (c === 'openurl') change((x) => start(x, 'cart'));
+    else if (c === 'io' && rest[0] === 'recordVideo') { const still = setTimeout(() => process.exit(1), 30_000); process.once('SIGINT', () => { if (s.recorder !== false) writeFileSync(rest.at(-1), readFileSync(new URL('screen.mp4', import.meta.url))); clearTimeout(still); }); }
     else if (c === 'io') process.stdout.write(readFileSync(join(dir, `${s.screen}.png`)));
     else if (c === 'spawn' && rest[0] === 'log') out('2026-12-24 01:00:01 Shop[1] opened\n');
   } else if (line === '-version') process.stderr.write('openjdk 21\n');

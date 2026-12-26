@@ -10,6 +10,8 @@ import { test } from 'node:test';
 import { autopilot } from '../src/core/qa/auto.ts';
 import { qaWorkflow } from '../src/core/qa/ci.ts';
 import { qaCommand, type QaIO } from '../src/core/qa/cli.ts';
+import { saveCase } from '../src/core/qa/cases.ts';
+import { savePlace } from '../src/core/release/environments.ts';
 import { parseFlow } from '../src/core/qa/flow.ts';
 import { needsTest, planPull, previewOf, pullRecords, readNoted, readPull, type Pull } from '../src/core/qa/pull.ts';
 import { readDrafts } from '../src/core/qa/plan.ts';
@@ -222,4 +224,27 @@ test('previews, the schedule, the workflow, issue kinds and the flow settings', 
   await s.qa({}, 'flow', 'failed', '--status', 'rework', '--add-label', 'rework');
   assert.deepEqual(qaSettings(s.root).flow!.failed, { status: 'rework', addLabels: ['rework'] });
   assert.ok(JSON.parse(readFileSync(join(s.root, '.onecrew/qa.json'), 'utf8')).projects.web.pulls, 'the rest of the file stays');
+});
+
+test('the app is tested where it runs, and the result is on the commit that is deployed there', async () => {
+  const s = await shop(), sha = 'e'.repeat(40);
+  let total = '$15';
+  const app = createHttp((_, r) => { r.end(`Total: ${total}`); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => app.once('listening', ok));
+  try {
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    savePlace(s.root, { name: 'staging', url: at, project: 'web', tests: 'coupon' });
+    saveCase(s.root, { id: 'coupon', name: 'The coupon counts', target: 'api', project: 'web', start: '/', needs: [], steps: ['Read the total'], checks: [], expect: ['The total is $15 with the coupon'], tags: [], issues: [], source: 'person' } as never);
+    const inner = s.api.call.bind(s.api);
+    s.api.call = (m, p, b) => (p.includes('/deployments?') ? [{ sha }] : inner(m, p, b));
+    const good = await s.qa({}, 'env', 'Staging', '--post');
+    assert.equal(good.code, 0, good.text);
+    total = '$20';
+    const bad = await s.qa({}, 'env', 'staging', '--post', '--deployed', sha);
+    assert.equal(bad.code, 1, bad.text);
+    assert.deepEqual(s.statuses.map((x) => [x.sha, x.state, x.context]), [[sha, 'success', 'onecrew/qa/staging'], [sha, 'failure', 'onecrew/qa/staging']]);
+    const preview = await s.qa({}, 'env', 'preview-12', '--post', '--deployed', sha);
+    assert.deepEqual([preview.code, s.statuses.length], [0, 2], 'a place nobody arranged tests for is no failure');
+    assert.equal((await s.qa({}, 'env', 'nowhere')).code, 1, 'a name nobody set is said, not passed over');
+  } finally { app.close(); }
 });

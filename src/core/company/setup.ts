@@ -152,7 +152,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
       try {
         const r = discover(root, snap.org, io.repos ?? ghSource);
         done(PARTS[1], 'set', `${snap.teams.length} team(s) and ${r.total} repositories read from ${snap.org}.`);
-      } catch (e) { done(PARTS[1], 'left', `${(e as Error).message}.${io.hosted ? ' Connect GitHub on the Server page, then come back to this part.' : ''}`, io.hosted ? { page: { path: '/server', label: 'Connect GitHub' } } : { command: `onecrew company repos discover --org ${snap.org}` }); }
+      } catch (e) { done(PARTS[1], 'left', `${(e as Error).message}.${io.hosted ? ' Connect GitHub on the Connections page, then come back to this part.' : ''}`, io.hosted ? { page: { path: '/connections?tab=company', label: 'Connect GitHub' } } : { command: `onecrew company repos discover --org ${snap.org}` }); }
     } else if (snap) done(PARTS[1], 'done', `${snap.org} read ${snap.importedAt.slice(0, 10)}: ${snap.teams.length} team(s), ${inventory(root).length} repositories.`, { command: `onecrew company people import --org ${snap.org} reads it again`, page: { path: '/people', label: 'Sync with GitHub' } });
     else if (needsActor('reading the organization')) done(PARTS[1], 'left', 'someone in the company reads it.', { command: 'onecrew company people import --org <org> --as <id>' });
     else {
@@ -165,7 +165,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
           importSnapshot(root, s);
           const r = discover(root, org, io.repos ?? ghSource);
           done(PARTS[1], 'set', `${s.teams.length} team(s), ${Object.keys(s.logins ?? {}).length} member(s) and ${r.total} repositories read from ${org}.`);
-        } catch (e) { done(PARTS[1], 'left', `${(e as Error).message}.`, io.hosted ? { page: { path: '/server', label: 'Connect GitHub' } } : { command: `onecrew company people import --org ${org}` }); }
+        } catch (e) { done(PARTS[1], 'left', `${(e as Error).message}.`, io.hosted ? { page: { path: '/connections?tab=company', label: 'Connect GitHub' } } : { command: `onecrew company people import --org ${org}` }); }
       }
     }
 
@@ -303,7 +303,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
     const ready = layout.filter((e) => config.folders[e.key]).length;
     let drive: DriveApi | undefined;
     try { drive = io.drive ? io.drive() : process.env.ONECREW_DRIVE_KEY ? connectDrive(root, config) : undefined; } catch (e) { say(`  ${(e as Error).message}`); }
-    if ((!drive || drive.kind !== 'google') && io.hosted) done(PARTS[5], 'left', 'connect it with a button on the Server page. The folders are made there.', { page: { path: '/server', label: 'Connect Google Drive' } });
+    if ((!drive || drive.kind !== 'google') && io.hosted) done(PARTS[5], 'left', 'connect it with a button on the Connections page. The folders are made there.', { page: { path: '/connections?tab=company', label: 'Connect Google Drive' } });
     else if (!drive || drive.kind !== 'google') {
       say('  No company Drive is connected. To connect one:');
       say('    1) In Google Cloud, make a project, turn on the Google Drive API, make a service account and download its key (JSON).');

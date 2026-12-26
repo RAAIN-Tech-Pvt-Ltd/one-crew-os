@@ -13,6 +13,8 @@ import { behindNote, LOCAL_SOURCES, loadPacks, OUTPUTS, readSettings, writeSetti
 import { approve, inbox, ISSUE_TYPES, limitsView, markRead, reject, RoleStore, sendBack, type Answerer, type Deliver, type Finding, type IssueType, type Item, type RunLog } from './store.ts';
 import { authorities } from '../company/decisions.ts';
 import { AUDITOR, employees, hasRegistry, deciding } from '../company/people.ts';
+import { words } from '../company/preferences.ts';
+import { withhold } from '../knowledge/index.ts';
 import { proveActor } from '../company/signin-rule.ts';
 import { answerMessage, messageLines } from '../messages/messages.ts';
 import { ACTION, approvePost, askForChange, preview as postPreview, rejectPost, type Desk } from '../social/approval.ts';
@@ -43,6 +45,8 @@ export interface RoleRow {
   needs: string[];
   /** What one form gives it; absent when it has everything. */
   setup?: Setup;
+  /** The company's own words for it, and what it works with, where it runs through an agent. */
+  custom?: Custom;
   /** A team's copy whose built-in is newer, said in words (issue 280). */
   behind?: string;
 }
@@ -54,7 +58,7 @@ export function roleRows(w: Where): { roles: RoleRow[]; refused: Loaded['refused
     roles: loaded.packs.map((p) => {
       const needs = unconnected(p, settings);
       const behind = behindNote(p), setup = setupOf(p, settings);
-      return { name: p.name, title: p.title, description: p.description, origin: p.origin, runner: p.runner === 'agent' ? 'agent' : 'reader', cadence: p.cadence ?? 'on demand', events: p.events, state: needs.length ? 'needs' : settings.enabled.includes(p.name) ? 'on' : 'off', needs, ...(behind ? { behind } : {}), ...(setup.connect.length || setup.unbuilt.length || setup.ask.length ? { setup } : {}) };
+      return { name: p.name, title: p.title, description: p.description, origin: p.origin, runner: p.runner === 'agent' ? 'agent' : 'reader', cadence: p.cadence ?? 'on demand', events: p.events, state: needs.length ? 'needs' : settings.enabled.includes(p.name) ? 'on' : 'off', needs, ...(p.runner === 'agent' ? { custom: { ...(settings.instructions?.[p.name] ? { instructions: settings.instructions[p.name] } : {}), ...settings.agents?.[p.name] } } : {}), ...(behind ? { behind } : {}), ...(setup.connect.length || setup.unbuilt.length || setup.ask.length ? { setup } : {}) };
     }),
     refused: loaded.refused,
     // The limits in force for every role, and the ones the company changed (issue 284).
@@ -108,6 +112,28 @@ export function switchRole(w: Where, name: string, on: boolean): string {
   writeSettings(w.root, { ...settings, enabled });
   const jobs = [...sync.added.map((j) => `scheduled ${j}`), ...sync.removed.map((j) => `removed ${j}`)].join(', ');
   return on ? `${name} is on${pack.cadence ? `, ${pack.cadence}` : ''}${pack.events.length ? ` and on ${pack.events.join(', ')}` : ''}.${jobs ? ` Schedule: ${jobs}.` : ''}` : `${name} is off; its findings stay in the Inbox.${jobs ? ` Schedule: ${jobs}.` : ''}`;
+}
+
+export interface Custom { instructions?: string; account?: string; model?: string; effort?: string }
+/** The company's own words for an assistant, and what it works with. An empty answer goes back to how it came. */
+export function customizeRole(w: Where, name: string, c: Custom, accounts: readonly { id: string }[]): string {
+  const pack = packsAt(w).packs.find((p) => p.name === name);
+  if (!pack) throw new Error(`no role '${name}'; onecrew role list shows them`);
+  if (pack.runner !== 'agent') throw new Error(`${pack.title} is worked out by OneCrew OS itself, with no agent to instruct`);
+  const said = words(c.instructions, 'the instructions'), account = c.account?.trim(), model = c.model?.trim(), effort = c.effort?.trim();
+  if (account && !accounts.some((a) => a.id === account)) throw new Error(`${account} is not a connected account here`);
+  if (model && !/^[\w][\w.:/@[\]-]{0,99}$/.test(model)) throw new Error(`'${model}' is not a model name`);
+  if (model && !account) throw new Error('choose the account the model runs on');
+  if (effort && !['low', 'medium', 'high'].includes(effort)) throw new Error('thinking is low, medium or high');
+  if (withhold(said).count) throw new Error('that looks like a secret; the instructions are saved in the company repository');
+  const s = readSettings(w.root), without = <T>(all: Record<string, T> | undefined): Record<string, T> => Object.fromEntries(Object.entries(all ?? {}).filter(([k]) => k !== name));
+  const uses = { ...(account ? { account } : {}), ...(model ? { model } : {}), ...(effort ? { effort: effort as 'low' } : {}) };
+  writeSettings(w.root, {
+    ...s,
+    ...(c.instructions !== undefined ? { instructions: { ...without(s.instructions), ...(said ? { [name]: said } : {}) } } : {}),
+    ...(c.account !== undefined || c.model !== undefined || c.effort !== undefined ? { agents: { ...without(s.agents), ...(Object.keys(uses).length ? { [name]: uses } : {}) } } : {}),
+  });
+  return `${pack.title} is changed. Its next run works this way.`;
 }
 
 const RUNNER = /^[a-z0-9][a-z0-9-]{0,39}$/;

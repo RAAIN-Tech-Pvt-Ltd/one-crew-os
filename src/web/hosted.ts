@@ -18,7 +18,9 @@ import { adoptCompany, codeMatches, firstRun, hostState } from '../core/host/fir
 import { Assistants, type RunCrew } from '../core/host/assistants.ts';
 import { useDriveKey } from '../core/host/drive-key.ts';
 import { GitHubWork, type Gh } from '../core/host/github-work.ts';
-import { Members, type Launch } from '../core/host/members.ts';
+import { Members, members as memberList, type Launch } from '../core/host/members.ts';
+import { Results } from '../core/results/server.ts';
+import { packsAt, storeAt } from '../core/roles/service.ts';
 import { SignIns } from '../core/host/sign-in.ts';
 import { repoCopies } from '../core/host/repos.ts';
 import { appendAudit, auditFile } from '../core/hub/audit.ts';
@@ -47,9 +49,9 @@ const HEADERS = {
   'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin',
   'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'",
 };
-const PAGES = ['/inbox', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/agents', '/jobs', '/agent-runs', '/settings', '/server'];
+const PAGES = ['/inbox', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/connections', '/briefings', '/jobs', '/agent-runs', '/settings', '/server'];
 /** The assistants' records in the company repository: for those who run the company or audit it. */
-const RECORDS = ['/briefings', '/roles', '/runs', '/connections'];
+const RECORDS = ['/roles', '/runs'];
 /** In the menu, and opened on each person's own computer: the accounts it posts to are signed in there. The other pages show what GitHub and the server hold; code and live agent sessions are never here (ADR 0024). */
 /** How a workspace stands, with its cases, environments and open bugs. */
 const MAX_REPORT = 512 * 1024;
@@ -80,7 +82,7 @@ export interface Hosted { assistants: Assistants; handle: (req: IncomingMessage,
 export function createHosted(o: HostedOptions): Hosted {
   const now = o.now ?? Date.now;
   const host = new URL(o.origin).host;
-  const hub = createHubHandler({ ...o, get env() { return hookEnv(o.home, o.env); } });
+  const hub = createHubHandler({ ...o, get env() { return hookEnv(o.home, o.env); }, linked: (who, via) => { const p = personOf(o.root, who); if (p) api.save(p, `Linked ${who} in ${via}`); } });
   const audit = auditFile(o.home), sessions = sessionsFile(o.home);
   const secret = randomBytes(32);
   const csrfOf = (id: string): string => createHmac('sha256', secret).update(id).digest('base64url');
@@ -100,7 +102,13 @@ export function createHosted(o: HostedOptions): Hosted {
     root: o.root, home: o.home, origin: o.origin, keeper, now, company: () => hostState(o.root).company ?? '', mayConnect: (id) => { members.member(id); },
     changed: (who, said) => { api.signInsChanged(); api.save(who, said); }, ...(o.http ? { http: o.http } : {}),
   });
-  const api: HostedApi = hostedApi({ desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, now, ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
+  const results = new Results({
+    root: o.root, home: o.home, now, members: () => memberList(o.home).map((m) => m.id), history: (id) => members.runs(id), mayRead: (p) => manages(p) || p.authority === 'auditor',
+    items: () => { const w = { root: o.root, home: o.home }; return { items: storeAt(w).items(), titles: Object.fromEntries(packsAt(w).packs.map((x) => [x.name, x.title])) }; },
+    issue: (p, repo, title, body) => github.openIssue(p, { repo, title: title.slice(0, 250), body, type: 'task' }),
+    ...(o.log ? { log: o.log } : {}), desk: { ...(o.chatFetch ? { fetch: o.chatFetch } : {}), get env() { return hookEnv(o.home, o.env); } },
+  });
+  const api: HostedApi = hostedApi({ desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, results, people: o.people, now, ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
 
   // ---- terminals ----------------------------------------------------------------------------------------------------
   const terminals = new Map<string, WebTerminal>();
@@ -116,7 +124,8 @@ export function createHosted(o: HostedOptions): Hosted {
   function launchFor(what: string, p: Resolved | undefined, session: string): Launch {
     if (what === 'server-github' && (!p || manages(p))) return api.githubSignIn();
     if (!p) throw new Error('sign in first');
-    if (what === 'server-chat' && manages(p)) return api.chatSignIn();
+    const own = what === 'server-chat' ? 'chat' : /^server-agent-([\w-]{1,30})$/.exec(what)?.[1];
+    if (own && manages(p)) return api.agentSignIn(own);
     if (what === 'my-github' || what === 'my-claude' || what === 'my-codex') return members.signIn(p.employee.id, what.slice(3));
     if ((what === 'screen' || what === 'panel') && manages(p) && o.terminal !== false) {
       if (now() - (sessionStart(sessions, session, now()) ?? 0) > FRESH_MS) throw new Error('The terminal needs a sign-in from the last 10 minutes. Sign out, sign in again, and open it.');
@@ -402,7 +411,7 @@ export function createHosted(o: HostedOptions): Hosted {
       let said = '', ok = true;
       try { const finish = api.forPerson(person, session).social; if (!finish) throw new Error('you may not connect the company\'s social accounts'); said = await finish(url.toString()); } catch (e) { ok = false; said = (e as Error).message; }
       note(person.employee.id, 'connect social', ok ? 'ok' : 'refused', from(req), ok ? undefined : said);
-      return reply(res, 303, '', 'text/plain', { location: `/app/connections?${ok ? 'connected' : 'problem'}=${encodeURIComponent(said.slice(0, 300))}` });
+      return reply(res, 303, '', 'text/plain', { location: `/app/connections?tab=company&part=social&${ok ? 'connected' : 'problem'}=${encodeURIComponent(said.slice(0, 300))}` });
     }
     const what = url.pathname.slice('/connect/'.length), r = await desk.back(what, url.searchParams, person, session, manages(person));
     const n = desk.note(person.employee.id);
@@ -442,6 +451,7 @@ export function createHosted(o: HostedOptions): Hosted {
     start: () => {
       members.start();
       assistants.start();
+      results.start();
       keeper.start();
       timer = setInterval(() => {
         try { api.refresh(); } catch (e) { o.log?.(`bringing the copies up to date failed: ${(e as Error).message}`); }
@@ -452,6 +462,6 @@ export function createHosted(o: HostedOptions): Hosted {
       watch = setInterval(() => { for (const k of [...terminals.keys()]) if (!stillOpen(k)) closeTerminal(k); }, 10_000);
       watch.unref();
     },
-    stop: async () => { clearInterval(timer); clearInterval(watch); signIns.stop(); keeper.stop(); assistants.stop(); members.stop(); await Promise.all([...terminals.values()].map((t) => t.stop())); },
+    stop: async () => { clearInterval(timer); clearInterval(watch); signIns.stop(); keeper.stop(); assistants.stop(); results.stop(); members.stop(); await Promise.all([...terminals.values()].map((t) => t.stop())); },
   };
 }

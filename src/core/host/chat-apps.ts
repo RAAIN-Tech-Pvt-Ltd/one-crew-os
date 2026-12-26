@@ -10,7 +10,8 @@ import { crc32, deflateSync } from 'node:zlib';
 import { employees, type Channel } from '../company/people.ts';
 import { GRAPH_VERSION, TELEGRAM_TOKEN } from '../delivery/chat.ts';
 import { answered, chatServices, DISCORD_API, setChatService, TELEGRAM_API, TELL, type ChatService, type Fetch } from '../delivery/services.ts';
-import { CHAT_SECRETS, WHATSAPP_VERIFY } from '../hub/chat.ts';
+import { CHAT_SECRETS, DISCORD_COMMAND, WHATSAPP_VERIFY } from '../hub/chat.ts';
+import { newLink } from '../hub/chat-links.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
 import type { SecretStore } from '../storage/types.ts';
 import { secretNamed, secretStore } from '../storage/vault.ts';
@@ -21,7 +22,7 @@ export const isChatApp = (v: unknown): v is ChatApp => (CHAT_APPS as readonly un
 const NAME: Record<ChatApp, string> = { teams: 'Microsoft Teams', discord: 'Discord', whatsapp: 'WhatsApp', telegram: 'Telegram' };
 const SECRET: Record<ChatApp, string> = { teams: 'TEAMS_BOT_SECRET', discord: 'DISCORD_BOT_TOKEN', whatsapp: 'WHATSAPP_TOKEN', telegram: 'TELEGRAM_BOT_TOKEN' };
 /** What the hub reads to check that a request came from the service. */
-const HOOK: Record<ChatApp, string[]> = { teams: [CHAT_SECRETS.teams], discord: [], whatsapp: [CHAT_SECRETS.whatsapp, WHATSAPP_VERIFY], telegram: [CHAT_SECRETS.telegram] };
+const HOOK: Record<ChatApp, string[]> = { teams: [CHAT_SECRETS.teams], discord: [CHAT_SECRETS.discord], whatsapp: [CHAT_SECRETS.whatsapp, WHATSAPP_VERIFY], telegram: [CHAT_SECRETS.telegram] };
 
 export interface ChatAppsDesk { root: string; home: string; /** The company server's own address, where answers come. */ origin?: string; fetch?: Fetch; secrets?: SecretStore; env?: NodeJS.ProcessEnv }
 /** What is known about a connected app and is no secret. */
@@ -51,13 +52,20 @@ const get = (secret: string, scheme = 'Bearer'): RequestInit => ({ method: 'GET'
 const form = (body: Record<string, string>, secret?: string): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...(secret ? { authorization: `Bearer ${secret}` } : {}) }, body: new URLSearchParams(body).toString() });
 const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
 
-const discord: Connect = async (_d, b, call) => {
+const discord: Connect = async (d, b, call) => {
   const token = word(b.token);
   if (!/^[\w-]{20,40}\.[\w-]{4,10}\.[\w-]{25,60}$/.test(token)) throw new Error('that is not a Discord bot token: open your app\'s Bot page, press Reset Token and copy all of it');
-  const app = await answered('Discord', await call(`${DISCORD_API}/applications/@me`, get(token, 'Bot')), token), id = word(app.id);
+  const app = await answered('Discord', await call(`${DISCORD_API}/applications/@me`, get(token, 'Bot')), token), id = word(app.id), key = word(app.verify_key);
   if (!/^\d{15,21}$/.test(id)) throw new Error('Discord did not say which app the token belongs to');
   // No permission is asked for: a bot needs only to share a server with someone to write to them.
-  return { service: {}, secret: token, hook: {}, about: { name: word(app.name) || 'your bot', link: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=0` } };
+  const answers = d.origin !== undefined && /^[0-9a-f]{64}$/i.test(key);
+  const set = async (method: string, path: string, body: object): Promise<void> => { await answered('Discord', await call(`${DISCORD_API}/applications/${path}`, { method, headers: { authorization: `Bot ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), token); };
+  return {
+    service: {}, secret: token, hook: answers ? { [CHAT_SECRETS.discord]: key } : {},
+    about: { name: word(app.name) || 'your bot', link: `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot%20applications.commands&permissions=0`, answers },
+    // Discord calls the address while it is being set, and refuses one that does not check who calls.
+    ...(answers ? { after: async () => { await set('PATCH', '@me', { interactions_endpoint_url: `${d.origin}/hooks/discord` }); await set('POST', `${id}/commands`, DISCORD_COMMAND); } } : {}),
+  };
 };
 
 const telegram: Connect = async (d, b, call) => {
@@ -124,13 +132,30 @@ export async function connectChatApp(d: ChatAppsDesk, app: ChatApp, b: Record<st
   // A service that refuses the address leaves everything as it was.
   try { await t.after?.(); setChatService(d.root, app, { secretEnv: SECRET[app], ...t.service }); } catch (e) { for (const [n, v] of before) put(n, v); throw e; }
   remember(d.home, app, t.about);
-  return `${NAME[app]} is connected as ${t.about.name}.${app === 'discord' ? ' Add the bot to your Discord server next, so it can write to the people in it.' : app === 'teams' ? ' Download the Teams app next and add it in Teams.' : t.about.paste ? ' To get answers back, set the webhook at Meta next, as the page shows.' : ''}`;
+  return `${NAME[app]} is connected as ${t.about.name}.${app === 'discord' ? ' Press Add to your server next, so it can write to the people in it.' : app === 'teams' ? ' Download the Teams app next and add it in Teams.' : t.about.paste ? ' To get answers back, set the webhook at Meta next, as the page shows.' : ''}`;
+}
+
+export interface MyLink { app: ChatApp; name: string; linked: boolean }
+/** The connected apps a person can link themselves in: those whose bot hears them here. */
+export function myLinks(d: Pick<ChatAppsDesk, 'root' | 'home' | 'origin'>, who: string): MyLink[] {
+  const mine = employees(d.root).find((e) => e.id === who)?.contact ?? {};
+  return d.origin ? chatAppStates(d).filter((a) => a.connected && (a.answers || a.paste)).map((a) => ({ app: a.app, name: a.name, linked: mine[a.app] !== undefined })) : [];
+}
+/** A code for the person, and where to send it with one press or two. */
+export function linkMe(d: Pick<ChatAppsDesk, 'root' | 'home' | 'origin'>, app: ChatApp, who: string, now: number): { said: string; code: string; url?: string } {
+  if (!myLinks(d, who).some((l) => l.app === app)) throw new Error(`${NAME[app]} is not connected here`);
+  const code = newLink(d.home, who, app, now), a = chatAppStates(d).find((x) => x.app === app)!;
+  if (app === 'telegram' && a.link) return { code, url: `${a.link}?start=${code}`, said: 'Telegram opens the bot. Press Start there.' };
+  if (app === 'whatsapp') return { code, url: `https://wa.me/${(a.as ?? '').replace(/\D/g, '')}?text=${code}`, said: 'WhatsApp opens with the code written. Press Send there.' };
+  if (app === 'teams') return { code, url: `https://teams.microsoft.com/l/chat/0/0?users=28:${chatServices(d.root).teams!.appId!}&message=${code}`, said: 'Teams opens the bot with the code written. Press Send there.' };
+  return { code: `/onecrew code:${code}`, said: 'In your company\'s Discord server, paste this into any channel and press Enter. Only you see the answer.' };
 }
 
 export async function disconnectChatApp(d: ChatAppsDesk, app: ChatApp): Promise<string> {
   const secrets = secretsOf(d), token = secrets.get(SECRET[app]);
   // The bot stays at the service; it only stops calling here.
   if (app === 'telegram' && token && d.origin) await (d.fetch ?? fetch)(`${TELEGRAM_API}/bot${token}/deleteWebhook`, { method: 'POST' }).catch(() => undefined);
+  if (app === 'discord' && token && d.origin) await (d.fetch ?? fetch)(`${DISCORD_API}/applications/@me`, { method: 'PATCH', headers: { authorization: `Bot ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ interactions_endpoint_url: null }) }).catch(() => undefined);
   for (const n of [SECRET[app], ...HOOK[app]]) if (secrets.get(n)) secrets.delete(n);
   setChatService(d.root, app, undefined);
   remember(d.home, app, undefined);

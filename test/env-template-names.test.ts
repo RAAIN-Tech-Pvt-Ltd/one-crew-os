@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const ROOT = join(import.meta.dirname, '..');
-const TEMPLATE = /^\.env(\.[a-z0-9]+(-[a-z0-9]+)*)?\.example$/;
+const TEMPLATE = /^\.env(\.[a-z0-9]+(-[a-z0-9]+)*)*\.example$/;
 const SUFFIX = '(example|sample|template|dist|tmpl)';
 const LOOKS_LIKE_ENV_TEMPLATE = new RegExp(`(^|[._-])env([._-].*)?\\.${SUFFIX}$|\\.${SUFFIX}([._-].*)?\\.env$`);
 
@@ -24,6 +24,6 @@ test('environment templates follow .env.<purpose>.example', () => {
 
 test('the check knows the old spellings from the good ones', () => {
   const bad = ['deploy/deploy.env.example', 'scripts/release/release.env.example', 'a.example.env', '.env.sample', '.env.local.template', 'env.dist', '.env-prod.example'];
-  const good = ['.env.example', '.env.deploy.example', 'closed/platform/.env.example', 'src/env.ts', 'test/env-template-names.test.ts'];
+  const good = ['deploy/.env.platform.test.example', '.env.example', '.env.deploy.example', 'closed/platform/.env.example', 'src/env.ts', 'test/env-template-names.test.ts'];
   assert.deepEqual(misnamedTemplates([...bad, ...good]), bad);
 });

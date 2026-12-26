@@ -71,6 +71,21 @@ onecrew schedule history --show 1
 The summary names the stages, the accounts, what it spent, the files it changed, the checks, the pull request and what is left
 for you. In the browser, **Work**, then **Scheduled jobs** lists every job, when it runs next and what it did.
 
+## Choose where the result goes
+
+```
+onecrew schedule results nightly inbox,github:acme/shop,slack
+onecrew schedule results nightly inbox,always
+onecrew schedule results nightly none
+```
+
+The places are `inbox`, `github:<owner/name>` for an issue, `drive:<folder>`, and `slack`, `teams`, `telegram`, `whatsapp` or
+`discord` for a message to you. `always` also sends a run that found nothing. In the browser it is **Results** beside the job, and
+in the form that adds one. A place that refuses is named in your Inbox. Secrets are taken out before anything is sent.
+
+How your agents work for you is `onecrew chat instructions "Small pull requests" --jobs`, or **Connections**, **Your
+instructions**. A job on a company server also knows your position, teams and repositories.
+
 ## Let it start by itself
 
 ```

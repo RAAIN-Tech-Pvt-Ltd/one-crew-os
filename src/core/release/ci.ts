@@ -41,7 +41,12 @@ ${block(e.deploy!, '          ')}
       - name: Roll back
         if: inputs.action == 'rollback'
         run: |
-${block(e.rollback ?? 'echo "No rollback command is set for this environment." && exit 1', '          ')}`);
+${block(e.rollback ?? 'echo "No rollback command is set for this environment." && exit 1', '          ')}
+      - name: Test it there
+        if: inputs.action == 'deploy' && inputs.test == 'true'
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: gh workflow run onecrew-qa.yml --repo "$GITHUB_REPOSITORY" -f environment=${e.name}`);
   return `${MARK} Change it there or on the Releases page,
 # then write it again with: onecrew release ci --yes
 name: onecrew deploy
@@ -54,7 +59,9 @@ on:
       version: { type: string, required: true }
       commit: { type: string, required: true }
       request: { type: string, required: true }
+      test: { type: choice, required: false, default: 'false', options: ['true', 'false'] }
 permissions:
+  actions: write
   contents: read
 concurrency:
   group: onecrew-\${{ inputs.environment }}

@@ -1,12 +1,13 @@
 /**
- * The agent behind the chat. It is given the question and the text `gather` allowed, in an empty folder, with every tool
- * off, so it can neither read a file nor run a command: what a person may not see cannot be talked out of it. On a
- * company server only agents that can be started with no tools are used. On a person's own computer an agent with only a
+ * The agent behind the chat. It is given the question and the text `gather` allowed, in an empty folder, and is kept from
+ * everything else (`apart.ts`): what a person may not see cannot be talked out of it. On a company server only agents
+ * that can be kept apart are used. On a person's own computer an agent with only a
  * read-only mode is also taken, because the disk it could read there is that person's.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { companyReady, SERVER_ARGS, serverSpawner, whyNotApart } from './apart.ts';
 import { machineName } from '../agentops/ask.ts';
 import { READ_ONLY_ARGS } from '../agentops/review.ts';
 import { runTask, type Deps } from '../agentops/runner.ts';
@@ -25,16 +26,15 @@ const EFFORTS: readonly Effort[] = ['low', 'medium', 'high'];
 const settingsFile = (home: string): string => join(home, 'chat', 'agent.json');
 export const chatAgent = (home: string): ChatAgent => readJson<ChatAgent>(settingsFile(home), {});
 
-/** Agents that can be started with no tools at all, and how. */
-const NO_TOOLS: Partial<Record<Provider, string[]>> = { claude: ['--tools', '', '--strict-mcp-config', '--disable-slash-commands'] };
-export const toolFree = (p: string): boolean => NO_TOOLS[p as Provider] !== undefined;
+/** Agents that can be kept from what a server holds: with no tools, or as an account that opens nothing (`apart.ts`). */
+export const toolFree = (p: string): boolean => SERVER_ARGS[p as Provider] !== undefined && (p !== 'codex' || whyNotApart() === undefined);
 
 const opsOf = (home: string): AgentOpsStore => new AgentOpsStore(join(home, 'agentops'));
 
 /** The accounts the chat may use here: on a server only those whose agent runs without tools. */
 export function chatAccounts(root: string, home: string, server: boolean): { id: string; provider: Provider; label: string }[] {
   const forbidden = forbiddenProviders(root);
-  return opsOf(home).accounts().filter((a) => a.enabled && a.provider !== 'other' && !forbidden.includes(a.provider) && (!server || toolFree(a.provider))).map((a) => ({ id: a.id, provider: a.provider, label: a.label }));
+  return opsOf(home).accounts().filter((a) => a.enabled && a.provider !== 'other' && !forbidden.includes(a.provider) && (!server || (toolFree(a.provider) && companyReady(a)))).map((a) => ({ id: a.id, provider: a.provider, label: a.label }));
 }
 
 export function setChatAgent(root: string, home: string, next: { account?: string; model?: string; effort?: string }, server: boolean): ChatAgent {
@@ -69,9 +69,9 @@ type About = Pick<Parameters<typeof runTask>[1], 'itemId' | 'title' | 'signals' 
 async function askApart(home: string, usable: ReturnType<typeof chatAccounts>, server: boolean, prompt: string, about: About, over: Partial<Deps>): Promise<{ text: string; costUsd?: number }> {
   const ops = opsOf(home), cwd = mkdtempSync(join(tmpdir(), 'onecrew-chat-'));
   try {
-    const r = await runTask({ store: ops, ledger: new LedgerStore(ops.ledgerRoot(), machineName()), ...over }, {
+    const r = await runTask({ store: ops, ledger: new LedgerStore(ops.ledgerRoot(), machineName()), ...(server ? { spawner: serverSpawner() } : {}), ...over }, {
       ...about, prompt, cwd, readOnly: true, providers: [...new Set(usable.map((a) => a.provider))],
-      argsFor: (p) => NO_TOOLS[p] ?? (server ? refuse(p) : p === 'other' || p === 'opencode' ? [] : READ_ONLY_ARGS[p]),
+      argsFor: (p) => (server || p === 'claude' ? SERVER_ARGS[p] ?? refuse(p) : p === 'other' || p === 'opencode' ? [] : READ_ONLY_ARGS[p]),
     });
     if (r.status === 'done') return { text: r.text, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}) };
     throw new Error(r.status === 'queued' || r.status === 'not-queued' ? `the agent is at its limit until ${new Date(r.until).toISOString().slice(0, 16).replace('T', ' ')} UTC` : r.reason);
@@ -85,4 +85,4 @@ export async function askWithoutTools(root: string, home: string, prompt: string
   return askApart(home, usable, true, prompt, about, over);
 }
 
-function refuse(p: string): never { throw new Error(`${p} cannot be started without tools, so it does not answer on a server`); }
+function refuse(p: string): never { throw new Error(`${p} cannot be kept from what the server holds, so it does not work there`); }

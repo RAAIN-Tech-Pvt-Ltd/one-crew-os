@@ -78,7 +78,7 @@ export class ConnectDesk {
   /** The browser is back at `/connect/<what>`. Answers where to go next. */
   async back(what: string, q: URLSearchParams, who: Resolved, session: string, manages: boolean): Promise<Back> {
     const id = who.employee.id, code = q.get('code') ?? '', http = this.o.http;
-    const page = what === 'person' ? '/app/agents' : '/app/connections';
+    const page = what === 'person' ? '/app/connections' : what === 'slack' ? '/app/connections?tab=company&part=chat' : '/app/connections?tab=company';
     try {
       if (what === 'installed') {
         if (!manages) throw new Error('only a company owner or system administrator connects the company\'s GitHub');
@@ -93,7 +93,7 @@ export class ConnectDesk {
       if (what !== 'person' && !manages) throw new Error('only a company owner or system administrator connects the company\'s services');
       if (q.get('error')) throw new Error(refusal(q.get('error')!));
       if (what === 'github') return { to: installAt(await takeApp(this.o.home, code, http)) };
-      if (what === 'google') return this.done(who, page, await takeGoogle(this.o.root, this.o.home, this.o.origin, code, left.folder ?? '', http));
+      if (what === 'google') return this.done(who, page, await takeGoogle(this.o.root, this.o.home, this.o.origin, code, left.folder ?? '', http, undefined, id));
       if (what === 'slack') return this.done(who, page, await takeSlack(this.o.root, this.o.home, this.o.origin, code, id, http));
       this.o.mayConnect(id);
       const t = await personToken(readApp(this.o.home)!, this.o.origin, code, left.verifier, http, this.now()), is = await whoIs(t.token, http);

@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import { whoseWork } from '../company/whose-work.ts';
 import { sessionPacket } from '../agentpane/packet.ts';
 import { PaneStore } from '../agentpane/sessions.ts';
 import { record as recordSignal, signal } from '../reliability.ts';
@@ -107,6 +108,9 @@ export const DEFAULT_FIX_ATTEMPTS = 2;
 function fixPrompt(job: Job, n: number): string {
   return `You are the agent of the scheduled job "${job.id}". The repository checks (onecrew standards check) fail with your change. This is fix attempt ${n}. Run them, read what fails, and fix the cause in the code: never weaken, skip or delete a check or a test. Change only what the failure needs.`;
 }
+
+/** Whose work it is, before what is asked, so the agent does not have to guess. */
+const whoFor = (d: RunDeps): string => { const w = whoseWork(d.root, d.home ?? dataHome()); return w.length ? `Whose work this is:\n${w.join('\n')}\n\n` : ''; };
 
 export function agentPrompt(job: Job, finding: string, task?: string, plan?: string, others?: string, extra?: string): string {
   return [
@@ -326,7 +330,7 @@ export async function runAgentJob(job: Job, d: RunDeps, seams: AgentSeams = real
       facts.stages = [...(facts.stages ?? []), stageLine('plan', planned)];
     } else if (plan) facts.plan = plan;
 
-    const prompt = agentPrompt(job, found.text, found.task, plan, othersFor(stateDir(d.root, d.home), job.id, startedAt), extra) + (resume ? '\n\nAn earlier attempt may have left changes in this worktree. Continue from them; do not start over.' : '');
+    const prompt = whoFor(d) + agentPrompt(job, found.text, found.task, plan, othersFor(stateDir(d.root, d.home), job.id, startedAt), extra) + (resume ? '\n\nAn earlier attempt may have left changes in this worktree. Continue from them; do not start over.' : '');
     const gone = broke('the work started');
     if (gone) return gone;
     const ran = await seams.agent(prompt, dir, minutes, d, job, 'implement', dirs);

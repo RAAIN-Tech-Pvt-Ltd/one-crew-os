@@ -211,6 +211,10 @@ export interface RoleSettings {
   budgets?: Record<string, number>;
   /** When a role's scheduled run tells the person, by role name (the schedule's notify modes). */
   notify?: Record<string, 'always' | 'findings' | 'failure' | 'never'>;
+  /** What the company tells a role in its own words, by role name; it is added to the pack's instructions. */
+  instructions?: Record<string, string>;
+  /** The account, model and thinking a role works with, by role name; unset, they are chosen as for any task. */
+  agents?: Record<string, { account?: string; model?: string; effort?: 'low' | 'medium' | 'high' }>;
   /** How long a role has to answer a note before it moves up, by severity, as 30m, 4h or 2d (ADR 0014). */
   escalation?: Record<string, string>;
   /** The company's own length limits and roll-up counts, each replacing the default of that name (ADR 0014, issue 284). */

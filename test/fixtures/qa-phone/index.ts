@@ -15,13 +15,13 @@ function plain(rgb: [number, number, number]): Buffer {
 }
 
 export interface State { online: boolean; installed: boolean; asked: string[]; did: string[]; screen: string; broken?: boolean }
-export function qaPhone(platform: 'android' | 'ios', o: { id?: string; online?: boolean; broken?: boolean; without?: string; iphone?: boolean; cases: Record<string, string>; build?: boolean; settings?: object }) {
+export function qaPhone(platform: 'android' | 'ios', o: { id?: string; online?: boolean; broken?: boolean; without?: string; iphone?: boolean; /** Off where the phone cannot record its screen. */ recorder?: boolean; cases: Record<string, string>; build?: boolean; settings?: object }) {
   const dir = mkdtempSync(join(tmpdir(), 'qa-phone-')), bin = join(dir, 'bin'), id = o.id ?? (platform === 'android' ? 'emulator-5554' : 'AAAA-1111');
   mkdirSync(bin);
   for (const t of ['adb', 'emulator', 'xcrun', 'maestro', 'java', 'appium']) if (t !== o.without) { writeFileSync(join(bin, t), `#!/bin/sh\nexec "${process.execPath}" "${join(dirname(fileURLToPath(import.meta.url)), 'phone.mjs')}" ${t} "$@"\n`); chmodSync(join(bin, t), 0o755); }
   writeFileSync(join(dir, 'sign-in.png'), plain([40, 90, 200]));
   writeFileSync(join(dir, 'cart.png'), plain([30, 160, 90]));
-  writeFileSync(join(dir, 'state.json'), JSON.stringify({ id, model: id.startsWith('emulator-') ? 'Pixel_9' : 'Pixel_9_Pro', online: o.online ?? true, installed: false, broken: o.broken, iphone: o.iphone, did: [], screen: 'sign-in', focus: '', email: '', password: '', coupon: '', total: 20 }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ id, model: id.startsWith('emulator-') ? 'Pixel_9' : 'Pixel_9_Pro', online: o.online ?? true, installed: false, broken: o.broken, iphone: o.iphone, recorder: o.recorder, did: [], screen: 'sign-in', focus: '', email: '', password: '', coupon: '', total: 20 }));
   const build = platform === 'android' ? { apk: 'build/shop.apk' } : { path: 'build/Shop.app' };
   const s = qaWorkspace({ accounts: { user: { email: 'QA_EMAIL', password: 'QA_PASSWORD' } }, ...o.settings, [platform]: { app: 'dev.acme.shop', ...(o.build === false ? {} : build) } }, o.cases);
   mkdirSync(join(s.root, 'build'));

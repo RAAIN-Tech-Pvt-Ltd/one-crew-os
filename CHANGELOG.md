@@ -2,6 +2,25 @@
 
 Every release of OneCrew OS, newest first. Install a given version with the commands in the README.
 
+## v0.1.3 (2026-12-26)
+
+### Added
+
+- An Android test is watched as smooth video
+- The chat searches Google Drive and every repository of the company
+- Discord brings answers back, and people link themselves in chat apps
+- Results go where you want, one place to connect, and environments from dev to production
+
+### Fixed
+
+- Closing a terminal never ends another program
+- Choosing a coding agent on a computer without npm says what works
+- Closing a terminal ends its program even when it has printed nothing
+- Leaving the deck on Windows turns the mouse off
+- A release has the same line endings whichever computer builds it
+- A stop is reported only when what was stopped has gone
+- Terminal screens that can be read on a light background
+
 ## v0.1.2 (2026-12-26)
 
 ### Changed

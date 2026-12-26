@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { employees } from '../company/people.ts';
+import { employees, setContact } from '../company/people.ts';
 import { allowSlack, slackAllowed } from '../connectors/cli.ts';
 import { SCOPES as SLACK_SCOPES } from '../connectors/slack.ts';
 import { chatServices, setChatService } from '../delivery/services.ts';
@@ -50,7 +50,7 @@ const post = async (http: Http, url: string, body: Record<string, string>): Prom
 
 export const googleAt = (a: OrgApp, origin: string, state: string): string => `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: a.clientId, redirect_uri: `${origin}/connect/google`, response_type: 'code', scope: SCOPE, access_type: 'offline', prompt: 'consent', state }).toString()}`;
 
-export async function takeGoogle(root: string, home: string, origin: string, code: string, folder: string, http: Http = httpFetch, make: (k: OAuthKey) => DriveApi & { email?: () => Promise<string> } = (k) => new GoogleDrive(k)): Promise<string> {
+export async function takeGoogle(root: string, home: string, origin: string, code: string, folder: string, http: Http = httpFetch, make: (k: OAuthKey) => DriveApi & { email?: () => Promise<string> } = (k) => new GoogleDrive(k), by?: string): Promise<string> {
   const a = orgApp(home, 'google');
   if (!a) throw new Error('the Google client is not set');
   const b = await post(http, 'https://oauth2.googleapis.com/token', { client_id: a.clientId, client_secret: a.clientSecret, code, grant_type: 'authorization_code', redirect_uri: `${origin}/connect/google` });
@@ -64,7 +64,7 @@ export async function takeGoogle(root: string, home: string, origin: string, cod
   if (!(await api.file(top))) throw new Error(`${key.account} cannot open that folder: share it with them as an editor, or leave the address empty and a folder is made`);
   const r = await setUp(api, layout, { ...c, backend: 'google' }, top);
   writeConfig(root, r.config);
-  keepDriveKey(home, key);
+  keepDriveKey(home, by ? { ...key, by } : key);
   return `Google Drive is connected as ${key.account}: ${r.made.length} folder${r.made.length === 1 ? '' : 's'} made and ${r.kept.length} already there. Who may open them in Google Drive was not changed.`;
 }
 
@@ -97,6 +97,9 @@ export async function takeSlack(root: string, home: string, origin: string, code
   secretStore(home).set(SLACK_SECRET, b.access_token);
   allowSlack(root, SLACK_SECRET, by, team);
   if (!chatServices(root).slack) setChatService(root, 'slack', { secretEnv: SLACK_SECRET });
+  // Slack names who allowed it, and that is the person signed in here.
+  const user = (b.authed_user as { id?: unknown } | undefined)?.id;
+  if (typeof user === 'string' && employees(root).some((e) => e.id === by && !e.contact?.slack)) try { setContact(root, by, { slack: user }); } catch { /* their Slack account is someone else's here: it stays as an owner set it */ }
   return `Slack is connected to ${team}. Invite the app to a private channel with /invite to use that one too.`;
 }
 

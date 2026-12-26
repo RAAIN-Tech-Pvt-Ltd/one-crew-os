@@ -260,3 +260,11 @@ test('the installer and onecrew upgrade add only what the product runs with, and
   assert.equal(installs.length, 2);
   for (const line of installs) assert.match(line, /--omit=dev/);
 });
+
+test('the programs that Linux and macOS start by name have no Windows line endings, whichever computer builds the release', () => {
+  for (const f of ['bin/onecrew.js', 'deploy/company/start.mjs'].filter((f) => existsSync(join(ROOT, f)))) {
+    const text = readFileSync(join(ROOT, f), 'utf8');
+    assert.match(text, /^#!\/usr\/bin\/env node\n/, `${f} starts with Node.js`);
+    assert.ok(!text.includes('\r'), `${f} has Windows line endings`);
+  }
+});

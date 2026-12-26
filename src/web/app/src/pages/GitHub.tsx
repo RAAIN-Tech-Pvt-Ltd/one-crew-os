@@ -1,15 +1,16 @@
 // Git, QA and Releases on a company server: what GitHub holds for the repositories the person's teams have. No code is
 // here, so merging and reviewing open on GitHub, and running a project opens on a computer.
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { CircleDot, ExternalLink, FlaskConical, GitBranch, GitPullRequest, Laptop, Play, Plus, RotateCcw, Server, Rocket, Tag } from 'lucide-react';
+import { CircleDot, ExternalLink, FlaskConical, GitBranch, GitPullRequest, Laptop, Play, Plus, RotateCcw, Server, Rocket, SlidersHorizontal, Tag } from 'lucide-react';
 import { can, useApi, when, type Loaded } from '../api.ts';
 import { navigate, useLocation } from '../router.ts';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
 import { NativeSelect } from '../components/ui/input.tsx';
-import { EmptyState, Loader, PageHeader } from '../components/app.tsx';
-import { FormAction } from '../components/forms.tsx';
+import { EmptyState, Loader, Notice, PageHeader } from '../components/app.tsx';
+import { FormAction, type FormField } from '../components/forms.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
 import { Listed, type Filter } from '../components/list.tsx';
 
 export interface Repo { repo: string; write: boolean }
@@ -92,7 +93,11 @@ function StartWorkflow({ repo, data, onDone }: { repo: Repo; data: Checks; onDon
 }
 
 export function GitHubQaPage() {
-  return <Frame icon={FlaskConical} title="Tests" description="Each open pull request with how its test went, and every check GitHub runs.">{(repo) => <div key={repo.repo}><PullQa repo={repo} /><ChecksOf repo={repo} /></div>}</Frame>;
+  return <Frame icon={FlaskConical} title="Tests" description="Each pull request and each environment with how its test went, and every check GitHub runs.">{(repo) => <PageTabs key={repo.repo} label="What is tested" tabs={[
+    { id: 'pulls', label: 'Pull requests', content: () => <PullQa repo={repo} /> },
+    { id: 'environments', label: 'Environments', content: () => <Environments repo={repo} /> },
+    { id: 'runs', label: 'Workflow runs', content: () => <ChecksOf repo={repo} /> },
+  ]} />}</Frame>;
 }
 
 interface PullQaData { on: boolean; secrets: string; pulls: { number: number; title: string; by: string; draft: boolean; fork: boolean; at: string; url: string; state?: string; said?: string; tested?: string; run?: string }[] }
@@ -155,31 +160,63 @@ function Publish({ repo, latest, branch, onDone }: { repo: Repo; latest?: string
 }
 const kindOf = (x: Releases['releases'][number]) => (x.draft ? <Badge variant="secondary">Draft</Badge> : x.prerelease ? <Badge variant="warning">Pre-release</Badge> : <Badge variant="success">Released</Badge>);
 
-interface Deployments { environments: { name: string; approval: boolean; last?: { ref: string; state: string; at: string; by: string; url?: string } }[] }
+interface Deployments { environments: { name: string; approval: boolean; last?: { ref: string; state: string; at: string; by: string; url?: string }; test?: { state: string; said: string; at: string; url: string } }[] }
+interface Arranged { branch: string; testing: boolean; deploying: boolean; environments: { name: string; urls: Record<string, string>; tests: string; only?: string; approval: boolean; deploys: boolean }[] }
 const DEPLOYED: Record<string, { text: string; tone: 'success' | 'destructive' | 'warning' | 'secondary' }> = {
   success: { text: 'Live', tone: 'success' }, failure: { text: 'Failed', tone: 'destructive' }, error: { text: 'Failed', tone: 'destructive' }, inactive: { text: 'Replaced', tone: 'secondary' },
   in_progress: { text: 'Deploying', tone: 'warning' }, queued: { text: 'Waiting', tone: 'warning' }, pending: { text: 'Waiting', tone: 'warning' }, waiting: { text: 'Waiting for approval', tone: 'warning' },
 };
+
+const placeForm = (e?: Arranged['environments'][number]): FormField[] => [
+  ...(e ? [] : [{ name: 'name', label: 'Name', required: true, placeholder: 'staging', hint: 'dev, test, staging, production or your own, in lowercase' }]),
+  { name: 'url', label: 'Its address', value: e ? Object.values(e.urls)[0] ?? '' : '', required: !e, placeholder: 'https://staging.acme.com' },
+  { name: 'tests', label: 'What is tested there', value: e?.tests ?? 'tag:smoke', hint: 'Cases by name, tag:<tag> or all. They run after each deployment and when you press Test' },
+  { name: 'only', label: 'Only tests tagged', value: e?.only ?? '', hint: 'Needed for production: the tag of the cases that are safe where real people are' },
+  { name: 'deploy', label: 'Deploy command, when GitHub deploys it', placeholder: 'npm run deploy:staging', hint: e?.deploys ? 'Empty keeps the one it has' : 'Leave empty if Vercel, Netlify or your own workflow deploys it' },
+  { name: 'approval', label: 'Needs a person\'s go', kind: 'check', value: e?.approval ?? false },
+];
+
+/** Where the app runs, what was deployed there, how its test went, and doing either again. */
+function Environments({ repo }: { repo: Repo }) {
+  const q = encodeURIComponent(repo.repo), places = useApi<Deployments>(`github-deployments?repo=${q}`), set = useApi<Arranged>(`github-places?repo=${q}`), again = () => { places.reload(); set.reload(); };
+  return <Loader loaded={places}>{({ environments }) => <Loader loaded={set}>{(a) => {
+    const names = [...new Set([...a.environments.map((e) => e.name), ...environments.map((e) => e.name.toLowerCase())])];
+    return <>
+      <div className="flex flex-wrap items-center gap-2"><p className="min-w-48 flex-1 text-sm text-muted-foreground">Each place your app runs, from dev to production. Tests run there on GitHub Actions, after a deployment or when you ask.</p>
+        {repo.write && can('github-place') ? <FormAction action="github-place" extra={{ repo: repo.repo }} confirm label="Add an environment" icon={Plus} title={`Add an environment of ${repo.repo}`} submit="Open the pull request" onDone={again} description="It is kept in the repository, so this opens a pull request. It counts when that is merged." fields={placeForm()} /> : null}</div>
+      <List title="Environments" icon={Server} none="No environment is known yet. Add dev, staging or production, and it can be tested and deployed from here." items={names} text={(n) => n}>{(n) => {
+        const e = a.environments.find((x) => x.name === n), g = environments.find((x) => x.name.toLowerCase() === n), url = g?.last?.url ?? Object.values(e?.urls ?? {})[0];
+        const s = g?.last ? DEPLOYED[g.last.state] ?? { text: g.last.state, tone: 'secondary' as const } : { text: 'Nothing deployed', tone: 'secondary' as const }, t = g?.test;
+        return <Line key={n} main={url ? <a href={url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{n}<span className="sr-only"> (opens another site)</span></a> : <span className="font-medium">{n}</span>}
+          note={<>{g?.last ? `${g.last.ref} · ${when(g.last.at)}${g.last.by ? ` by ${g.last.by}` : ''}` : 'GitHub was told of no deployment'}{e ? ` · tests ${e.tests}` : ' · no tests arranged'}{g?.approval ? ' · needs an approval on GitHub' : e?.approval ? ' · needs a person\'s go' : ''}{t ? <><br />Tested {when(t.at)}: {t.said}</> : null}</>}
+          side={<><Badge variant={s.tone}>{s.text}</Badge>{t ? <a href={t.url} target="_blank" rel="noreferrer"><Badge variant={testOf(t.state).tone}>{t.state === 'success' ? 'Tests passed' : testOf(t.state).text}</Badge></a> : null}
+            {e && a.testing && repo.write && can('github-place-test') ? <FormAction action="github-place-test" extra={{ repo: repo.repo, environment: n }} label="Test" size="sm" icon={Play} title={`Test ${n} now?`} submit="Test it" description="The cases are carried out on the running app, on GitHub Actions." fields={[{ name: 'cases', label: 'Which cases', value: e.tests, hint: 'Names, tag:<tag> or all' }]} onDone={again} /> : null}
+            {e?.deploys && a.deploying && repo.write && can('github-deploy') ? <FormAction action="github-deploy" extra={{ repo: repo.repo, environment: n }} confirm label="Deploy" size="sm" icon={Rocket} title={`Deploy to ${n}?`} submit="Deploy it" onDone={again} description="GitHub Actions runs the repository's own deploy command."
+              fields={[{ name: 'branch', label: 'Branch or tag', required: true, value: a.branch }, ...(a.testing ? [{ name: 'test', label: 'Test it when it is there', kind: 'check' as const, value: true }] : []), ...(e.approval ? [{ name: 'reason', label: 'Why it is ready', kind: 'area' as const, required: true, hint: 'Your go, kept on the commit with your name' }] : [])]} /> : null}
+            {repo.write && can('github-place') ? <FormAction action="github-place" extra={{ repo: repo.repo, name: n }} confirm label={e ? 'Change' : 'Set up tests'} size="sm" variant="ghost" icon={SlidersHorizontal} title={`${n} of ${repo.repo}`} submit="Open the pull request" onDone={again} description="It opens a pull request, and counts when that is merged." fields={placeForm(e ?? { name: n, urls: url ? { app: url } : {}, tests: 'tag:smoke', approval: false, deploys: false })} /> : null}</>} />;
+      }}</List>
+      {!a.testing && a.environments.length ? <Notice tone="info">Tests on environments start when the pull request that sets them up is merged.</Notice> : null}
+    </>;
+  }}</Loader>}</Loader>;
+}
 
 export function GitHubPipelinePage() {
   return <Frame icon={Rocket} title="Releases" description="What each environment runs, what was released, and publishing the next one.">{(repo) => <PipelineOf key={repo.repo} repo={repo} />}</Frame>;
 }
 function PipelineOf({ repo }: { repo: Repo }) {
   const q = encodeURIComponent(repo.repo);
-  const places = useApi<Deployments>(`github-deployments?repo=${q}`), releases = useApi<Releases>(`github-releases?repo=${q}`);
+  const releases = useApi<Releases>(`github-releases?repo=${q}`);
   const mine = useApi<{ remote?: { computers: { id: string; name: string }[] } }>('pipeline').data?.remote?.computers ?? [];
   return <>
     <div className="mb-4 flex flex-wrap gap-2">
-      {releases.data ? <Publish repo={repo} branch={releases.data.branch} onDone={() => { releases.reload(); places.reload(); }} {...(releases.data.releases[0] ? { latest: releases.data.releases[0].tag } : {})} /> : null}
-      <Button variant="outline" onClick={() => navigate(`/qa?repo=${q}`)}><FlaskConical />Workflow runs</Button>
+      {releases.data ? <Publish repo={repo} branch={releases.data.branch} onDone={releases.reload} {...(releases.data.releases[0] ? { latest: releases.data.releases[0].tag } : {})} /> : null}
+      <Button variant="outline" onClick={() => navigate(`/qa?repo=${q}&tab=runs`)}><FlaskConical />Workflow runs</Button>
       {mine.map((c) => <Button key={c.id} variant="outline" onClick={() => navigate(`/pipeline?computer=${encodeURIComponent(c.id)}`)}><Laptop />On {c.name}</Button>)}
     </div>
-    <Loader loaded={places}>{({ environments }) => <List title="Environments" icon={Server} none="GitHub knows no environment of this repository yet. A workflow job that names an environment makes one." items={environments} text={(e) => e.name}>{(e) => {
-      const s = e.last ? DEPLOYED[e.last.state] ?? { text: e.last.state, tone: 'secondary' as const } : { text: 'Nothing deployed', tone: 'secondary' as const };
-      return <Line key={e.name} main={e.last?.url ? <a href={e.last.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">{e.name}</a> : <span className="font-medium">{e.name}</span>}
-        note={<>{e.last ? `${e.last.ref} · ${when(e.last.at)}${e.last.by ? ` by ${e.last.by}` : ''}` : 'No deployment yet'}{e.approval ? ' · needs an approval on GitHub' : ''}</>} side={<Badge variant={s.tone}>{s.text}</Badge>} />;
-    }}</List>}</Loader>
-    <Loader loaded={releases}>{(d) => <List title="Releases" icon={Tag} none="Nothing has been released yet." items={d.releases} text={(x) => `${x.name} ${x.tag} ${x.by} ${x.notes}`}>{(x) => <Line key={x.id} main={<Out href={x.url}>{x.name}</Out>}
-      note={<>{x.tag} · {x.by} · {when(x.at)}{x.notes ? <details className="mt-1"><summary className="cursor-pointer">Notes</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-sans">{x.notes}</pre></details> : null}</>} side={kindOf(x)} />}</List>}</Loader>
+    <PageTabs label="Parts of a release" tabs={[
+      { id: 'environments', label: 'Environments', content: () => <Environments repo={repo} /> },
+      { id: 'releases', label: 'Releases', content: () => <Loader loaded={releases}>{(d) => <List title="Releases" icon={Tag} none="Nothing has been released yet." items={d.releases} text={(x) => `${x.name} ${x.tag} ${x.by} ${x.notes}`}>{(x) => <Line key={x.id} main={<Out href={x.url}>{x.name}</Out>}
+      note={<>{x.tag} · {x.by} · {when(x.at)}{x.notes ? <details className="mt-1"><summary className="cursor-pointer">Notes</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-sans">{x.notes}</pre></details> : null}</>} side={kindOf(x)} />}</List>}</Loader> },
+    ]} />
   </>;
 }

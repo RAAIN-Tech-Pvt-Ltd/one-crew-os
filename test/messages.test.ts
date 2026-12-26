@@ -57,7 +57,7 @@ test('each service gets the words in its own form', async () => {
   for (const on of ['telegram', 'discord', 'teams']) assert.equal((await s.run('*Look* @everyone', '--to', 'maya', '--by', 'sam', '--on', on, '--yes')).code, 0, on);
   const to = (part: string) => s.sent.filter((c) => c.url.includes(part));
   assert.deepEqual([to('telegram')[0]!.url, to('telegram')[0]!.json.chat_id], ['https://api.telegram.org/bot12345:abc/sendMessage', '777001']);
-  assert.deepEqual([to('discord')[0]!.json, to('discord')[1]!.json.allowed_mentions, to('discord')[1]!.auth], [{ recipient_id: '123456789012345678' }, { parse: [] }, 'Bot bot-token']);
+  assert.deepEqual([to('discord')[0]!.json, to('discord').at(-1)!.json.allowed_mentions, to('discord').at(-1)!.auth], [{ recipient_id: '123456789012345678' }, { parse: [] }, 'Bot bot-token']);
   assert.match(String(to('trafficmanager')[1]!.json.text), /\\\*Look\\\*/);
   const wa = await s.run('Hi', '--to', 'maya', '--by', 'sam', '--on', 'whatsapp', '--yes');
   assert.equal(wa.code, 1);

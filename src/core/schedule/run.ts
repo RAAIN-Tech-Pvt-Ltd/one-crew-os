@@ -16,6 +16,7 @@ import { noteRun } from './notify.ts';
 import { deliveryDir, realSeams, send } from '../delivery/send.ts';
 import { flush, opened, waiting } from '../delivery/router.ts';
 import { ghApi } from '../roles/github.ts';
+import { deliverHere, jobResult } from '../results/here.ts';
 import { clockText, inQuiet, quietEnds } from './quiet.ts';
 import { isDue, ownerOf, parseCadence } from './schedule.ts';
 import type { Job } from './schedule.ts';
@@ -146,6 +147,7 @@ export async function tick(d: RunDeps, only?: string[]): Promise<TickResult> {
         // A QA run that ended has told its own results.
         if (job.check !== 'qa' || r.outcome === 'failed' || r.outcome === 'timeout') send(d.root, { key: `job:${job.id}:${r.startedAt}`, source: job.id, kind: told.outcome === 'failed' || told.outcome === 'timeout' ? 'job-failed' : 'job-finished', severity: told.outcome === 'failed' || told.outcome === 'timeout' ? 'high' : 'info', title: told.text }, d.home ? { home: d.home } : {});
       }
+      if (r.outcome !== 'waiting') for (const l of await deliverHere(d.root, jobResult(r), d.home ? { home: d.home } : {})) d.out?.(`${job.id}: ${l}`);
       ran.push(r);
       d.out?.(`${job.id}: ${r.outcome} in ${Math.round(r.ms / 1000)}s${r.item ? ` (work item ${r.item})` : ''}`);
     }

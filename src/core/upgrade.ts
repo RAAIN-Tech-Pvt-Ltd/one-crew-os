@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Client } from './daemon/client.ts';
+import { Client, shutdownDaemon } from './daemon/client.ts';
 import { detectInstall } from './install-method.ts';
 import { dataHome } from './paths.ts';
 import { INSTALL, installLine } from './product-packages.ts';
@@ -126,7 +126,7 @@ export async function finish(say: (text: string) => void): Promise<void> {
       // Services keep running; the next daemon, on the new code, adopts them. An open web page carries on, on the same
       // address and signed in, when the daemon could hand it over.
       const web = await client.call<{ running: boolean }>('webInfo', {}).catch(() => ({ running: false }));
-      await client.call('shutdown', { stopServices: false, keepWeb: true });
+      await shutdownDaemon(client, { stopServices: false, keepWeb: true });
       client.close();
       if (web.running) {
         await new Promise((r) => setTimeout(r, 600));

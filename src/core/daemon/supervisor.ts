@@ -25,7 +25,7 @@ import type { Config, ProjectInfo } from '../workspace.ts';
 import type { DaemonEvent, Described, EntryView, GitView, RepoView, StartParams, StatusView, TaskParams } from '../protocol.ts';
 import { stripAnsi } from '../../ui/ansi.ts';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 const TAIL_LINES = 200;
 const SHIM_PATH = fileURLToPath(new URL('./shim.ts', import.meta.url));
 

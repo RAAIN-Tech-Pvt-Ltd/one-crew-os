@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Save, Settings as SettingsIcon } from 'lucide-react';
 import { act, can, onHost, useApi } from '../api.ts';
 import { CompanyRecords } from '../components/CompanyRecords.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
 import { Updates } from '../components/Updates.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
@@ -51,8 +52,8 @@ function CompanySettings() {
     return <div className="grid gap-6">
       {!d.mayChange ? <p className="text-sm text-muted-foreground">Company owners and system administrators change these.</p> : null}
       {ask ? <Field label="Your employee id" htmlFor="settings-by" hint="Or me, for the employee your GitHub sign-in belongs to. Recorded with a change to the company's settings"><Input id="settings-by" className="max-w-xs" value={by} onChange={(e) => setBy(e.target.value)} /></Field> : null}
-      {[...new Set(d.settings.map((s) => s.group))].map((g) => <Card key={g}><CardHeader><CardTitle>{g}</CardTitle><CardDescription>{g === 'Company' ? 'For everyone, on every computer and on the server.' : g === 'People' ? 'How people are recognized and added.' : 'What the company\'s assistants read and spend.'}</CardDescription></CardHeader>
-        <CardContent className="pt-3">{d.settings.filter((s) => s.group === g).map((s) => <CompanyRow key={s.key + s.value} s={s} mayChange={d.mayChange} {...(ask && by.trim() ? { by: by.trim() } : {})} onSaved={data.reload} />)}</CardContent></Card>)}
+      <PageTabs small param="part" label="Company settings" tabs={[...new Set(d.settings.map((s) => s.group))].map((g) => ({ id: g.toLowerCase(), label: g, content: () => <Card><CardHeader><CardTitle>{g}</CardTitle><CardDescription>{g === 'Company' ? 'For everyone, on every computer and on the server.' : g === 'People' ? 'How people are recognized and added.' : 'What the company\'s assistants read and spend.'}</CardDescription></CardHeader>
+        <CardContent className="pt-3">{d.settings.filter((s) => s.group === g).map((s) => <CompanyRow key={s.key + s.value} s={s} mayChange={d.mayChange} {...(ask && by.trim() ? { by: by.trim() } : {})} onSaved={data.reload} />)}</CardContent></Card> }))} />
     </div>;
   }}</Loader>;
 }
@@ -60,11 +61,13 @@ function CompanySettings() {
 export function SettingsPage() {
   return (
     <>
-      <PageHeader icon={SettingsIcon} title="General" description={onHost ? 'The company\'s settings. What is only yours, such as your agents and keys, is set in OneCrew OS on your own computer and wins there.' : 'The company\'s settings, and below them the ones of this computer only.'} />
-      {can('update-check') ? <div className="mb-6"><Updates /></div> : null}
+      <PageHeader icon={SettingsIcon} title="General" description={onHost ? 'The company\'s settings. What is only yours, such as your agents and keys, is set in OneCrew OS on your own computer and wins there.' : 'The company\'s settings, and the ones of this computer only.'} />
       <div className="mb-6 empty:hidden"><CompanyRecords /></div>
-      <CompanySettings />
-      {onHost ? null : <div className="mt-6"><ComputerSettings /></div>}
+      <PageTabs label="Kinds of setting" tabs={[
+        { id: 'company', label: 'Company', content: () => <CompanySettings /> },
+        { id: 'computer', label: 'This computer', show: !onHost, content: () => <ComputerSettings /> },
+        { id: 'version', label: 'Version', show: can('update-check'), content: () => <Updates /> },
+      ]} />
     </>
   );
 }

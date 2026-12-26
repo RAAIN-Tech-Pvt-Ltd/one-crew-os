@@ -25,8 +25,9 @@ function isWide(c: number): boolean {
 
 export type Color = 'cyan' | 'green' | 'yellow' | 'magenta' | 'blue' | 'red' | 'gray' | 'white' | 'darkgray';
 
+/** Plain text takes the terminal's own text colour (39): its white (37) cannot be read on a light background. */
 const CODES: Record<Color, string> = {
-  cyan: '36', green: '32', yellow: '33', magenta: '35', blue: '34', red: '31', white: '37', gray: '37', darkgray: '90',
+  cyan: '36', green: '32', yellow: '33', magenta: '35', blue: '34', red: '31', white: '39', gray: '39', darkgray: '90',
 };
 
 export const PALETTE: Color[] = ['cyan', 'green', 'yellow', 'magenta', 'blue'];

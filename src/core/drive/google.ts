@@ -12,7 +12,7 @@
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
-import { DOC, FOLDER, SHEET } from './api.ts';
+import { DOC, FOLDER, SHEET, SLIDES } from './api.ts';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -23,7 +23,7 @@ const ALL = 'supportsAllDrives=true';
 
 export interface ServiceKey { client_email: string; private_key: string; token_uri?: string }
 /** Lasting access of the account that signed in on Google's page. */
-export interface OAuthKey { type: 'oauth'; client_id: string; client_secret: string; refresh_token: string; account: string }
+export interface OAuthKey { type: 'oauth'; client_id: string; client_secret: string; refresh_token: string; account: string; /** The employee who signed in as that account. */ by?: string }
 const signedIn = (k: ServiceKey | OAuthKey): k is OAuthKey => 'refresh_token' in k;
 const TOKEN = 'https://oauth2.googleapis.com/token';
 type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
@@ -59,12 +59,14 @@ export class GoogleDrive implements DriveApi {
 
   get account(): string { return signedIn(this.key) ? this.key.account : this.key.client_email; }
 
+  get by(): string | undefined { return signedIn(this.key) ? this.key.by : undefined; }
+
   private async bearer(): Promise<string> {
     if (this.token && this.token.until > Date.now() + 60_000) return this.token.value;
     const k = this.key, ask: Record<string, string> = signedIn(k) ? { grant_type: 'refresh_token', client_id: k.client_id, client_secret: k.client_secret, refresh_token: k.refresh_token } : { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(k) };
     const r = await this.fetcher(signedIn(k) ? TOKEN : k.token_uri ?? TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(ask).toString() });
     const body = JSON.parse(await r.text()) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
-    if (signedIn(k) && body.error === 'invalid_grant') throw new Error('Google ended the Drive sign-in: an owner connects Google Drive again on the Server page');
+    if (signedIn(k) && body.error === 'invalid_grant') throw new Error('Google ended the Drive sign-in: an owner connects Google Drive again on the Connections page');
     if (!r.ok || !body.access_token) throw new Error(`Google refused the Drive sign-in: ${body.error_description ?? r.status}`);
     this.token = { value: body.access_token, until: Date.now() + (body.expires_in ?? 3600) * 1000 };
     return this.token.value;
@@ -98,6 +100,14 @@ export class GoogleDrive implements DriveApi {
     return out;
   }
 
+  async find(words: string[], limit: number): Promise<DriveFile[]> {
+    const any = words.map((w) => `fullText contains ${quoted(w)}`).join(' or ');
+    const q = encodeURIComponent(`trashed = false and mimeType != '${FOLDER}'${any ? ` and (${any})` : ''}`);
+    // Google orders a text search by how well it matches, and takes no other order with one.
+    const r = JSON.parse(await this.call(`${API}/files?q=${q}&fields=files(${FIELDS},size,permissions(id,type,role,emailAddress,domain))&pageSize=${limit}&corpora=allDrives&${ALL}&includeItemsFromAllDrives=true${any ? '' : '&orderBy=modifiedTime%20desc'}`)) as { files: DriveFile[] };
+    return r.files.map((f) => ({ ...f, parents: f.parents ?? [] }));
+  }
+
   async file(fileId: string): Promise<DriveFile | undefined> {
     try { const f = JSON.parse(await this.call(`${API}/files/${encodeURIComponent(fileId)}?fields=${FIELDS}&${ALL}`)) as DriveFile; return { ...f, parents: f.parents ?? [] }; } catch (e) { if ((e as { status?: number }).status === 404) return undefined; throw e; }
   }
@@ -111,7 +121,7 @@ export class GoogleDrive implements DriveApi {
     const f = await this.file(fileId);
     if (!f) return '';
     if (f.mimeType === SHEET) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/csv`);
-    if (f.mimeType === DOC) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`);
+    if (f.mimeType === DOC || f.mimeType === SLIDES) return this.call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`);
     return this.call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&${ALL}`);
   }
 

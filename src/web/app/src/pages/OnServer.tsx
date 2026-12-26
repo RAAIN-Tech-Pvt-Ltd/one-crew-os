@@ -1,5 +1,5 @@
 // Pages of a company server that a computer fills from its own disk: here they show what GitHub and the server hold.
-import { Activity, CalendarClock, CircleAlert, CircleCheck, ExternalLink, FolderGit2, Laptop, ShieldCheck, SquareCode } from 'lucide-react';
+import { Activity, CalendarClock, CircleAlert, CircleCheck, ExternalLink, FolderGit2, ShieldCheck } from 'lucide-react';
 import { useApi, when } from '../api.ts';
 import { navigate } from '../router.ts';
 import { Badge, type Tone } from '../components/ui/badge.tsx';
@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 import { EmptyState, Loader, Notice, PageHeader } from '../components/app.tsx';
 import { Listed } from '../components/list.tsx';
 import { Frame, type Repo } from './GitHub.tsx';
-import { MyAgents, MyJobs, type Hosted } from './Server.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
+import { MyJobs, type Hosted } from './Server.tsx';
 
 interface Project { name: string; kind: string; repos: { repo: string; url: string; pulls: number; issues: number; pushed: string; run?: { state: string; url: string; at: string }; release?: { tag: string; url: string; at: string }; problem?: string }[] }
 const BAD = ['failure', 'timed_out', 'startup_failure', 'action_required'];
@@ -42,26 +43,15 @@ function QualityOf({ repo }: { repo: Repo }) {
     const failing = d.checks.filter((c) => BAD.includes(c.state));
     return <div className="grid gap-6">
       {failing.length ? <Notice>{failing.length} of {d.checks.length} checks fail on {d.branch}.</Notice> : null}
-      <Card className="overflow-hidden"><CardHeader><CardTitle>Last checks on {d.branch}</CardTitle></CardHeader>{d.checks.length ? <ul className="divide-y border-t">{[...failing, ...d.checks.filter((c) => !failing.includes(c))].map((c) => <li key={c.name} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><a href={c.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words font-medium hover:underline">{c.name}</a><span className="text-xs text-muted-foreground">{when(c.at)}</span><Badge variant={runTone(c.state).tone}>{runTone(c.state).text}</Badge></li>)}</ul> : <p className="px-5 pb-5 text-sm text-muted-foreground">No workflow has run on {d.branch}. Set up QA on the Tests page to add the first.</p>}</Card>
-      <Card className="overflow-hidden"><CardHeader><CardTitle>Known security problems in its dependencies</CardTitle></CardHeader>{d.noAlerts ? <p className="px-5 pb-5 text-sm text-muted-foreground">{d.noAlerts}</p> : d.alerts?.length ? <Listed items={d.alerts} text={(a) => `${a.severity} ${a.title}`} label="security problems" size={10} filter={{ label: 'Severity', of: (a) => a.severity }}>{(shown) => <ul className="divide-y border-t">{shown.map((a, i) => <li key={i} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><a href={a.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words hover:underline">{a.title}</a><Badge variant={a.severity === 'critical' || a.severity === 'high' ? 'destructive' : 'warning'}>{a.severity}</Badge></li>)}</ul>}</Listed> : <p className="px-5 pb-5 text-sm text-muted-foreground">None is open.</p>}</Card>
-      <Card><CardHeader><CardTitle>What a good repository has</CardTitle></CardHeader><CardContent className="grid gap-2 pt-3 text-sm">
+      <PageTabs label="Kinds of check" tabs={[
+        { id: 'checks', label: 'Checks', content: () => <Card className="overflow-hidden"><CardHeader><CardTitle>Last checks on {d.branch}</CardTitle></CardHeader>{d.checks.length ? <ul className="divide-y border-t">{[...failing, ...d.checks.filter((c) => !failing.includes(c))].map((c) => <li key={c.name} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><a href={c.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words font-medium hover:underline">{c.name}</a><span className="text-xs text-muted-foreground">{when(c.at)}</span><Badge variant={runTone(c.state).tone}>{runTone(c.state).text}</Badge></li>)}</ul> : <p className="px-5 pb-5 text-sm text-muted-foreground">No workflow has run on {d.branch}. Set up QA on the Tests page to add the first.</p>}</Card> },
+        { id: 'security', label: 'Security', content: () => <Card className="overflow-hidden"><CardHeader><CardTitle>Known security problems in its dependencies</CardTitle></CardHeader>{d.noAlerts ? <p className="px-5 pb-5 text-sm text-muted-foreground">{d.noAlerts}</p> : d.alerts?.length ? <Listed items={d.alerts} text={(a) => `${a.severity} ${a.title}`} label="security problems" size={10} filter={{ label: 'Severity', of: (a) => a.severity }}>{(shown) => <ul className="divide-y border-t">{shown.map((a, i) => <li key={i} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><a href={a.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words hover:underline">{a.title}</a><Badge variant={a.severity === 'critical' || a.severity === 'high' ? 'destructive' : 'warning'}>{a.severity}</Badge></li>)}</ul>}</Listed> : <p className="px-5 pb-5 text-sm text-muted-foreground">None is open.</p>}</Card> },
+        { id: 'repository', label: 'Repository', content: () => <Card><CardHeader><CardTitle>What a good repository has</CardTitle></CardHeader><CardContent className="grid gap-2 pt-3 text-sm">
         {[...(d.protected === null ? [] : [{ name: `${d.branch} is protected from direct changes`, ok: d.protected }]), ...d.rules].map((r) => <p key={r.name} className="flex items-center gap-2">{r.ok ? <CircleCheck className="size-4 text-success" role="img" aria-label="Yes" /> : <CircleAlert className="size-4 text-warning" role="img" aria-label="No" />}{r.name}</p>)}
-        <p className="pt-2 text-xs text-muted-foreground">The full audit reads every file, so it runs where the code is: onecrew audit, or Checks on your own computer.</p></CardContent></Card>
+        <p className="pt-2 text-xs text-muted-foreground">The full audit reads every file, so it runs where the code is: onecrew audit, or Checks on your own computer.</p></CardContent></Card> },
+      ]} />
     </div>;
   }}</Loader>;
-}
-
-export function HostedAgentsPage() {
-  const data = useApi<Hosted>('server');
-  return (
-    <>
-      <PageHeader icon={SquareCode} title="Agents" description="Your own coding agents on this server. They work on the jobs you give them, on a copy of the repository, while your computer is off." />
-      <Loader loaded={data}>{(d) => <div className="grid gap-4">
-        <MyAgents d={d} reload={data.reload} />
-        <Card><EmptyState icon={Laptop} title="Work with an agent side by side on your computer" action={<Button variant="outline" onClick={() => navigate('/server')}>Connect your computer</Button>}>Live sessions need your files and your tools, so they open in OneCrew OS on your own computer.</EmptyState></Card>
-      </div>}</Loader>
-    </>
-  );
 }
 
 interface OnHere { name: string; title: string; cadence: string; state: string; elsewhere?: boolean; next?: number }
@@ -71,12 +61,12 @@ export function HostedJobsPage() {
   return (
     <>
       <PageHeader icon={CalendarClock} title="Scheduled jobs" description="What runs by itself on this server: your own jobs, and the company's assistants." />
-      <Loader loaded={data}>{(d) => <div className="grid gap-4">
-        <MyJobs d={d} reload={data.reload} />
-        {manages ? <Card className="overflow-hidden"><CardHeader><CardTitle>Assistants</CardTitle><CardDescription>Switched on for the company. Change them on the Assistants page.</CardDescription></CardHeader>
+      <Loader loaded={data}>{(d) => <PageTabs label="Whose jobs" tabs={[
+        { id: 'yours', label: 'Your jobs', content: () => <MyJobs d={d} reload={data.reload} /> },
+        { id: 'assistants', label: 'Assistants', show: manages, content: () => <Card className="overflow-hidden"><CardHeader><CardTitle>Assistants</CardTitle><CardDescription>Switched on for the company. Change them on the Assistants page.</CardDescription></CardHeader>
           {on.length ? <ul className="divide-y border-t">{on.map((r) => <li key={r.name} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><span className="min-w-0 flex-1 font-medium">{r.title}</span><span className="text-xs text-muted-foreground">{r.next ? `Next ${new Date(r.next).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : r.cadence}</span></li>)}</ul>
-            : <EmptyState icon={CalendarClock} title="No assistant is on" action={<Button onClick={() => navigate('/roles')}>Choose assistants</Button>}>Turn one on and it works at its set times.</EmptyState>}</Card> : null}
-      </div>}</Loader>
+            : <EmptyState icon={CalendarClock} title="No assistant is on" action={<Button onClick={() => navigate('/roles')}>Choose assistants</Button>}>Turn one on and it works at its set times.</EmptyState>}</Card> },
+      ]} />}</Loader>
     </>
   );
 }

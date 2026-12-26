@@ -39,6 +39,12 @@ export class StandInDrive implements DriveApi {
 
   async children(folderId: string): Promise<DriveFile[]> { return Object.values(this.memory.files).filter((f) => f.parents.includes(folderId)).map((f) => this.view(f)); }
   async file(fileId: string): Promise<DriveFile | undefined> { const f = this.get(fileId); return f ? this.view(f) : undefined; }
+  async find(words: string[], limit: number): Promise<DriveFile[]> {
+    const files = Object.values(this.memory.files).filter((f) => f.mimeType !== FOLDER);
+    const hits = (f: Stored): number => { const t = `${f.name} ${f.text ?? ''}`.toLowerCase(); return words.filter((w) => t.includes(w.toLowerCase())).length; };
+    const found = words.length ? files.filter((f) => hits(f)).sort((a, b) => hits(b) - hits(a)) : files.sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime));
+    return found.slice(0, limit).map((f) => this.view(f));
+  }
   async permissions(fileId: string): Promise<DrivePermission[]> { return (this.get(fileId)?.permissions ?? []).map((p, i) => ({ ...p, id: String(i) })); }
   async content(fileId: string): Promise<string> { return this.get(fileId)?.text ?? ''; }
 

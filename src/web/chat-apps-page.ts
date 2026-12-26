@@ -6,7 +6,7 @@
 import { CHANNELS, deciding, employees, hasRegistry, setContact, type Channel, type Contact } from '../core/company/people.ts';
 import { proveActor } from '../core/company/signin-rule.ts';
 import { chatServices, type Fetch } from '../core/delivery/services.ts';
-import { chatAppStates, connectChatApp, disconnectChatApp, isChatApp, teamsPackage, testChat, type ChatApp, type ChatAppsDesk } from '../core/host/chat-apps.ts';
+import { chatAppStates, connectChatApp, disconnectChatApp, isChatApp, linkMe, myLinks, teamsPackage, testChat, type ChatApp, type ChatAppsDesk } from '../core/host/chat-apps.ts';
 import { ghApi, type GitHubApi } from '../core/roles/github.ts';
 import type { WebAction } from './server.ts';
 
@@ -24,6 +24,7 @@ export function chatAppsApi(o: ChatAppsPage): { endpoints: Record<string, (q: UR
   };
   return {
     endpoints: {
+      'chat-links': () => ({ apps: o.me ? myLinks(desk, o.me) : [] }),
       'chat-apps': () => {
         const pack = o.origin ? teamsPackage(o.root, o.origin, o.company?.() ?? '') : undefined;
         return {
@@ -34,6 +35,8 @@ export function chatAppsApi(o: ChatAppsPage): { endpoints: Record<string, (q: UR
       },
     },
     actions: {
+      // Everyone links themselves: the code goes to the person signed in, and the service says who sent it.
+      'chat-link': { run: (b) => { if (!o.me) throw new Error('link yourself on the company server'); return linkMe(desk, app(b.app), o.me, Date.now()); } },
       'chat-app-connect': { confirm: true, run: async (b) => { runs(b); return { said: await connectChatApp(desk, app(b.app), b) }; } },
       'chat-app-remove': { confirm: true, run: async (b) => { runs(b); return { said: await disconnectChatApp(desk, app(b.app)) }; } },
       'chat-app-test': { run: async (b) => {

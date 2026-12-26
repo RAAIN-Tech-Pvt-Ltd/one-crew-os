@@ -7,6 +7,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { aboutPerson } from '../company/about.ts';
 import { authorityFor, effective, list } from '../company/decisions.ts';
 import { employees, hasRegistry, verified, type Resolved } from '../company/people.ts';
 import { tree } from '../company/scopes.ts';
@@ -24,6 +25,8 @@ export interface Gathered {
   evidence: Evidence[];
   /** What could not be read, worded for the person. */
   notes: string[];
+  /** How many of the first entries are passages of documents and code, ahead of the records. */
+  passages: number;
 }
 export interface GatherOptions {
   home: string;
@@ -74,8 +77,7 @@ export function gather(root: string, who: string | undefined, question: string, 
   }).sort((a, b) => a.score - b.score).slice(0, PASSAGES);
 
   if (person) {
-    const e = person.employee;
-    add('your record', [`You are ${e.id} (GitHub ${e.login}), ${e.position} in ${e.department}, with the authority ${e.authority}.`, `Your teams: ${person.teams.join(', ') || 'none'}.`, `Repositories you may reach: ${Object.entries(person.access).map(([r, p]) => `${r} (${p})`).join(', ') || 'none'}.`]);
+    add('your record', aboutPerson(root, person));
   }
   const reach = person ? reachOf(tree(root), person) : 'all';
   const people = employees(root).filter((e) => e.status === 'active');
@@ -99,8 +101,13 @@ export function gather(root: string, who: string | undefined, question: string, 
   }
   // The passages go first in the limit: they hold the written answer, and the records are short.
   const passages = hits.map((h) => ({ ref: `${corpora.length > 1 ? `${h.c.label}: ` : ''}${h.path}:${h.line}`, text: `${h.title}\n${passage(h.c.root, h.path, h.line, h.snippet)}` }));
+  return { ...(person ? { who: person.employee.id } : {}), evidence: fit([...passages, ...evidence]), notes, passages: passages.length };
+}
+
+/** As much as one question may carry, in the order given. */
+export function fit(all: readonly Evidence[]): Evidence[] {
   let left = MOST;
   const kept: Evidence[] = [];
-  for (const e of [...passages, ...evidence]) { if (left <= 0) break; kept.push({ ref: e.ref, text: e.text.slice(0, left) }); left -= e.text.length; }
-  return { ...(person ? { who: person.employee.id } : {}), evidence: kept, notes };
+  for (const e of all) { if (left <= 0) break; kept.push({ ref: e.ref, text: e.text.slice(0, left) }); left -= e.text.length; }
+  return kept;
 }

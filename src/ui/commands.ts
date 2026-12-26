@@ -11,7 +11,7 @@ import { CONFIG_KEYS } from '../core/workspace.ts';
 import { services } from './project-side.ts';
 import { discoverServices } from '../core/services/discover.ts';
 import { linesOf, splitTarget } from '../core/services/streams.ts';
-import type { Client } from '../core/daemon/client.ts';
+import { shutdownDaemon, type Client } from '../core/daemon/client.ts';
 import type { ServiceControl } from '../core/repo/commands.ts';
 import type { EntryView, StatusView } from '../core/protocol.ts';
 import type { WebInfo } from '../web/server.ts';
@@ -435,7 +435,7 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
         return say(`daemon pid ${s.daemon.pid}, version ${s.daemon.version}, up since ${new Date(s.daemon.startedAt).toLocaleString()}; ${running(s).length} running`);
       }
       if (sub === 'stop' || sub === 'restart') {
-        const r = await c.call<{ leftRunning: string[] }>('shutdown', { stopServices: false });
+        const r = await shutdownDaemon<{ leftRunning: string[] }>(c, { stopServices: false });
         say(`daemon stopped${r.leftRunning.length ? `; still running (a new daemon will adopt them): ${r.leftRunning.join(', ')}` : ''}.`);
         if (sub === 'restart') say('it starts again with the next command.');
         ctx.quit?.();
@@ -444,7 +444,7 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
       return say('usage: daemon status|stop|restart');
     }
     case 'down': {
-      const r = await c.call<{ stopped: { name: string; result: string }[] }>('shutdown', { stopServices: true, endSession: true });
+      const r = await shutdownDaemon<{ stopped: { name: string; result: string }[] }>(c, { stopServices: true, endSession: true });
       report(ctx, r.stopped);
       say('everything stopped; daemon stopped.');
       ctx.quit?.();
@@ -1126,7 +1126,7 @@ export const KEYS = `Places (click, key or command): the same seven, in the same
   Projects                      Alt+4, tab projects: every project; tab <project> opens one with its output, services and actions
   Code                          Alt+5, tab code: Changes (History, Branches, Review), Pull requests (Board), Tests (Test runs, Test health),
                                 Checks (Audit, Governance, Findings), Releases
-  Company                       Alt+6, tab company: People, Decisions, Assistants (Roles), Briefings (History), Spending, Posts
+  Company                       Alt+6, tab company: People, Decisions, Assistants (Roles), Reports (History), Spending, Posts
   Settings                      Alt+7, tab settings: General, Connections, Models, Server, Setup
   a part of a place             tab <place> <part>, such as tab code releases; a place opens on the part it was left on
   one project's changes         tab git <project>
@@ -1279,6 +1279,7 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   rules [list|add|show|on|off|remove|edit|target|until|set]  your own rules for agents, kept outside the repository: onecrew rules for the details
   deliver [targets|target|rule|test|log|flush|answers]  where results of jobs and roles arrive: onecrew deliver for the details
   qa pr <n>|--open|list  test pull requests on their own code, with the result on each: --post, --on <environment>
+  qa env <environment> [--cases <names|tag:<tag>|all>] [--post]  test what runs in dev, test, staging or production; --post says it on GitHub, on the deployed commit
   qa auto on|off  test every open pull request by itself
   qa rework <n>  let an agent fix what failed on a pull request, and test it again
   qa flow  what follows a test: board column, labels, review and who does the rework
@@ -1292,6 +1293,8 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   hub report|signin|view|serve|audit  workspace summaries for the company hub, with no code or secrets, what each person may see of them, and the hub's TLS listener: onecrew hub for the details
   host serve|init|status|connect|show|do|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
   chat <question>  ask about the company, its records, documents and code; answered from what you may read, with the places used: chat history, chat clear, chat agent
+  chat <question> --as <assistant>  the same, answered by one of your assistants with its own instructions
+  chat instructions ["<words>"|none] [--assistant <name>|--jobs]  how the chat, an assistant or the agents of your jobs work with you, in your own words
   scope [<scope>|..]  the company, department, product or project you are looking at; the Inbox, work map, runs and spend follow it
   edits on|off  whether it may change files
   allow <tool>  let this session use a tool
@@ -1320,6 +1323,7 @@ ${QUALITY_HELP}
   schedule serve [--runner <name>] [--every <seconds>] [--relay <folder>]  keep running what is due on a computer you control; --relay writes its role results to a shared folder
   schedule default-runner <name|off>  the one runner that runs jobs naming no runner; without it, every runner that serves the schedule runs them
   schedule check  is the schedule file valid, and would a job run on more than one runner
+  schedule results <job> [<place>,...|none]  where a job's result goes: inbox, github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp, discord; always sends it also when it found nothing
   feedback report|status|analyze|check  does a capability work for you
 
 Screens and settings (the screen, the web and this computer)
@@ -1399,8 +1403,11 @@ Roles and the Inbox (roles that work in the background; nothing is written until
   inbox reject <id> --reason "<why>"  dismiss it; it comes back only if it gets worse
   inbox done <id>  acknowledge it: seen, nothing is written, and it leaves the open items
   inbox ignore <id>  drop it without a reason; it comes back only if it gets worse
+  inbox send <id> <place>,...  send a report on: github:<owner/name>, drive:<folder> or a chat app
   role [list]  every role, when it runs, whether it is on and what it still needs
   role show <name>  what it reads, may produce and spend
+  role customize <name> [--instructions "<words>"] [--account <id>] [--model <name>] [--effort low|medium|high]  what your company asks of an assistant and what it works with
+  role results <name> [<place>,...|none]  where the results of an assistant also go
   role on|off <name>  switch a role on or off: on schedules it, off removes its job and keeps its findings
   role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]  connect what a role uses, give it what it asks for and switch it on, in one step
   role connect|disconnect <source|output>  say what this workspace has connected

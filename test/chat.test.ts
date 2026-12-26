@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { addAccount } from '../src/core/agentpane/connect.ts';
 import { AgentOpsStore } from '../src/core/agentops/store.ts';
 import { chatAccounts, setChatAgent, toolFree } from '../src/core/chat/agent.ts';
+import { whyNotApart } from '../src/core/chat/apart.ts';
 import { chatCommand } from '../src/core/chat/cli.ts';
 import { gather } from '../src/core/chat/gather.ts';
 import { ChatService, named, promptFor, WAIT_MS } from '../src/core/chat/service.ts';
@@ -97,7 +98,8 @@ test('with no agent on the server a question waits for the asker\'s own computer
 test('a server uses only an agent it can start without tools; a chosen model and thinking are checked', () => {
   const root = tmp('plain'), home = tmp('home'), ops = new AgentOpsStore(join(home, 'agentops'));
   addAccount('claude', 'chat', ops); addAccount('codex', 'cx', ops);
-  assert.deepEqual([toolFree('claude'), toolFree('codex'), toolFree('gemini')], [true, false, false]);
+  assert.deepEqual([toolFree('claude'), toolFree('codex'), toolFree('gemini')], [true, whyNotApart() === undefined, false]);
+  // Codex has no sign-in here, so a server leaves it out also where it could run it.
   assert.deepEqual(chatAccounts(root, home, true).map((a) => a.id), ['chat']);
   assert.deepEqual(chatAccounts(root, home, false).map((a) => a.id), ['chat', 'cx']);
   assert.throws(() => setChatAgent(root, home, { account: 'cx' }, true), /not an account the chat can use/);

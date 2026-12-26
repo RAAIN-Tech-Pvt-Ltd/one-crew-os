@@ -8,10 +8,14 @@
  * It needs a server that can start programs as another account (Linux, started as root, as the image is). Elsewhere it
  * is refused, because without that separation an agent could read everything the server holds.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, chownSync, existsSync, mkdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { aboutPerson } from '../company/about.ts';
 import { resolve } from '../company/people.ts';
+import { preferences } from '../company/preferences.ts';
+import { WHOSE_FILE } from '../company/whose-work.ts';
+import type { RunRecord } from '../schedule/check-run.ts';
 import { onecrewEntry } from '../entry.ts';
 import { TAKE_TOKEN } from './github-app.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
@@ -40,7 +44,7 @@ export function whyNotSeparate(platform: NodeJS.Platform = process.platform, uid
 export const githubLogin = (scopes?: string): string => `gh auth setup-git --hostname github.com --force && GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web${scopes ? ` --scopes ${scopes}` : ''}`;
 
 export interface Launch { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string }
-export interface MemberJob { id: string; at: string; repo: string; agent: string; mode: string; paused: boolean; prompt: string; lastRun?: number }
+export interface MemberJob { id: string; at: string; repo: string; agent: string; model?: string; mode: string; paused: boolean; prompt: string; lastRun?: number }
 export interface MemberView { allowed: boolean; why?: string; github: boolean; agents: { id: MemberAgent; connected: boolean }[]; jobs: MemberJob[]; running: boolean }
 
 export class Members {
@@ -148,16 +152,16 @@ export class Members {
     const none = { github: false, agents: [], jobs: [], running: false };
     let m: Member;
     try { m = this.member(id); } catch (e) { return { allowed: false, why: (e as Error).message, ...none }; }
-    const s = JSON.parse(this.crew(m, ['schedule', 'list', '--json'])) as { jobs: { id: string; at: string; repo?: string; agent?: string; mode?: string; paused?: boolean; prompt?: string }[]; lastRun: Record<string, number> };
+    const s = JSON.parse(this.crew(m, ['schedule', 'list', '--json'])) as { jobs: { id: string; at: string; repo?: string; agent?: string; model?: string; mode?: string; paused?: boolean; prompt?: string }[]; lastRun: Record<string, number> };
     return {
       allowed: true, running: this.serving.has(id), github: this.run(m, 'gh', ['auth', 'status', '--hostname', 'github.com', '--active']).ok,
       agents: MEMBER_AGENTS.map((a) => ({ id: a, connected: this.connected(m, a) })),
-      jobs: s.jobs.map((j) => ({ id: j.id, at: j.at, repo: j.repo ?? '', agent: j.agent ?? '', mode: j.mode ?? 'report', paused: j.paused === true, prompt: j.prompt ?? '', ...(s.lastRun[j.id] ? { lastRun: s.lastRun[j.id] } : {}) })),
+      jobs: s.jobs.map((j) => ({ id: j.id, at: j.at, repo: j.repo ?? '', agent: j.agent ?? '', ...(j.model ? { model: j.model } : {}), mode: j.mode ?? 'report', paused: j.paused === true, prompt: j.prompt ?? '', ...(s.lastRun[j.id] ? { lastRun: s.lastRun[j.id] } : {}) })),
     };
   }
 
   /** Adds a job: their agent, on a repository their own teams grant, delivered as a report or a draft pull request. */
-  addJob(id: string, j: { id: string; at: string; repo: string; agent: string; prompt: string; budget: string; mode: string }): string {
+  addJob(id: string, j: { id: string; at: string; repo: string; agent: string; prompt: string; budget: string; mode: string; model?: string }): string {
     const m = this.member(id), access = resolve(this.o.root, id)!.access;
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(j.id)) throw new Error('a job name is lowercase letters, digits and hyphens');
     if (!(MEMBER_AGENTS as readonly string[]).includes(j.agent)) throw new Error(`the agent is ${MEMBER_AGENTS.join(' or ')}`);
@@ -165,12 +169,13 @@ export class Members {
     if (!Object.keys(access).some((r) => r.toLowerCase() === j.repo.toLowerCase())) throw new Error(`${j.repo} is not a repository your teams give you`);
     if (j.mode !== 'report' && j.mode !== 'propose') throw new Error('a job here reports, or opens a draft pull request');
     if (!(Number(j.budget) > 0)) throw new Error('give a budget in US dollars for each run');
+    if (j.model && !/^[\w][\w.:/@[\]-]{0,99}$/.test(j.model)) throw new Error(`'${j.model}' is not a model name`);
     if (!j.prompt.trim() || j.prompt.startsWith('--') || j.at.startsWith('--')) throw new Error('say what the job does and when');
     // The account is recorded for the scheduler: the sign-in in this member's own home, used as it is.
     this.crew(m, ['account', 'add', j.agent, '--here']);
-    this.crew(m, ['schedule', 'add', j.id, '--agent', j.agent, '--account', j.agent, '--prompt', j.prompt, '--repo', j.repo, '--budget', String(Number(j.budget)), '--mode', j.mode, '--at', j.at]);
+    this.crew(m, ['schedule', 'add', j.id, '--agent', j.agent, '--account', j.agent, ...(j.model ? ['--model', j.model] : []), '--prompt', j.prompt, '--repo', j.repo, '--budget', String(Number(j.budget)), '--mode', j.mode, '--at', j.at]);
     this.tend();
-    return `${j.id} runs ${j.at} with your own ${j.agent} account.`;
+    return `${j.id} runs ${j.at} with your own ${j.agent} account${j.model ? ` and ${j.model}` : ''}.`;
   }
 
   changeJob(id: string, job: string, what: string): string {
@@ -185,6 +190,25 @@ export class Members {
     return this.crew(m, ['schedule', what, job]);
   }
 
+  /** The runs of this person's jobs, as the scheduler keeps them. */
+  async runs(id: string): Promise<RunRecord[]> {
+    const m = this.member(id), l = this.launch(m, process.execPath, [onecrewEntry(), 'schedule', 'history', '50', '--json']);
+    const out = await new Promise<string>((ok, no) => { execFile(l.command, l.args, { cwd: l.cwd, env: l.env, encoding: 'utf8', timeout: 60_000, maxBuffer: 8 * 1024 * 1024 }, (e, t) => (e ? no(e) : ok(t))); });
+    const all: unknown = JSON.parse(out);
+    return (Array.isArray(all) ? all as RunRecord[] : []).filter((r) => typeof r?.job === 'string' && typeof r.startedAt === 'number' && Array.isArray(r.tail));
+  }
+
+  /** Tells this person's agents whose work they do. It is written as the person, so a link in their home leads nowhere the server could write. */
+  tellWhose(m: Member): void {
+    const p = resolve(this.o.root, m.id);
+    if (!p) return;
+    const own = preferences(this.o.home, m.id).agents, text = [...aboutPerson(this.o.root, p), ...(own ? [`How they want you to work: ${own}`] : [])].join('\n');
+    if (this.told.get(m.id) === text) return;
+    const l = this.launch(m, 'sh', ['-c', `mkdir -p "$ONECREW_HOME" && cat > "$ONECREW_HOME/${WHOSE_FILE}"`]);
+    if (spawnSync(l.command, l.args, { cwd: l.cwd, env: l.env, input: `${text}\n`, encoding: 'utf8', timeout: 20_000 }).status === 0) this.told.set(m.id, text);
+  }
+  private readonly told = new Map<string, string>();
+
   history(id: string): string { return this.crew(this.member(id), ['schedule', 'history']); }
 
   /** Keeps one scheduler running for each member who has jobs, and ends those of people who left or were switched off. */
@@ -193,9 +217,11 @@ export class Members {
     const now = members(this.o.home);
     for (const id of [...this.serving.keys()]) if (!now.some((m) => m.id === id) || resolve(this.o.root, id)?.employee.status !== 'active') this.end(id);
     for (const m of now) {
+      if (this.serving.has(m.id)) this.tellWhose(m);
       if (this.serving.has(m.id) || resolve(this.o.root, m.id)?.employee.status !== 'active') continue;
       try {
         this.prepare(m);
+        this.tellWhose(m);
         const l = this.launch(m, process.execPath, [onecrewEntry(), 'schedule', 'serve', '--runner', systemName(m)]);
         const child = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: 'ignore', detached: true });
         this.serving.set(m.id, { child, since: Date.now() });

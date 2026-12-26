@@ -468,6 +468,8 @@ test('the Agents tab rows say where a session\'s latest run is, its plan, what i
     assert.equal(store.latest('s1'), undefined);
     const old = make(store);
     store.cancel(old.id);
+    const quick = Array.from({ length: 50 }, () => make(store).id);
+    assert.deepEqual([...quick].sort(), quick, 'runs started in the same millisecond keep their order');
     const r = make(store, process.pid);
     const rec = new RunRecorder(store, r.id, () => undefined);
     rec.start();

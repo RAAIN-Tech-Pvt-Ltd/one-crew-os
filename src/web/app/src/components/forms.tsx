@@ -15,7 +15,7 @@ export interface FormField {
   hint?: string;
   /** `checks` is a list of choices to tick; `check` is one yes or no. */
   kind?: 'text' | 'email' | 'date' | 'password' | 'area' | 'select' | 'check' | 'checks';
-  options?: readonly Option[];
+  options?: readonly Option[] | ((v: Values) => readonly Option[]);
   required?: boolean;
   value?: string | boolean | string[];
   placeholder?: string;
@@ -47,11 +47,13 @@ function startOf(f: FormField): Values[string] {
   if (f.value !== undefined) return f.value;
   if (f.kind === 'check') return false;
   if (f.kind === 'checks') return [];
-  return f.kind === 'select' && f.options?.length ? optionOf(f.options[0]!).value : '';
+  return f.kind === 'select' && Array.isArray(f.options) && f.options.length ? optionOf(f.options[0]!).value : '';
 }
 const filled = (v: Values[string] | undefined): boolean => (typeof v === 'string' ? v.trim() !== '' : Array.isArray(v) ? v.length > 0 : v === true);
 
-function Control({ f, id, value, set }: { f: FormField; id: string; value: Values[string]; set: (v: Values[string]) => void }) {
+/** A field with its choices as they are for what is filled in now. */
+type Settled = Omit<FormField, 'options'> & { options?: readonly Option[] };
+function Control({ f, id, value, set }: { f: Settled; id: string; value: Values[string]; set: (v: Values[string]) => void }) {
   const [find, setFind] = useState('');
   if (f.kind === 'check') {
     return (
@@ -89,13 +91,15 @@ function FormDialog({ p, onClose }: { p: FormActionProps; onClose: () => void })
   const [error, setError] = useState('');
   const [reply, setReply] = useState<Reply | null>(null);
   const base = useId();
-  const shown = form.fields.filter((f) => !f.when || f.when(values));
-  const ready = shown.every((f) => !f.required || filled(values[f.name]));
+  const shown = form.fields.filter((f) => !f.when || f.when(values)).map((f): Settled => { const { options, ...rest } = f, now = typeof options === 'function' ? options(values) : options; return { ...rest, ...(now ? { options: now } : {}) }; });
+  /** A choice that no longer stands, because another field changed, is the first one again. */
+  const valueOf = (f: Settled): Values[string] => { const v = values[f.name]!; return f.kind === 'select' && f.options?.length && !f.options.some((o) => optionOf(o).value === v) ? optionOf(f.options[0]!).value : v; };
+  const ready = shown.every((f) => !f.required || filled(valueOf(f)));
   const submit = async () => {
     setBusy(true);
     setError('');
     try {
-      const sent = Object.fromEntries(shown.map((f) => [f.name, values[f.name]]));
+      const sent = Object.fromEntries(shown.map((f) => [f.name, valueOf(f)]));
       const r = (await act<Reply>(form.action, { ...sent, ...form.extra, ...(form.confirm ? { confirm: true } : {}) })) ?? {};
       if (r.lines?.length) { setReply(r); return; }
       toast.success(r.said || 'Done');
@@ -118,7 +122,7 @@ function FormDialog({ p, onClose }: { p: FormActionProps; onClose: () => void })
         </> : (
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void submit(); }}>
             {form.steps ? <ol className="list-decimal space-y-2 pl-5 text-sm [&_a]:underline">{form.steps.map((s, i) => <li key={i}>{s}</li>)}</ol> : null}
-            {shown.map((f) => <Control key={f.name} f={f} id={`${base}-${f.name}`} value={values[f.name]!} set={(v) => setValues((all) => ({ ...all, [f.name]: v }))} />)}
+            {shown.map((f) => <Control key={f.name} f={f} id={`${base}-${f.name}`} value={valueOf(f)} set={(v) => setValues((all) => ({ ...all, [f.name]: v }))} />)}
             {error ? <p role="alert" className="whitespace-pre-wrap break-words rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>

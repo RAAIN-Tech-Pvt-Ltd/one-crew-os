@@ -1,6 +1,6 @@
-// The company pages: People, Decisions, Briefings, Role assistants, Runs and spend, and Connections.
-import { Fragment, useState } from 'react';
-import { Activity, BookOpen, Bot, Check, CircleDollarSign, GitBranch, Play, Plug, RefreshCw, ScrollText, ShieldCheck, TriangleAlert, UserPlus, Users, X } from 'lucide-react';
+// The company pages: People, Decisions, Reports, Role assistants, Runs and spend, and Connections.
+import { Fragment, useState, type ReactNode } from 'react';
+import { Activity, BookOpen, Bot, Check, CircleDollarSign, CircleDot, GitBranch, MessageCircle, Play, Plug, RefreshCw, ScrollText, Send, ShieldCheck, SlidersHorizontal, TriangleAlert, UserPlus, Users, X } from 'lucide-react';
 import { act, can, onHost, useApi, when } from '../api.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge, toneOf } from '../components/ui/badge.tsx';
@@ -9,13 +9,18 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, SheetContent } from '../components/ui/dialog.tsx';
 import { Field, Input, Textarea } from '../components/ui/input.tsx';
 import { Switch, Table, TBody, TD, TH, THead, TR, Tabs, TabsList, TabsTrigger } from '../components/ui/misc.tsx';
-import { SignInButton } from '../components/SignInButton.tsx';
 import { FormAction, byField, type FormField } from '../components/forms.tsx';
 import { Listed } from '../components/list.tsx';
 import { AddDepartment, Departments, MovePerson, type Department } from './Departments.tsx';
-import { ServerConnections, type Hosted } from './Server.tsx';
+import { CompanyAgents, FromHere, MyAgents, type Hosted } from './Server.tsx';
+import { accountName, agentFields, MyWords, placeFields, ResultPlaces, type AgentAccount, type Models, type MySettings } from '../components/choices.tsx';
+import { CompanyConnections, SlackRow } from '../components/CompanyConnections.tsx';
+import { Link } from '../components/Link.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
+import { usePanel } from '../components/SidePanel.tsx';
+import { navigate } from '../router.ts';
 import { SocialAccounts } from './SocialAccounts.tsx';
-import { ChatApps } from '../components/ChatApps.tsx';
+import { ChatApps, MyChatApps } from '../components/ChatApps.tsx';
 import { EmptyState, Loader, Notice, PageHeader, Section, StatCard, Stats, perform } from '../components/app.tsx';
 import { TeamWork } from '../components/TeamWork.tsx';
 
@@ -248,27 +253,47 @@ export function DecisionsPage() {
   );
 }
 
-// Briefings ---------------------------------------------------------------------------------------------------------
+// Reports -----------------------------------------------------------------------------------------------------------
 
-interface Briefing { title: string; role: string; status: string; updatedAt: number; text?: string[] }
+interface Briefing { id: string; title: string; role: string; status: string; updatedAt: number; text?: string[] }
 interface HubBriefing { title: string; role: string; workspace: string; read: boolean; at: number; lines: string[] }
+interface MyReport { id: string; from: string; title: string; lines: string[]; at: number; read?: boolean }
+interface ReportsData { briefings: Briefing[]; mine?: MyReport[]; reads?: boolean; hub?: { from: string; briefings: HubBriefing[] }; note?: string }
+interface Shown { key: string; id?: string; mine?: boolean; title: string; from: string; as?: string; at: number; lines: string[]; read: boolean; where: string }
+
+/** `chief-of-staff` as a person would write it. */
+const named = (role: string): string => role.charAt(0).toUpperCase() + role.slice(1).replace(/-/g, ' ');
+
+/** One report and what a person can do with it. A report of another workspace is read there. */
+function Report({ r, s, reload }: { r: Shown; s: MySettings | undefined; reload: () => void }) {
+  const { open } = usePanel(), done = r.mine ? 'report-read' : 'inbox-done', text = r.lines.join('\n').slice(0, 1200);
+  return (
+    <Card><CardHeader><div className="flex items-start gap-3"><CardTitle className="flex-1">{r.title}</CardTitle>{r.read ? null : <Badge variant="info">New</Badge>}</div><CardDescription>{[r.from, r.where, when(r.at)].filter(Boolean).join(' · ')}</CardDescription></CardHeader>
+      <CardContent className="grid gap-2 pt-2">{r.lines.map((l, j) => <p key={j} className="break-words leading-relaxed">{l}</p>)}
+        {r.id ? <div className="flex flex-wrap gap-2 pt-2">
+          {!r.read && can(done) ? <Button size="sm" variant="outline" onClick={() => void perform(() => act(done, { id: r.id }), reload)}><Check />Mark as read</Button> : null}
+          <Button size="sm" variant="outline" onClick={() => open({ kind: 'chat', ask: `About the report "${r.title}":\n${text}\n\nWhat should I do about this?`.slice(0, 1900), ...(r.as && s?.assistants.some((a) => a.name === r.as) ? { as: r.as } : {}) })}><MessageCircle />Ask about it</Button>
+          {can('github-issue') || !onHost ? <FormAction action="report-send" extra={{ id: r.id, ...(r.mine ? { mine: true } : {}) }} label="Make an issue" size="sm" icon={CircleDot} title="Make a GitHub issue of this report" submit="Open the issue" onDone={reload} fields={[{ name: 'repo', label: 'Repository', kind: 'select', options: s?.places.repos ?? [], required: true }]} /> : null}
+          {s?.places.folders.length || s?.places.apps.length ? <FormAction action="report-send" extra={{ id: r.id, ...(r.mine ? { mine: true } : {}) }} label="Send" size="sm" icon={Send} title="Send this report" submit="Send it" onDone={reload} fields={placeFields(s, undefined, { inbox: 'no' })} /> : null}
+        </div> : null}</CardContent></Card>
+  );
+}
 
 export function BriefingsPage() {
-  const data = useApi<{ briefings: Briefing[]; hub?: { from: string; briefings: HubBriefing[] }; note?: string }>('briefings');
+  const data = useApi<ReportsData>('briefings'), settings = useApi<MySettings>('my-settings'), titles = new Map((settings.data?.assistants ?? []).map((a) => [a.name, a.title]));
+  const list = (all: Shown[], none: ReactNode) => (all.length ? <Listed items={all} text={(r) => `${r.title} ${r.from} ${r.where} ${r.lines.join(' ')}`} label="reports" size={10} filter={{ label: 'From', of: (r) => r.from }} loose>{(shown) => <div className="grid gap-4">{shown.map((r) => <Report key={r.key} r={r} s={settings.data} reload={data.reload} />)}</div>}</Listed> : <Card>{none}</Card>);
   return (
     <>
-      <PageHeader icon={BookOpen} title="Briefings" description="What each reporting assistant sent you, newest first." />
-      <Loader loaded={data}>{({ briefings, hub, note }) => {
-        const all = [...briefings.map((b) => ({ title: b.title, role: b.role, at: b.updatedAt, lines: b.text ?? [], tag: b.status, where: '' })),
-          ...(hub?.briefings ?? []).map((b) => ({ title: b.title, role: b.role, at: b.at, lines: b.lines, tag: b.read ? 'read' : 'unread', where: b.workspace }))].sort((a, b) => b.at - a.at);
-        if (!all.length) return <Card><EmptyState icon={BookOpen} title="No briefings yet">An assistant that reports sends one each time it runs. Turn one on under Assistants.</EmptyState></Card>;
+      <PageHeader icon={BookOpen} title="Reports" description="What your assistants and jobs found and did, to read and act on. What needs an answer waits in the Inbox." />
+      <Loader loaded={data}>{({ briefings, mine, reads = true, hub, note }) => {
+        const theirs: Shown[] = [...briefings.map((b) => ({ key: b.id, id: b.id, title: b.title, from: titles.get(b.role) ?? named(b.role), as: b.role, at: b.updatedAt, lines: b.text ?? [], read: b.status !== 'open', where: '' })),
+          ...(hub?.briefings ?? []).map((b, i) => ({ key: `hub-${i}`, title: b.title, from: named(b.role), at: b.at, lines: b.lines, read: b.read, where: b.workspace }))].sort((a, b) => b.at - a.at);
+        const own: Shown[] = (mine ?? []).map((m) => ({ key: m.id, id: m.id, mine: true, title: m.title, from: m.from.replace(/^(job|role):/, ''), at: m.at, lines: m.lines, read: m.read === true, where: '' }));
         return <>{note ? <p className="mb-4 text-sm text-muted-foreground">{note}</p> : null}
-          <Listed items={all} text={(b) => `${b.title} ${b.role} ${b.where} ${b.lines.join(' ')}`} label="briefings" size={10} filter={{ label: 'Assistant', of: (b) => b.role }} loose>{(shown) => <ol className="relative grid gap-4 border-l pl-6">{shown.map((b, i) => (
-            <li key={i} className="relative"><span className="absolute -left-[31px] top-5 size-2.5 rounded-full bg-primary ring-4 ring-background" aria-hidden />
-              <Card><CardHeader><div className="flex items-start gap-3"><CardTitle className="flex-1">{b.title}</CardTitle><Badge variant={toneOf(b.tag)} className="capitalize">{b.tag}</Badge></div>
-                <CardDescription className="flex items-center gap-1.5"><Bot className="size-3.5" aria-hidden />{b.role}{b.where ? ` · ${b.where}` : ''} · {when(b.at)}</CardDescription></CardHeader>
-                {b.lines.length ? <CardContent className="grid gap-2 pt-2">{b.lines.map((l, j) => <p key={j} className="leading-relaxed">{l}</p>)}</CardContent> : <div className="pb-4" />}
-              </Card></li>))}</ol>}</Listed></>;
+          <PageTabs label="Whose reports" tabs={[
+            { id: 'assistants', label: 'From assistants', show: reads, content: () => list(theirs, <EmptyState icon={BookOpen} title="No reports yet" action={<Button onClick={() => navigate('/roles')}>Choose assistants</Button>}>An assistant that reports, such as the chief of staff, sends one each time it runs.</EmptyState>) },
+            { id: 'yours', label: 'Your jobs', show: mine !== undefined, content: () => list(own, <EmptyState icon={BookOpen} title="None of your jobs has reported yet" action={<Button onClick={() => navigate('/jobs')}>Scheduled jobs</Button>}>What your own jobs do on this server is kept here, for you only.</EmptyState>) },
+          ]} /></>;
       }}</Loader>
     </>
   );
@@ -276,7 +301,7 @@ export function BriefingsPage() {
 
 // Role assistants ---------------------------------------------------------------------------------------------------
 
-interface Role { name: string; title: string; state: string; runner: string; cadence: string; events: string[]; origin: string; description: string; behind?: string; needs: string[]; /** What it still needs, given in one form. */ setup?: { connect: string[]; unbuilt: string[]; ask: ('repositories' | 'objectives' | 'finance')[] }; /** On a company server, for one that works through a coding agent: whether an agent is signed in there. */ agent?: boolean; /** It is on, and runs on a computer. */ elsewhere?: boolean; next?: number }
+interface Role { name: string; title: string; state: string; runner: string; cadence: string; events: string[]; origin: string; description: string; behind?: string; needs: string[]; /** What it still needs, given in one form. */ setup?: { connect: string[]; unbuilt: string[]; ask: ('repositories' | 'objectives' | 'finance')[] }; /** On a company server, for one that works through a coding agent: whether an agent is signed in there. */ agent?: boolean; /** It is on, and runs on a computer. */ elsewhere?: boolean; next?: number; custom?: { instructions?: string; account?: string; model?: string; effort?: string } }
 interface RolesData { roles: Role[]; refused: { path: string; errors: string[] }[]; limits: { error?: string; limits?: Record<string, number>; changed?: string[] } }
 
 const ASKED = { repositories: 'the repositories it reads', objectives: 'what the company works toward', finance: 'your spending and monthly budget' };
@@ -304,6 +329,7 @@ export function RolesPage() {
   const tools = useApi<{ repositories?: string[]; known?: string[] }>('connections').data;
   const runIt = async (name: string) => { setRunning(name); await perform(() => act('role-run', { name }), data.reload); setRunning(''); };
   const [filter, setFilter] = useState('all');
+  const settings = useApi<MySettings>('my-settings'), server = useApi<{ chat?: { accounts: AgentAccount[] }; models?: Models }>('server').data;
   return (
     <>
       <PageHeader icon={Bot} title="Assistants" description="The assistants that work for you: what each one reads, when it runs, and whether it is on." actions={
@@ -326,8 +352,15 @@ export function RolesPage() {
               <CardContent className="grid gap-3 pt-3 text-sm"><p className="leading-relaxed text-muted-foreground">{r.description}</p>
                 {r.behind ? <Notice>This copy is {r.behind}.</Notice> : null}
                 {r.setup ? <div className="grid justify-items-start gap-2"><p>{needsOf(r.setup)}</p>{!r.setup.unbuilt.length && can('role-setup') ? <SetUpRole r={r} {...(tools ? { tools } : {})} onDone={data.reload} /> : null}</div> : null}
-                {r.agent === false ? <div className="grid justify-items-start gap-2"><p>It works through a coding agent, and none is signed in on this server.</p>{can('role') ? <SignInButton what="server-chat" name="Claude Code" onDone={data.reload} /> : null}</div> : null}
-                {r.elsewhere ? <div className="grid justify-items-start gap-2"><p>It runs on someone's own computer now.</p>{can('role') && r.agent !== false && !r.setup ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('role', { name: r.name, on: true }), data.reload)}>Run it on this server</Button> : null}</div> : null}</CardContent>
+                {r.agent === false ? <div className="grid justify-items-start gap-2"><p>It works through a coding agent, and the company has none on this server.</p>{can('role') ? <Button size="sm" onClick={() => navigate('/connections?tab=company&part=ai')}>Connect one</Button> : null}</div> : null}
+                {r.elsewhere ? <div className="grid justify-items-start gap-2"><p>It runs on someone's own computer now.</p>{can('role') && r.agent !== false && !r.setup ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('role', { name: r.name, on: true }), data.reload)}>Run it on this server</Button> : null}</div> : null}
+                {r.custom?.instructions || r.custom?.account ? <p className="break-words text-xs text-muted-foreground">{r.custom.account ? `Works with ${[r.custom.account, r.custom.model, r.custom.effort && `${r.custom.effort} thinking`].filter(Boolean).join(', ')}. ` : ''}{r.custom.instructions ? `The company asks: ${r.custom.instructions}` : ''}</p> : null}
+                <div className="flex flex-wrap gap-1">
+                  {r.custom ? <FormAction action="role-custom" extra={{ name: r.name }} label="Customize" size="sm" variant="ghost" icon={SlidersHorizontal} title={`Customize ${r.title}`} submit="Save" onDone={data.reload} description="For everyone. It is added to what the assistant already does, and never loosens what it may read or write."
+                    fields={[{ name: 'instructions', label: 'What the company asks of it', kind: 'area', value: r.custom.instructions ?? '', placeholder: 'We sell to small shops in Europe. Put customer risks first.' }, ...agentFields({ accounts: server?.chat?.accounts ?? [], models: server?.models, now: r.custom, any: 'Whichever has room', effort: true })]} /> : null}
+                  <MyWords role={r.name} title={r.title} s={settings.data} onDone={settings.reload} />
+                  <ResultPlaces of={`role:${r.name}`} name={r.title} s={settings.data} onDone={settings.reload} />
+                </div></CardContent>
               <CardFooter className="mt-auto text-xs text-muted-foreground"><span>{r.next ? `Next ${new Date(r.next).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : r.runner}</span>{r.state === 'on' && r.agent !== false && !r.setup && can('role-run') ? <Button size="sm" variant="outline" className="ml-auto" disabled={running === r.name} onClick={() => void runIt(r.name)}><Play />{running === r.name ? 'Running' : 'Run now'}</Button> : <span className="ml-auto">{r.origin}</span>}</CardFooter>
             </Card>))}</div>}</Listed>
           {limits.limits ? <details className="mt-6 rounded-xl border bg-card p-4 text-sm"><summary className="cursor-pointer font-medium">Limits every assistant works within</summary>
@@ -358,18 +391,20 @@ export function RunsPage() {
         return <>
           {note ? <p className="mb-4 text-sm text-muted-foreground">{note}</p> : null}
           <Stats><StatCard label="Spent this month" value={money(total)} hint={budget ? `of ${money(budget)} in budgets` : 'No budgets set'} icon={CircleDollarSign} /><StatCard label="Runs" value={runs.length} icon={Activity} /><StatCard label="Failed" value={failed} tone={failed ? 'destructive' : undefined} icon={TriangleAlert} /><StatCard label="Findings" value={runs.reduce((n, r) => n + r.findings, 0)} /></Stats>
-          {used.length ? <Card className="mb-6 overflow-hidden"><div className="border-b px-5 py-3 font-medium">Budgets by assistant</div><Listed items={used} text={(s) => s.role} label="budgets" size={10}>{(shown) => <Table>
+          <PageTabs label="Parts of spending" tabs={[
+            { id: 'runs', label: 'Runs', content: () => (runs.length ? <Card className="overflow-hidden"><div className="border-b px-5 py-3 font-medium">Recent runs</div><Listed items={runs} text={(r) => `${r.role} ${r.outcome} ${r.trigger} ${r.reason ?? ''}`} label="runs" filter={{ label: 'Outcome', of: (r) => r.outcome }}>{(shown) => <Table>
+            <THead><TR className="hover:bg-transparent"><TH>Assistant</TH><TH>Outcome</TH><TH>Started by</TH><TH>When</TH><TH className="text-right">Findings</TH><TH className="text-right">Cost</TH></TR></THead>
+            <TBody>{shown.map((r, i) => <TR key={i}><TD><div className="font-medium">{r.role}</div>{r.reason ? <div className="text-xs text-muted-foreground">{r.reason}</div> : null}</TD><TD><Badge variant={toneOf(r.outcome)} className="capitalize">{r.outcome}</Badge></TD><TD>{r.trigger}</TD><TD className="text-muted-foreground">{when(r.at)}</TD><TD className="text-right tabular-nums">{r.findings}</TD><TD className="text-right tabular-nums">{money(r.spent)}</TD></TR>)}</TBody></Table>}</Listed></Card>
+            : <Card><EmptyState icon={Activity} title="No assistant has run yet">Turn one on in Assistants, and its runs and costs appear here.</EmptyState></Card>) },
+            { id: 'budgets', label: 'Budgets', content: () => (used.length ? <Card className="mb-6 overflow-hidden"><div className="border-b px-5 py-3 font-medium">Budgets by assistant</div><Listed items={used} text={(s) => s.role} label="budgets" size={10}>{(shown) => <Table>
             <THead><TR className="hover:bg-transparent"><TH>Assistant</TH><TH>Used</TH><TH className="text-right">Runs</TH><TH className="text-right">Failed</TH><TH className="text-right">Held by budget</TH></TR></THead>
             <TBody>{shown.map((s) => { const pct = s.budget ? Math.min(100, (s.spent / s.budget) * 100) : 0; return (
               <TR key={s.role}><TD className="font-medium">{s.role}</TD><TD><div className="flex items-center gap-3"><div className="h-1.5 w-32 overflow-hidden rounded-full bg-muted"><div className={cn('h-full rounded-full', pct > 90 ? 'bg-destructive' : pct > 70 ? 'bg-warning' : 'bg-primary')} style={{ width: `${pct}%` }} /></div><span className="tabular-nums text-muted-foreground">{money(s.spent)} of {money(s.budget)}</span></div></TD>
-                <TD className="text-right tabular-nums">{s.runs}</TD><TD className="text-right tabular-nums">{s.failed}</TD><TD className="text-right tabular-nums">{s.refused}</TD></TR>); })}</TBody></Table>}</Listed></Card> : null}
-          {runs.length ? <Card className="overflow-hidden"><div className="border-b px-5 py-3 font-medium">Recent runs</div><Listed items={runs} text={(r) => `${r.role} ${r.outcome} ${r.trigger} ${r.reason ?? ''}`} label="runs" filter={{ label: 'Outcome', of: (r) => r.outcome }}>{(shown) => <Table>
-            <THead><TR className="hover:bg-transparent"><TH>Assistant</TH><TH>Outcome</TH><TH>Started by</TH><TH>When</TH><TH className="text-right">Findings</TH><TH className="text-right">Cost</TH></TR></THead>
-            <TBody>{shown.map((r, i) => <TR key={i}><TD><div className="font-medium">{r.role}</div>{r.reason ? <div className="text-xs text-muted-foreground">{r.reason}</div> : null}</TD><TD><Badge variant={toneOf(r.outcome)} className="capitalize">{r.outcome}</Badge></TD><TD>{r.trigger}</TD><TD className="text-muted-foreground">{when(r.at)}</TD><TD className="text-right tabular-nums">{r.findings}</TD><TD className="text-right tabular-nums">{money(r.spent)}</TD></TR>)}</TBody></Table>}</Listed></Card>
-            : <Card><EmptyState icon={Activity} title="No assistant has run yet">Turn one on in Assistants, and its runs and costs appear here.</EmptyState></Card>}
+                <TD className="text-right tabular-nums">{s.runs}</TD><TD className="text-right tabular-nums">{s.failed}</TD><TD className="text-right tabular-nums">{s.refused}</TD></TR>); })}</TBody></Table>}</Listed></Card> : <Card><EmptyState icon={CircleDollarSign} title="Nothing was spent this month">What each assistant used of its budget is listed here.</EmptyState></Card>) },
+            { id: 'team', label: 'Team work', show: can('company-setting'), content: () => <TeamWork /> },
+          ]} />
         </>;
       }}</Loader>
-      {can('company-setting') ? <TeamWork /> : null}
     </>
   );
 }
@@ -379,29 +414,50 @@ export function RunsPage() {
 interface Connection { name: string; connected: boolean; kind: string; viaGitHub?: boolean; /** False when nothing reads or writes it yet. */ built?: boolean; usedBy: string[] }
 const CONNECTION: Record<string, string> = { ci: 'CI runs (ci)', 'pull-requests': 'Pull requests', issues: 'Issues', releases: 'Releases', 'dependency-alerts': 'Dependency alerts', calendar: 'Calendar', drive: 'Google Drive files', messages: 'Messages', 'github-issue': 'GitHub issues they write', 'repo-doc': 'Documents they write, as a pull request', 'drive-doc': 'Google Drive documents they write', message: 'Messages they send' };
 
-/** Everything the company signs in to, in one list. */
-function Services() {
-  const server = useApi<Hosted | { mode: 'computer' }>('server'), d = server.data;
+/** Where each thing is connected: what is yours, what is the company's, and what the assistants may use of it. */
+export function ConnectionsPage() {
+  const server = useApi<Hosted | { mode: 'computer'; chat: { accounts: AgentAccount[] }; models?: Models }>('server'), d = server.data, { reload } = server;
+  const hosted = d?.mode === 'server' ? d : undefined, manages = hosted ? hosted.manages : true;
   return (
-    <div className="grid gap-4">
-      {d?.mode === 'server' && d.note ? <Notice tone={d.note.ok ? 'info' : 'warning'}>{d.note.text}</Notice> : null}
-      {d?.mode === 'server' ? <ServerConnections d={d} reload={server.reload} /> : null}
-      {d?.mode === 'computer' ? <Notice tone="info">On this computer, GitHub and Google Drive are connected on the <a className="font-medium text-primary underline" href="/app/setup">Set up page</a>, and Claude Code and the other agents on the <a className="font-medium text-primary underline" href="/app/agents">Agents page</a>.</Notice> : null}
-      <ChatApps />
-      {can('social-connect') ? <SocialAccounts /> : null}
-    </div>
+    <>
+      <PageHeader icon={Plug} title="Connections" description="The one place to connect accounts: yours, the company's, and what your assistants may read and write." />
+      <Loader loaded={server}>{(x) => <>
+        {hosted?.note ? <div className="mb-4"><Notice tone={hosted.note.ok ? 'info' : 'warning'}>{hosted.note.text}</Notice></div> : null}
+        <PageTabs label="Whose connections" tabs={[
+          { id: 'yours', label: 'Yours', content: () => <PageTabs small param="part" label="Your connections" tabs={[
+            { id: 'accounts', label: hosted ? 'GitHub and AI accounts' : 'AI accounts', content: () => (hosted ? <MyAgents d={hosted} reload={reload} /> : x.mode === 'computer' ? <ComputerAgents accounts={x.chat.accounts} /> : null) },
+            { id: 'apps', label: 'Chat apps', show: can('chat-link'), content: () => <MyChatApps /> },
+            { id: 'words', label: 'Your instructions', content: () => <MyInstructions /> },
+          ]} /> },
+          { id: 'company', label: 'Company', show: manages, content: () => <PageTabs small param="part" label="Kinds of connection" tabs={[
+            { id: 'work', label: 'GitHub and Google Drive', content: () => hosted?.connect && hosted.drive ? <><FromHere /><CompanyConnections c={hosted.connect} drive={hosted.drive} person={hosted.signIns?.github === true} reload={reload} /></>
+              : <Notice tone="info">On this computer, GitHub and Google Drive are connected on the <Link to="/setup" className="font-medium text-primary underline">Set up page</Link>.</Notice> },
+            { id: 'chat', label: 'Chat apps', content: () => <ChatApps part="apps" {...(hosted?.connect ? { first: <SlackRow slack={hosted.connect.slack} reload={reload} /> } : {})} /> },
+            { id: 'people', label: 'People in chat apps', show: can('chat-app-connect'), content: () => <ChatApps part="people" /> },
+            { id: 'ai', label: 'AI accounts', content: () => hosted ? <CompanyAgents d={hosted} reload={reload} /> : <Notice tone="info">On your own computer the assistants and the chat use your own AI accounts, listed under Yours. A company server has accounts of its own.</Notice> },
+            { id: 'social', label: 'Social accounts', show: can('social-connect'), content: () => <SocialAccounts /> },
+          ]} /> },
+          { id: 'assistants', label: 'For assistants', show: hosted ? hosted.manages || can('connection') : true, content: () => <ForAssistants /> },
+        ]} />
+      </>}</Loader>
+    </>
   );
 }
 
-export function ConnectionsPage() {
-  const [tab, setTab] = useState('services');
-  return (
-    <>
-      <PageHeader icon={Plug} title="Connections" description="What your company is signed in to, and what your assistants may read and write." />
-      <Tabs value={tab} onValueChange={setTab} className="mb-4"><TabsList><TabsTrigger value="services">Services</TabsTrigger><TabsTrigger value="assistants">For assistants</TabsTrigger></TabsList></Tabs>
-      {tab === 'services' ? <Services /> : <ForAssistants />}
-    </>
-  );
+/** What this person tells the chat and their agents, in their own words. */
+function MyInstructions() {
+  const mine = useApi<MySettings>('my-settings');
+  return <Loader loaded={mine}>{(s) => <Card><CardHeader><CardTitle>Your instructions</CardTitle><CardDescription>Only yours. The chat and your agents already know your position, authority, teams and repositories.</CardDescription></CardHeader><CardContent className="grid gap-3 pt-3"><ul className="divide-y rounded-lg border text-sm">
+    {([['chat', 'The chat', 'How it answers you', 'Answer in short lists. I look after the web shop.'], ['agents', 'The agents that run your jobs', 'How they work for you', 'Small pull requests. Run the tests before you finish.']] as const).map(([k, name, about, example]) => (
+      <li key={k} className="flex flex-wrap items-center gap-3 px-3 py-2.5"><div className="min-w-0 flex-1"><p className="font-medium">{name}</p><p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">{s.words[k] || `${about}: nothing set`}</p></div>
+        <FormAction action="my-words" label="Change" size="sm" icon={SlidersHorizontal} title={name} submit="Save" onDone={mine.reload} fields={[{ name: k, label: about, kind: 'area', value: s.words[k], placeholder: example }]} /></li>))}</ul>
+    <p className="text-xs text-muted-foreground">Each assistant can have its own: press For me on its card under Assistants.</p></CardContent></Card>}</Loader>;
+}
+
+/** The agent accounts of this computer; they are signed in where the sessions run. */
+function ComputerAgents({ accounts }: { accounts: AgentAccount[] }) {
+  return <Card><CardHeader><div className="flex flex-wrap items-start gap-3"><div className="min-w-48 flex-1"><CardTitle>Your AI accounts</CardTitle><CardDescription>Claude Code, Codex, Gemini and others on this computer. The chat, your jobs and the assistants here work with them.</CardDescription></div><Button variant="outline" onClick={() => navigate('/agents')}>Connect or change</Button></div></CardHeader>
+    <CardContent className="pt-3">{accounts.length ? <ul className="flex flex-wrap gap-1.5">{accounts.map((a) => <li key={a.id}><Badge variant="success">{accountName(a)}</Badge></li>)}</ul> : <p className="text-sm text-muted-foreground">None is connected yet.</p>}</CardContent></Card>;
 }
 
 function ForAssistants() {

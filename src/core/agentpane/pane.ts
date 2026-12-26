@@ -222,6 +222,13 @@ export interface InputBox {
 /** The rows of the input: the box, then the line under it. */
 export const INPUT_ROWS = 4;
 
+/** The hints under the input, whole: those that do not fit are left out from the end, and a lone long one ends with an ellipsis. */
+export function hintLine(text: string, width: number): string {
+  if (text.length <= width) return text;
+  const ends = [...text.matchAll(/ {2}[|·] {2}/g)].map((m) => m.index).filter((at) => at <= width);
+  return ends.length ? text.slice(0, ends.at(-1)) : `${text.slice(0, Math.max(0, width - 1))}…`;
+}
+
 /** The one input of the deck, the same on every tab: a rounded box whose title says what Enter does there. */
 export function inputFrame(typed: string, width: number, o: InputBox): { rows: BoxRow[]; column: number } {
   const inner = Math.max(20, width - 4);
@@ -234,7 +241,7 @@ export function inputFrame(typed: string, width: number, o: InputBox): { rows: B
       { text: `╭${titled(o.title, o.right ?? '', inner)}╮`, color: edge },
       { text: `│ > ${(shown || o.hint).slice(0, room - 1).padEnd(room - 1)}│`, color: typed ? 'gray' : 'darkgray' },
       { text: `╰${'─'.repeat(inner)}╯`, color: edge },
-      { text: ` ${o.below}`.slice(0, width), color: o.notice ? 'yellow' : 'darkgray' },
+      { text: hintLine(` ${o.below}`, width), color: o.notice ? 'yellow' : 'darkgray' },
     ],
   };
 }

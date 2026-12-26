@@ -178,7 +178,7 @@ merged for you. Documents in Google Drive (`drive-doc`) are not built yet, so su
 
 ## In the browser
 
-`onecrew ui start` prints a sign-in link. It opens on the Inbox page, and the pages beside it are Briefings, Roles,
+`onecrew ui start` prints a sign-in link. It opens on the Inbox page, and the pages beside it are Reports, Roles,
 Connections, Runs, [Posts](social-posts.md) and [QA](qa-runs.md). They work on a phone-sized screen and need no keyboard shortcuts. Each page reads and changes the
 same things the commands above do, so an item approved in the browser shows as done in the terminal and is never written
 twice. Approving in the browser shows what it would write and asks you to confirm first; rejecting asks why. Trying,
@@ -224,6 +224,22 @@ The chief of staff reads a separate, ranked record with an owner and a due day f
 the same rank are reported as conflicting priorities.
 
 The spending sheet is a CSV of `month` (YYYY-MM) and `amount` rows inside the repository; a file outside it is not read.
+
+## Make an assistant yours
+
+```
+onecrew role customize architect --instructions "We sell to small shops. Prefer simple designs."
+onecrew role customize architect --account codex --model <model> --effort high
+onecrew role results ceo drive:<folder>,slack
+onecrew chat "What should we simplify first?" --as architect
+onecrew chat instructions "Numbers first, in a table" --assistant architect
+onecrew inbox send <id> github:acme/shop
+```
+
+The CEO, CFO and other assistants that OneCrew works out itself have no agent to instruct; they have only **Results**.
+`role customize` is for everyone and is saved in the company repository, so write no secret in it; one that looks like a secret is
+refused. `role results` and `chat instructions` are only yours. In the browser these are **Customize**, **Results** and **For me** on
+the assistant's card, and **Send** on a report. None of them lets an assistant read or write more than before.
 
 ## Your own roles
 

@@ -49,7 +49,7 @@ export function codeMatches(home: string, given: unknown): boolean {
 export const apiAs = (who: { githubId: number; login: string }, rest?: GitHubApi): GitHubApi => ({
   call(method, path, body) {
     if (method === 'GET' && path === 'user') return { id: who.githubId, login: who.login };
-    if (!rest) throw new Error('GitHub is not connected on this server; connect it on the Company server page');
+    if (!rest) throw new Error('GitHub is not connected on this server; connect it on the Connections page');
     return rest.call(method, path, body);
   },
 });

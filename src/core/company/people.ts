@@ -47,7 +47,10 @@ const CONTACT: Record<Channel, [RegExp, string]> = {
 };
 export interface TeamGrant { repo: string; permission: Permission }
 export interface Team { slug: string; members: number[]; repos: TeamGrant[] }
-export interface OrgSnapshot { version: 1; org: string; importedAt: string; teams: Team[]; logins?: Record<string, number> }
+export interface OrgSnapshot { version: 1; org: string; importedAt: string; teams: Team[]; logins?: Record<string, number>;
+  /** The organization's owners, whom GitHub gives every repository without a team, and those repositories. */
+  owners?: number[]; repos?: OrgRepo[] }
+export interface OrgRepo { repo: string; kb: number }
 interface Registry { version: 1; employees: Employee[] }
 
 const regFile = (root: string): string => companyRecord(root, 'employees.json');
@@ -113,6 +116,9 @@ export function setStatus(root: string, id: string, status: Employee['status']):
   return next;
 }
 
+/** Whether two readings of the organization grant the same. */
+export const sameGrants = (a: OrgSnapshot, b: OrgSnapshot): boolean => JSON.stringify([a.org, a.teams, a.owners, a.repos?.map((r) => r.repo)]) === JSON.stringify([b.org, b.teams, b.owners, b.repos?.map((r) => r.repo)]);
+
 export function importSnapshot(root: string, s: OrgSnapshot): void {
   if (s.version !== 1 || !Array.isArray(s.teams)) throw new Error('not an org snapshot: expected { version: 1, org, teams: [{ slug, members: [id], repos: [{ repo, permission }] }] }');
   for (const t of s.teams) for (const g of t.repos) if (!(g.permission in RANK)) throw new Error(`team ${t.slug}: '${g.permission}' is not a permission`);
@@ -141,6 +147,7 @@ export function resolve(root: string, who: string | number): Resolved | undefine
   const mine = (snap?.teams ?? []).filter((t) => t.members.includes(e.githubId));
   const repos: Record<string, Permission> = {};
   for (const t of mine) for (const g of t.repos) if (!repos[g.repo] || RANK[g.permission] > RANK[repos[g.repo]!]) repos[g.repo] = g.permission;
+  if (snap?.owners?.includes(e.githubId)) for (const r of snap.repos ?? []) repos[r.repo] = 'admin';
   return { employee: e, department: e.department, authority: e.authority, teams: mine.map((t) => t.slug), repos, ...effectiveAccess(root, e, repos) };
 }
 

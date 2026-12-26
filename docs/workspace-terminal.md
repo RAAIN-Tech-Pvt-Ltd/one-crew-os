@@ -41,7 +41,7 @@ Any other agent works too, with its own screen: see [using any coding agent](age
 | Work | what to do next, and what runs by itself | Tasks, Scheduled jobs, Runs |
 | Projects | your apps and services: start, stop, output, fixes | one per project that ran |
 | Code | from a change to a release | Changes, Pull requests, Tests, Checks, Releases |
-| Company | the people, the decisions and the assistants | People, Decisions, Assistants, Briefings, Spending, Posts |
+| Company | the people, the decisions and the assistants | People, Decisions, Assistants, Reports, Spending, Posts |
 | Settings | connections, models and how this workspace behaves | General, Connections, Models, Server, Setup |
 
 | To | Press |

@@ -14,6 +14,9 @@ import { notesFor, routeVia, watchersOf } from './notes.ts';
 import { deadlines, escalateOverdue, movedFrom } from './deadlines.ts';
 import { check, DEFAULT_LIMITS, exportState, inbox, limitsIn, limitsView, mergeRemote, recordRun, RoleStore, type Finding, type RunOutput } from './store.ts';
 import { send } from '../delivery/send.ts';
+import { aboutCompany } from '../company/about.ts';
+import { hasRegistry } from '../company/people.ts';
+import { deliverHere, resultsHere, roleResult, sendHere } from '../results/here.ts';
 import { scopeView } from '../company/scopes.ts';
 import { wideFor, wideItems, wideSpend } from '../hub/wide.ts';
 import type { Http } from '../hub/signin.ts';
@@ -31,13 +34,15 @@ import { READ_ONLY_ARGS } from '../agentops/review.ts';
 import { dataHome } from '../paths.ts';
 import { postsHere } from '../social/report.ts';
 import { join } from 'node:path';
-import { answerItem, connectable, connectRunner, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
+import { answerItem, connectable, connectRunner, customizeRole, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
 
 export const ROLE_HELP = `onecrew role [list]   every role assistant: where it comes from, when it runs, whether it is on, and what it still needs
 onecrew role show <name>   what the role reads, may produce and spend, and its instructions
 onecrew role on|off <name>   switch a role on or off: on schedules it at its cadence, off removes the job and keeps its findings
 onecrew role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]   connect what it uses, give it what it asks for, and switch it on, in one step
 onecrew role connect|disconnect <source|output>   say what this workspace has connected (${[...SOURCES, ...OUTPUTS].filter((x) => !['repository', 'docs', 'work-map', 'company-records', 'inbox'].includes(x)).join(', ')})
+onecrew role customize <name> [--instructions "<words>"|none] [--account <id>|none] [--model <name>|none] [--effort low|medium|high|none]   what the company tells an assistant, and the account, model and thinking it works with; nothing given shows it
+onecrew role results <name> [<place>,...|none]   where else what it finds goes: github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp, discord; its findings are always in the Inbox
 onecrew role run <name> [--json]   run a role now: the engine reads for itself, or your coding agent does, read-only and within the role's budget; its findings go to the Inbox
 onecrew role connect|disconnect <source|output> --runner <name>   say what a runner (onecrew schedule serve --runner <name>) has connected for itself
 onecrew role place <name> <runner|here>   run a role on your own server or the platform runner, so it works while this computer is off; refused when the runner lacks its connections
@@ -64,6 +69,7 @@ onecrew inbox approve <id> [--yes] [--type bug|improvement|gap|feature|task] [--
 onecrew inbox reject <id> --reason "<why>" [--by <id> [--authority <profile>]]   the finding is dismissed and does not come back unless it gets worse
 onecrew inbox return <id> --reason "<what to fix>" [--by <id> [--authority <profile>]]   send it back to the assistant that wrote it; the reason (200 characters at most) is in its next run
 onecrew inbox done <id> [--by <id> [--authority <profile>]]   acknowledge it: seen, nothing is written, and it leaves the open items
+onecrew inbox send <id> <place>,...   send a report or a finding on: github:<owner/name> opens an issue, drive:<folder> writes a document, and slack, teams, telegram, whatsapp or discord sends it to you
 onecrew inbox ignore <id> [--by <id> [--authority <profile>]]   drop it without a reason; it comes back only if it gets worse
 A role that has owners (role-<name> in .onecrew/company/authority.json) takes answers only from someone with one of
 those profiles: --by names you, and with an employee registry your profile comes from it, so --authority is ignored.`;
@@ -110,7 +116,7 @@ async function evalCommand(args: string[], root: string, out: (t: string) => voi
 }
 
 const flag = (a: string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
-const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--account', '--baseline', '--repository', '--month-budget', '--spent-in']);
+const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--account', '--baseline', '--repository', '--month-budget', '--spent-in', '--instructions', '--model', '--effort']);
 const valuesOf = (a: string[], n: string): string[] => a.flatMap((x, i) => (x === `--${n}` && a[i + 1] !== undefined ? [a[i + 1]!] : []));
 const positional = (a: string[]): string[] => { const out: string[] = []; for (let i = 0; i < a.length; i++) { if (a[i]!.startsWith('--')) { if (VALUED.has(a[i]!)) i++; } else out.push(a[i]!); } return out; };
 const TRIGGER = /^[a-z][a-z0-9:/#._-]{0,200}$/i;
@@ -162,7 +168,7 @@ async function runAgentRole(root: string, pack: Pack, s: RoleSeams, trigger: str
   const apart = s.apart === true, got = gather(pack, settings, s.api ?? ghApi, now, apart);
   if (got.missing.length && !got.evidence.length) return failed(`nothing it reads could be fetched: ${got.missing.join('; ')}`);
   const prompt = [
-    buildPrompt(pack, got.evidence, notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings)),
+    buildPrompt(pack, got.evidence, notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings), toldBy(root, pack, settings)),
     ...(got.missing.length ? [`Not fetched for this run, so say nothing about it: ${got.missing.join('; ')}`] : []),
     ...(!apart && pack.sources.some((x) => x === 'repository' || x === 'docs') ? ['The repository is the folder you are in: read its files as you need them, and name each as evidence with source "repository" and its path as ref. Change nothing.'] : []),
   ].join('\n\n');
@@ -173,6 +179,9 @@ async function runAgentRole(root: string, pack: Pack, s: RoleSeams, trigger: str
   try { raw = answerOf(answer.text); } catch (e) { return failed((e as Error).message, spent); }
   return { code: store_(root, pack, s, raw, trigger, spent, out, json), ran: true };
 }
+/** Who the company is and what it asks of this role, for its prompt. */
+const toldBy = (root: string, pack: Pack, s: RoleSettings): { about: string[]; instructions?: string } => ({ about: hasRegistry(root) ? aboutCompany(root) : [], ...(s.instructions?.[pack.name] ? { instructions: s.instructions[pack.name]! } : {}) });
+
 const runAny = async (root: string, pack: Pack, s: RoleSeams, trigger: string, settings: RoleSettings, out: (t: string) => void, json = false): Promise<{ code: number; ran: boolean }> =>
   (pack.runner.startsWith('builtin:') ? runRole(root, pack, s, trigger, settings, out, json) : runAgentRole(root, pack, s, trigger, settings, out, json));
 
@@ -366,14 +375,28 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       return 0;
     }
     if (sub === 'off') { out(switchRole(where(root, s), name, false)); return 0; }
+    if (sub === 'customize') {
+      const c = Object.fromEntries((['instructions', 'account', 'model', 'effort'] as const).flatMap((k) => { const v = flag(args, k); return v === undefined ? [] : [[k, v === 'none' ? '' : v]]; }));
+      if (Object.keys(c).length) { out(customizeRole(where(root, s), name, c, new AgentOpsStore(join(s.home ?? dataHome(), 'agentops')).accounts())); return 0; }
+      if (pack.runner !== 'agent') { out(`${pack.title} is worked out by OneCrew OS itself, with no agent to instruct.`); return 0; }
+      const uses = settings.agents?.[name];
+      out(settings.instructions?.[name] ? `The company tells ${pack.title}: ${settings.instructions[name]}` : `${pack.title} works by its own instructions only.`);
+      out(`It works with ${[uses?.account ?? 'whichever account has room', uses?.model ?? `a ${pack.model} model`, ...(uses?.effort ? [`${uses.effort} thinking`] : [])].join(', ')}.`);
+      return 0;
+    }
+    if (sub === 'results') { out(resultsHere(s.home ?? dataHome(), `role:${name}`, file)); return 0; }
     const missing = unconnected(pack, settings);
-    if (sub === 'prompt') { const st = store(root, s); out(buildPrompt(pack, [], notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings))); return 0; }
+    if (sub === 'prompt') { const st = store(root, s); out(buildPrompt(pack, [], notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings), toldBy(root, pack, settings))); return 0; }
     if (sub === 'run' || sub === 'record') {
       if (missing.length) { out(`${name} cannot run here: it ${missing.join('; ')}`); return 1; }
       const trigger = flag(args, 'trigger') ?? 'manual';
       if (!TRIGGER.test(trigger)) { out('--trigger is a short name such as schedule or ci-failed:owner/name:123'); return 2; }
       if (sub === 'run') {
-        return (await runAny(root, pack, args.includes('--evidence-only') ? { ...s, apart: true } : s, trigger, settings, out, json)).code;
+        const since = (s.now ?? Date.now()) - 1, r = await runAny(root, pack, args.includes('--evidence-only') ? { ...s, apart: true } : s, trigger, settings, out, json);
+        // On a server each person has their own places, so the server hands results over itself.
+        const left = r.ran && !args.includes('--evidence-only') ? roleResult(pack.name, pack.title, store(root, s).items(), since) : undefined;
+        if (left) for (const l of await deliverHere(root, left, { ...(s.home ? { home: s.home } : {}), ...(s.api ? { api: s.api } : {}) })) if (!json) out(l);
+        return r.code;
       }
       if (!file) { out(ROLE_HELP); return 2; }
       const spentText = flag(args, 'spent');
@@ -436,6 +459,12 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
       for (const l of reviewLines()) out(l);
       if (it.reason) out(`rejected: ${it.reason}`);
       if (it.by) out(`answered by ${it.by}${it.authority ? ` as ${it.authority}` : ''}`);
+      return 0;
+    }
+    if (sub === 'send') {
+      const places = positional(args)[2];
+      if (!places) { out('say where: onecrew inbox send <id> github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp or discord'); return 2; }
+      for (const l of await sendHere(root, { of: `role:${it.role}`, title: it.title, lines: [...(f ? f.detail.split('\n') : []), ...(it.text ?? [])], at: it.updatedAt, found: true }, places, { ...(s.home ? { home: s.home } : {}), ...(s.api ? { api: s.api } : {}) })) out(l);
       return 0;
     }
     if (sub === 'approve') {

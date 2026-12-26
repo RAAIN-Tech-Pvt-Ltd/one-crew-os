@@ -48,6 +48,7 @@ test('the opening is short, and the screens use no product jargon', async () => 
   assert.match(opening, /Nothing is written until the last step/);
   assert.match(opening, /Enter\s+accepts the suggested answer/);
   const asked = lines.slice(0, lines.findIndex((l) => /^Step 11 of/.test(l))).join('\n');
+  assert.match(asked, /Local models, with no account and no key, come from Ollama if you want them: https:\/\/ollama\.com\/download/);
   assert.doesNotMatch(asked, /companion|handoff|standards kit|dev-run|runnable|continuity/i);
 });
 

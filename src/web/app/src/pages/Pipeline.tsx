@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { NativeSelect } from '../components/ui/input.tsx';
 import { Switch } from '../components/ui/misc.tsx';
 import { EmptyState, Loader, Notice, PageHeader, perform } from '../components/app.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
 import { FormAction, type FormField } from '../components/forms.tsx';
 import { NextVersion, ReleaseStep, type NextStep } from './Engineering.tsx';
 
@@ -146,16 +147,15 @@ export function PipelinePage() {
               <Stage icon={Laptop} name="Your computer" urls={x.here.urls} last={x.here.last}>{x.cases ? <RunTests d={x} extra={extra} onDone={reload} /> : null}</Stage>
               {x.places.map((e) => <Stage key={e.name} icon={e.approval ? Rocket : Server} name={e.name} urls={e.urls} last={e.last} badge={e.state ? <Badge variant={STATE[e.state.what]?.tone ?? 'secondary'}>{STATE[e.state.what]?.name ?? e.state.what}</Badge> : x.release ? <Badge variant="secondary">Not there yet</Badge> : null}>{x.cases && Object.keys(e.urls).length ? <RunTests d={x} on={e.name} only={e.only} extra={extra} onDone={reload} /> : null}</Stage>)}
             </ol>
-            <div className="grid items-start gap-6 @3xl:grid-cols-2">
-              {x.release ? <OpenRelease d={x} x={x.release} extra={extra} reload={reload} /> : <Card><EmptyState icon={Rocket} title="No release is open" className="py-10">{x.suggestion?.commits ? `${x.suggestion.commits} commit${x.suggestion.commits === 1 ? '' : 's'} since the last one. Next would be ${x.suggestion.version}.` : 'Nothing new since the last one.'}</EmptyState></Card>}
-              <Card><CardHeader><div className="flex items-center gap-2"><Bug className="size-5 text-primary" aria-hidden /><CardTitle>Bugs found by tests</CardTitle></div></CardHeader>
+            <PageTabs label="Parts of a release" tabs={[
+              { id: 'release', label: 'Release', content: () => <>{x.release ? <OpenRelease d={x} x={x.release} extra={extra} reload={reload} /> : <Card><EmptyState icon={Rocket} title="No release is open" className="py-10">{x.suggestion?.commits ? `${x.suggestion.commits} commit${x.suggestion.commits === 1 ? '' : 's'} since the last one. Next would be ${x.suggestion.version}.` : 'Nothing new since the last one.'}</EmptyState></Card>}{onHost ? null : <NextVersion />}</> },
+              { id: 'bugs', label: `Bugs found (${x.bugs.length})`, content: () => <Card><CardHeader><div className="flex items-center gap-2"><Bug className="size-5 text-primary" aria-hidden /><CardTitle>Bugs found by tests</CardTitle></div></CardHeader>
                 <CardContent className="pt-3">{x.bugs.length ? <ul className="divide-y rounded-lg border text-sm">{x.bugs.map((b) => <li key={b.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5"><Badge variant={toneOf(b.severity)} className="capitalize">{b.severity}</Badge><span className="min-w-0 flex-1 break-words">{b.title}</span>{b.filed ? <span className="text-xs text-muted-foreground">Filed as {b.filed}</span> : b.item && can('inbox-approve') ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('inbox-approve', { ...extra, id: b.item, confirm: true }), reload)}>File on GitHub</Button> : null}</li>)}</ul>
-                  : <p className="flex items-center gap-2 text-sm text-muted-foreground"><ClipboardCheck className="size-4" aria-hidden />{x.cases ? 'None is open.' : `No test cases yet. Write them on the Tests page${onHost ? ' of your computer' : ''}.`}</p>}</CardContent></Card>
-              {onHost ? null : <Environments d={x} reload={reload} />}
-            </div>
+                  : <p className="flex items-center gap-2 text-sm text-muted-foreground"><ClipboardCheck className="size-4" aria-hidden />{x.cases ? 'None is open.' : `No test cases yet. Write them on the Tests page${onHost ? ' of your computer' : ''}.`}</p>}</CardContent></Card> },
+              { id: 'environments', label: 'Environments and automation', show: !onHost, content: () => <Environments d={x} reload={reload} /> },
+            ]} />
           </div>);
       }}</Loader>
-      {onHost ? null : <NextVersion />}
     </>
   );
 }

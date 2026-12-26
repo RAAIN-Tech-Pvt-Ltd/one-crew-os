@@ -38,6 +38,8 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const COOKIE = 'onecrew_web';
 
 export interface Screen { next: (after: number) => { jpeg: Buffer; at: number } | undefined; over: () => boolean }
+/** A moving picture as it is recorded: `next` gives the bytes since the last look, `over` says that none will follow. */
+export interface Tape { next: () => Buffer | undefined; over: () => boolean }
 
 export interface WebHostOptions {
   /** The real terminal screen; when given, it is the main page and the status view moves to /status. */
@@ -61,6 +63,8 @@ export interface WebHostOptions {
    * a picture newer than a time, `over` says that none will follow.
    */
   screens?: Record<string, (query: URLSearchParams) => Screen>;
+  /** A recording that is being made, by name, at `/api/<name>`, for a page that decodes it itself. */
+  tapes?: Record<string, (query: URLSearchParams) => Tape>;
   /** Actions the browser may run with POST, by name. A name outside this map is a 404. Each runs the same core call the terminal does. */
   actions?: Record<string, WebAction>;
   /** The company server this computer is signed in to: its pages can be shown in place of this computer's. */
@@ -339,12 +343,10 @@ export class WebHost {
       if (id && url.pathname === '/api/company-waiting') { void this.waitingThere(res); return; }
       if (id && there && this.showing(id)) { void this.pass(res, 'GET', `${there[1] ?? 'read/'}${there[2]}${url.search}`); return; }
     }
-    const screen = this.opts.screens?.[url.pathname.slice('/api/'.length)];
-    if (screen) {
+    const watched = url.pathname.slice('/api/'.length), screen = this.opts.screens?.[watched], tape = this.opts.tapes?.[watched];
+    if (screen || tape) {
       if (!this.session(req)) return this.plain(res, 401, 'not signed in');
-      let s: Screen;
-      try { s = screen(url.searchParams); } catch (e) { return this.plain(res, 404, (e as Error).message); }
-      this.show(req, res, s);
+      try { if (screen) this.show(req, res, screen(url.searchParams)); else this.roll(req, res, tape!(url.searchParams)); } catch (e) { return this.plain(res, 404, (e as Error).message); }
       return;
     }
     const kept = /^\/api\/([\w-]+)\/(.+)$/.exec(url.pathname), find = kept ? this.opts.files?.[kept[1]!] : undefined;
@@ -413,15 +415,29 @@ export class WebHost {
   private show(req: IncomingMessage, res: ServerResponse, s: Screen): void {
     res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame', 'cache-control': 'no-store', connection: 'close' });
     let after = 0;
+    this.feed(req, res, 100, () => {
+      const f = s.next(after);
+      if (!f) return s.over() ? 'over' : undefined;
+      after = f.at;
+      return Buffer.concat([Buffer.from(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${f.jpeg.length}\r\n\r\n`), f.jpeg, Buffer.from('\r\n')]);
+    }, '--frame--\r\n');
+  }
+
+  private roll(req: IncomingMessage, res: ServerResponse, t: Tape): void {
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', connection: 'close' });
+    res.flushHeaders();
+    this.feed(req, res, 40, () => t.next() ?? (t.over() ? 'over' : undefined));
+  }
+
+  /** Sends what there is, again and again. A viewer that cannot keep up is not asked for, and nothing is kept for it. */
+  private feed(req: IncomingMessage, res: ServerResponse, everyMs: number, next: () => Buffer | 'over' | undefined, last?: string): void {
     const tick = (): void => {
-      // A viewer that cannot keep up misses pictures; none are kept for it.
-      const f = res.writableNeedDrain ? undefined : s.next(after);
-      if (f) { after = f.at; res.write(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${f.jpeg.length}\r\n\r\n`); res.write(f.jpeg); res.write('\r\n'); }
-      else if (s.over()) { clearInterval(timer); res.end('--frame--\r\n'); }
+      if (res.writableNeedDrain) return;
+      const b = next();
+      if (b === 'over') { clearInterval(timer); res.end(last); } else if (b) res.write(b);
     };
-    const timer = setInterval(tick, 100);
-    req.on('close', () => clearInterval(timer));
-    res.on('close', () => clearInterval(timer));
+    const timer = setInterval(tick, everyMs);
+    for (const s of [req, res]) s.on('close', () => clearInterval(timer));
     tick();
   }
 

@@ -137,12 +137,29 @@ onecrew qa auto on             every open one, every 15 minutes, on this compute
 up to date with each push, and a check named `onecrew/qa` that your branch rules can require.
 
 **Without a computer of your own:** `onecrew qa ci` writes a GitHub Actions workflow that does the same. On a
-[company server](company-server-pages.md), open **QA** and press **Turn it on**: a pull request with that workflow is
+[company server](company-server-pages.md), open **Tests** and press **Turn it on**: a pull request with that workflow is
 opened for you. Add the secrets it names to the repository first. The workflow downloads OneCrew from its public
 repository, so it needs a released version.
 
 **From a fork:** its code would run on your computer and see your test accounts, so OneCrew does not test it by itself. Read
 the change, then use `onecrew qa pr 12 --fork`.
+
+## Test the app where it runs
+
+The same cases run against dev, test, staging or production. Say once where each answers and what is tested there:
+
+```
+onecrew release env set staging --url https://staging.acme.com --tests tag:smoke
+onecrew release env set production --url https://acme.com --only safe
+onecrew qa env staging
+onecrew qa env staging --cases sign-in --post
+```
+
+`--post` writes the result on GitHub, on the commit that is deployed there. Production runs only the cases with the tag you name
+in `--only`. `onecrew qa ci` writes a GitHub Actions workflow that does this after each deployment GitHub is told of, and when you
+start it. On a company server it is **Releases**, **Environments**: [page by page](company-server-pages.md#environments).
+
+> Unverified: tested against a local app and a stand-in for GitHub, not yet on a hosted deployment.
 
 ## Test something in your own words
 

@@ -52,4 +52,4 @@ Without a server, keep the app's token in your computer's secret store: [send me
 
 ## Disconnect it
 
-On **Server**, press **Disconnect** beside **Slack**. The server ends the token at Slack and forgets it.
+On **Connections**, **Company**, **Chat apps**, press **Disconnect** beside **Slack**. The server ends the token at Slack and forgets it.

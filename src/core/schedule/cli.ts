@@ -1,4 +1,5 @@
 /** `onecrew schedule`: list, add, run and install the repository's scheduled jobs. */
+import { resultsHere } from '../results/here.ts';
 import { spawnSync } from 'node:child_process';
 import { NPM_PACKAGE } from '../npm-package.ts';
 import { hostname } from 'node:os';
@@ -75,6 +76,7 @@ onecrew schedule dryrun <job>             the agent reads the work, changes noth
 onecrew schedule decisions [<job>]       the open decisions; schedule decide <job> <decision> <number|words> answers one, --recommended takes the agent's picks
 onecrew schedule notices [--clear]   what jobs told you: finished, failed or parked; --clear marks them read
 onecrew schedule audit [--days N]    every job run: what it changed, where the change went (branch or draft pull request), its checks and change record
+onecrew schedule results <id> [<place>,...|none]   where the result of each run goes: inbox, github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp, discord; always sends it also when it found nothing
 onecrew schedule usage [--days N]    per job: runs by outcome, where they ran, which accounts and what they cost (reported and estimated apart)
 onecrew schedule approvals                steps of unattended agent jobs waiting for a yes or no
 onecrew schedule approve <session> yes|no   answer one of them (a step nobody answers in time is refused)
@@ -465,6 +467,12 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
     return 0;
   }
 
+  if (sub === 'results') {
+    const [id, places] = rest;
+    if (!id || !readSchedule(root).jobs.some((j) => j.id === id)) throw new Usage(id ? `there is no job ${id}` : 'say which job: onecrew schedule results <id> [<place>,...|none]');
+    io.out(resultsHere(io.home ?? dataHome(), `job:${id}`, places));
+    return 0;
+  }
   if (sub === 'notices') {
     const dir = stateDir(root, io.home);
     const all = readNotices(dir);

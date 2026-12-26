@@ -11,6 +11,11 @@ import { recentNotices } from '../core/schedule/notify.ts';
 import { overview } from '../core/schedule/overview.ts';
 import { stateDir } from '../core/schedule/run.ts';
 import { CHECKS } from '../core/schedule/schedule.ts';
+import { AgentOpsStore } from '../core/agentops/store.ts';
+import { placesOf, setPlaces } from '../core/company/preferences.ts';
+import { dataHome } from '../core/paths.ts';
+import { join } from 'node:path';
+import { modelsOf } from './mine-page.ts';
 import type { WebAction } from './server.ts';
 
 const MODES: Record<string, string> = { report: 'Report only', propose: 'Open a draft pull request', branch: 'Push a branch' };
@@ -27,10 +32,11 @@ export function jobsPageApi(o: { root: string; home?: string; /** Replaced in te
     if (code !== 0) throw new Error(out.join('\n') || 'it could not be done');
     return { said, ...(lines.length ? { lines } : {}) };
   };
+  const accounts = (): { id: string; provider: string; label: string }[] => new AgentOpsStore(join(home ?? dataHome(), 'agentops')).accounts().filter((a) => a.enabled && a.provider !== 'other').map((a) => ({ id: a.id, provider: a.provider, label: a.label }));
   return {
     endpoints: {
       schedule: async () => {
-        const choices = { checks: Object.entries(CHECKS).map(([name, c]) => ({ value: name, label: c.what })), modes: Object.entries(MODES).map(([value, label]) => ({ value, label })) };
+        const choices = { checks: Object.entries(CHECKS).map(([name, c]) => ({ value: name, label: c.what })), modes: Object.entries(MODES).map(([value, label]) => ({ value, label })), accounts: accounts(), models: modelsOf(new AgentOpsStore(join(home ?? dataHome(), 'agentops'))) };
         let repo: string;
         try { repo = repoRoot(root); } catch { return { repository: false, ticking: false, jobs: [], runs: [], notices: [], ...choices }; }
         const v = overview(repo, home, Date.now());
@@ -40,10 +46,15 @@ export function jobsPageApi(o: { root: string; home?: string; /** Replaced in te
     actions: {
       'schedule-add': { run: (b) => {
         const args = ['add', id(b.id), '--at', word(b.at, 'when it runs')], kind = word(b.kind, 'what it does');
-        if (kind === 'agent') args.push('--agent', 'any', '--prompt', word(b.prompt, 'what the agent does'), '--mode', Object.hasOwn(MODES, String(b.mode)) ? String(b.mode) : 'report', '--budget', /^\d+(\.\d+)?$/.test(String(b.budget ?? '').trim()) ? String(b.budget).trim() : '2');
+        const account = kind === 'agent' && typeof b.account === 'string' && b.account ? accounts().find((a) => a.id === b.account) : undefined;
+        if (kind === 'agent' && b.account && !account) throw new Error('that account is not connected here');
+        const model = typeof b.model === 'string' ? b.model.trim() : '';
+        if (model && !/^[\w][\w.:/@[\]-]{0,99}$/.test(model)) throw new Error(`'${model}' is not a model name`);
+        if (kind === 'agent') args.push('--agent', account?.provider ?? 'any', ...(account ? ['--account', account.id] : []), ...(model ? ['--model', model] : []), '--prompt', word(b.prompt, 'what the agent does'), '--mode', Object.hasOwn(MODES, String(b.mode)) ? String(b.mode) : 'report', '--budget', /^\d+(\.\d+)?$/.test(String(b.budget ?? '').trim()) ? String(b.budget).trim() : '2');
         else if (kind === 'pulls') args.push('--pulls');
         else args.push('--check', word(b.check, 'the check'));
-        return run(args);
+        const to = b.results === true && kind === 'agent' ? placesOf(b) : undefined, name = id(b.id);
+        return run(args).then((r) => { if (to) setPlaces(home ?? dataHome(), undefined, `job:${name}`, to); return r; });
       } },
       'schedule-pause': { run: (b) => run(['pause', id(b.id)]) },
       'schedule-resume': { run: (b) => run(['resume', id(b.id)]) },

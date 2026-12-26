@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { discover, list, select, selected } from '../core/devices.ts';
 import { readCases } from '../core/qa/cases.ts';
 import { liveFile } from '../core/qa/cast.ts';
+import { FrameTail, liveVideo } from '../core/qa/stream.ts';
 import { TARGETS, type Target } from '../core/qa/cases.ts';
 import { draftCases } from '../core/qa/draft.ts';
 import { acceptDraft, dropDraft, readDrafts } from '../core/qa/plan.ts';
@@ -29,11 +30,11 @@ import { RoleStore } from '../core/roles/store.ts';
 import { readSchedule, writeSchedule } from '../core/schedule/file.ts';
 import { validate, type Job } from '../core/schedule/schedule.ts';
 import { typeOf } from '../core/social/media.ts';
-import type { Screen, WebAction } from './server.ts';
+import type { Screen, Tape, WebAction } from './server.ts';
 
 const TYPES: Record<string, string> = { yml: 'text/plain; charset=utf-8', txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8', json: 'application/json' };
 
-export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.ProcessEnv; /** Replaced in tests. */ ask?: Ask; api?: GitHubApi; gh?: Gh; open?: (cmd: string, args: string[]) => void }): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: Record<string, (name: string) => { file: string; type: string } | undefined>; screens: Record<string, (q: URLSearchParams) => Screen> } {
+export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.ProcessEnv; /** Replaced in tests. */ ask?: Ask; api?: GitHubApi; gh?: Gh; open?: (cmd: string, args: string[]) => void }): { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; files: Record<string, (name: string) => { file: string; type: string } | undefined>; screens: Record<string, (q: URLSearchParams) => Screen>; tapes: Record<string, (q: URLSearchParams) => Tape> } {
   const { root, home } = o, runs = new QaRuns(root, home), where = { root, ...(home ? { home } : {}) };
   const text = (v: unknown, name: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${name} is missing`); return v.trim(); };
   const control = (word: 'pause' | 'go' | 'stop', said: string): WebAction => ({ run: async (b) => { runs.control(text(b.id, 'the run'), word); return { said }; } });
@@ -50,6 +51,13 @@ export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.Process
   /** Where they run: an environment the settings name, or this computer's own app. */
   const place = (v: unknown): string | undefined => { const on = typeof v === 'string' ? v.trim() : ''; if (!on || on === 'local') return undefined; inEnvironment(qaSettings(root), on); return on; };
   const line = (r: QaRun): object => ({ id: r.id, what: r.what, startedAt: r.startedAt, endedAt: r.endedAt, state: r.state, trigger: r.trigger, summary: summary(r), cases: r.cases.map((c) => ({ id: c.id, state: c.state })) });
+  /** The case a viewer watches, and whether it is over. */
+  const caseOf = (q: URLSearchParams): { folder: string; caseId: string; over: () => boolean } => {
+    const id = q.get('run') ?? '', caseId = q.get('case') ?? '';
+    const state = (): string | undefined => runs.get(id).cases.find((c) => c.id === caseId)?.state;
+    if (state() === undefined) throw new Error(`${id} has no case ${caseId}`);
+    return { folder: runs.folder(id), caseId, over: () => { try { return !['waiting', 'running'].includes(state()!); } catch { return true; } } };
+  };
   return {
     endpoints: {
       qa: () => {
@@ -145,15 +153,12 @@ export function qaPageApi(o: { root: string; home?: string; env?: NodeJS.Process
     },
     screens: {
       'qa-live': (q) => {
-        const id = q.get('run') ?? '', caseId = q.get('case') ?? '';
-        const state = (): string | undefined => runs.get(id).cases.find((c) => c.id === caseId)?.state;
-        if (state() === undefined) throw new Error(`${id} has no case ${caseId}`);
-        const file = liveFile(runs.folder(id), caseId);
-        return {
-          next: (after) => { try { const at = statSync(file).mtimeMs; return at > after ? { at, jpeg: readFileSync(file) } : undefined; } catch { return undefined; } },
-          over: () => { try { return !['waiting', 'running'].includes(state()!); } catch { return true; } },
-        };
+        const { folder, caseId, over } = caseOf(q), file = liveFile(folder, caseId);
+        return { over, next: (after) => { try { const at = statSync(file).mtimeMs; return at > after ? { at, jpeg: readFileSync(file) } : undefined; } catch { return undefined; } } };
       },
+    },
+    tapes: {
+      'qa-video': (q) => { const { folder, caseId, over } = caseOf(q), tail = new FrameTail(liveVideo(folder, caseId)); return { over: () => tail.gone || over(), next: () => tail.next() }; },
     },
   };
 }

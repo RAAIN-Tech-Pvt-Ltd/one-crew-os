@@ -34,7 +34,6 @@ const PipelinePage = lazy(() => import('./pages/Pipeline.tsx').then((m) => ({ de
 const onServer = () => import('./pages/OnServer.tsx');
 const HostedProjectsPage = lazy(() => onServer().then((m) => ({ default: m.HostedProjectsPage })));
 const HostedQualityPage = lazy(() => onServer().then((m) => ({ default: m.HostedQualityPage })));
-const HostedAgentsPage = lazy(() => onServer().then((m) => ({ default: m.HostedAgentsPage })));
 const HostedJobsPage = lazy(() => onServer().then((m) => ({ default: m.HostedJobsPage })));
 const HostedAgentRunsPage = lazy(() => onServer().then((m) => ({ default: m.HostedAgentRunsPage })));
 const ServerPage = lazy(() => import('./pages/Server.tsx').then((m) => ({ default: m.ServerPage })));
@@ -50,7 +49,7 @@ import type { WhereBadge } from '../../../core/places.ts';
 export const ROUTES: Record<string, () => ReactNode> = {
   '/inbox': () => <InboxPage />, '/people': () => <PeoplePage />, '/decisions': () => <DecisionsPage />, '/briefings': () => <BriefingsPage />,
   '/roles': () => <RolesPage />, '/runs': () => <RunsPage />, '/posts': () => <PostsPage />, '/qa': () => (onHost ? <GitHubQaPage /> : <QaPage />), '/connections': () => <ConnectionsPage />,
-  '/projects': () => (onHost ? <HostedProjectsPage /> : <ProjectsPage />), '/work': () => <WorkPage />, '/agents': () => (onHost ? <HostedAgentsPage /> : <AgentsPage />), '/models': () => <ModelsPage />,
+  '/projects': () => (onHost ? <HostedProjectsPage /> : <ProjectsPage />), '/work': () => <WorkPage />, '/agents': () => <AgentsPage />, '/models': () => <ModelsPage />,
   '/git': () => <GitPage />, '/pulls': () => (onHost ? <GitHubGitPage /> : <PullsPage />), '/jobs': () => (onHost ? <HostedJobsPage /> : <JobsPage />), '/agent-runs': () => (onHost ? <HostedAgentRunsPage /> : <AgentRunsPage />), '/quality': () => (onHost ? <HostedQualityPage /> : <QualityPage />), '/settings': () => <SettingsPage />, '/setup': () => <SetupPage />, '/server': () => <ServerPage />, '/pipeline': () => (onHost && !new URLSearchParams(location.search).has('computer') ? <GitHubPipelinePage /> : <PipelinePage />),
 };
 
@@ -62,7 +61,7 @@ export function App() {
   const read = () => { session().then((s) => { setView(s.view); setHost(s.host); setWhere(s.where); setState('ready'); }, () => setState('signed-out')); };
   useEffect(read, []);
   // A server has no working copy, so its Git address leads to what GitHub holds.
-  const moved = MOVED[path] ?? (onHost && path === '/git' ? '/pulls' : undefined);
+  const moved = MOVED[path] ?? (onHost ? ({ '/git': '/pulls', '/agents': '/connections' } as Record<string, string>)[path] : undefined);
   useEffect(() => { if (moved) navigate(moved + location.search, true); }, [moved]);
   if (moved) return null;
   if (state === 'signed-out' && onHost) { location.href = '/'; return null; }

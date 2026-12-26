@@ -3,7 +3,7 @@
  * drivers and the phones. The last test uses the real ones on a simulator that runs, and is skipped without them.
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -31,10 +31,14 @@ test('the simulator is started, watched, and gives the right results', { skip: p
   assert.ok(['screenshot', 'screen', 'video', 'log'].every((k) => c.evidence.some((e) => e.kind === k)), c.notes.join('; '));
   for (const [i, want] of ['simctl boot AAAA-1111', 'simctl bootstatus', 'simctl install', 'simctl uninstall', 'simctl launch', 'simctl shutdown'].entries()) assert.ok(s.asked.some((a) => a.includes(want)), `${i} ${want}`);
   assert.equal(s.online, false);
+  assert.ok(s.asked.some((a) => /simctl io AAAA-1111 recordVideo --codec=h264 --force /.test(a)));
+  const video = c.evidence.find((e) => e.kind === 'video')!;
+  assert.deepEqual(readFileSync(runs.folder(run.id, video.file)), readFileSync(new URL('fixtures/qa-phone/screen.mp4', import.meta.url)), 'the simulator\'s own recording');
 
-  const bad = qaPhone('ios', { broken: true, cases: { coupon: PHONE_CASE('ios', 'start: shop://cart\n').replace('  - Sign in with the test user\n', '') } });
+  const bad = qaPhone('ios', { broken: true, recorder: false, cases: { coupon: PHONE_CASE('ios', 'start: shop://cart\n').replace('  - Sign in with the test user\n', '') } });
   const failed = (await runCases(bad.deps(standIn(async (h) => { await h.call('tap', { id: 'coupon' }); await h.call('type', { text: 'SAVE5' }); await h.call('tap', { text: 'Apply' }); await h.call('step_done', { step: 1, worked: true, saw: 'still $20' }); await h.call('judge', { expectation: 1, met: false, saw: '$20' }); }), { env: bad.env, platform: 'darwin' }), 'coupon', bad.cases)).cases[0]!;
   assert.equal(failed.state, 'failed', failed.reason);
+  assert.ok(failed.evidence.some((e) => e.kind === 'video') || /ffmpeg/.test(failed.notes.join()), 'without one the pictures are the video');
   assert.equal(bad.state().online, true, 'a simulator that was on stays on');
 });
 

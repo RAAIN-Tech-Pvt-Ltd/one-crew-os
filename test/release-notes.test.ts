@@ -71,6 +71,12 @@ test('the first release says what the product does, and the ones after it say wh
   assert.match(sectionOf(written, '1.0.0')!, /What it does/);
 });
 
+test('the release page says which files bring their own Node.js and which need one', () => {
+  const body = releaseBody('notes', '0.2.0', 'o/r');
+  assert.match(body, /`onecrewos-cli` downloads and Debian packages each hold the official Node\.js program as a separate file/);
+  assert.match(body, /`onecrew-cli\.tgz`[^.]* holds none and needs Node\.js 24/);
+});
+
 test('a version below 1.0.0 is published as a pre-release', () => {
   assert.equal(stage('0.1.0'), '--prerelease');
   assert.equal(stage('1.0.0'), '--latest');

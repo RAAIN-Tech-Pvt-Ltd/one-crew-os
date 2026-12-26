@@ -87,6 +87,7 @@ replaced by the next command.
 | --- | --- |
 | `chat` | questions about the company, answered from what the asker may read |
 | `company` | people, access, decisions, hours and leave |
+| `results` | where the result of a job or an assistant goes: Inbox, GitHub issue, Google Drive, chat app |
 | `roles` | the roles that watch in the background, and the Inbox |
 | `host` | one web for the whole company, and a computer's connection to it |
 | `hub` | the server a company runs for itself |

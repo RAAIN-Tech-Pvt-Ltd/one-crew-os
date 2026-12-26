@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { platform, smoke } from '../scripts/test/install-smoke.mjs';
 import { INSTALL, installLine, packageCount } from '../src/core/product-packages.ts';
-import { loadShellDeps } from '../src/core/shell/pty.ts';
+import { loadShellDeps, release as closeTerminal } from '../src/core/shell/pty.ts';
 
 const posix = process.platform === 'linux' || process.platform === 'darwin';
 
@@ -103,7 +103,7 @@ test('a copy with no package installed sets up a project and starts status, the 
       const seen = await new Promise<string>((done) => {
         const pty = deps.spawn(process.execPath, [cli, 'deck'], { name: 'xterm-256color', cols: 120, rows: 40, cwd: project, env });
         let text = '';
-        const end = () => { clearTimeout(limit); pty.kill(); done(text); };
+        const end = () => { clearTimeout(limit); closeTerminal(pty, false); done(text); };
         const limit = setTimeout(end, 20_000);
         pty.onData((d) => { text += d; if (text.includes('Projects')) end(); });
         pty.onExit(() => { clearTimeout(limit); done(text); });

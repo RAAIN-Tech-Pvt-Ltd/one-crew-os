@@ -60,12 +60,12 @@ export const dataFiles = () => readdirSync(join(ROOT, 'src'), { recursive: true 
 function compile() {
   rmSync(join(BUILD, 'js'), { recursive: true, force: true });
   run(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(ROOT, 'scripts', 'release', 'tsconfig.release.json')], ROOT);
-  // The engine spawns three of its own files by URL. Node refuses TypeScript under node_modules, so point them at .js.
-  const spawned = ['core/daemon/client.js', 'core/daemon/supervisor.js', 'core/storage/bridge.js'];
+  // The engine spawns four of its own files by URL. Node refuses TypeScript under node_modules, so point them at .js.
+  const spawned = ['core/daemon/client.js', 'core/daemon/supervisor.js', 'core/storage/bridge.js', 'web/hosted-api.js'];
   for (const f of spawned) {
     const p = join(BUILD, 'js', f);
     const before = readFileSync(p, 'utf8');
-    const after = before.replace(/new URL\('(\.\/[\w-]+)\.ts', import\.meta\.url\)/g, "new URL('$1.js', import.meta.url)");
+    const after = before.replace(/new URL\('(\.\.?\/[\w/-]+)\.ts', import\.meta\.url\)/g, "new URL('$1.js', import.meta.url)");
     if (after === before) throw new Error(`expected a spawned .ts URL in ${f}; the engine changed, update build-packages.mjs`);
     writeFileSync(p, after);
   }

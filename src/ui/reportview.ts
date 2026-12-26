@@ -90,6 +90,7 @@ export const SETTINGS_SECTIONS: readonly Section[] = [
   { command: 'config list', short: 'Workspace', title: 'Every workspace setting, set or not; config set <setting> <value> changes one', auto: true, summary: settingsSummary },
   { command: 'account', short: 'Accounts', title: 'Coding agent accounts, local models and Git hosting', auto: true, summary: accountSummary },
   { command: 'company connector list', short: 'Company tools', title: 'The tools your company connected, such as Google Drive and Slack', auto: true },
+  { command: 'chat instructions', short: 'Your instructions', title: 'How the chat and your agents work with you, in your own words', auto: true },
   { command: 'models', short: 'Models', title: 'Which model each kind of work uses', auto: true },
   { command: 'host status', short: 'Server', title: 'The company server: whether one is here, and whether this computer is connected to one', auto: true },
 ];

@@ -13,7 +13,7 @@ import { LedgerStore } from '../ledger/store.ts';
 import { ROLE_TIERS } from '../routing/kinds.ts';
 import { isEnvTemplate } from '../standards/env-files.ts';
 import type { GitHubApi } from './github.ts';
-import type { Pack, RoleSettings, Source } from './pack.ts';
+import { readSettings, type Pack, type RoleSettings, type Source } from './pack.ts';
 import type { Fetched } from './prompt.ts';
 
 const DAY = 864e5;
@@ -105,6 +105,12 @@ export function answerOf(text: string): unknown {
 export interface Answer { text: string; /** What the agent said the run cost; absent when it does not say. */ costUsd?: number }
 export type AskAgent = (pack: Pack, prompt: string) => Promise<Answer>;
 
+/** What the company chose for this role; the role's own size of model where it chose none. */
+function chosenFor(root: string, pack: Pack): { account?: string; model: string; effort?: 'low' | 'medium' | 'high' } {
+  const c = readSettings(root).agents?.[pack.name] ?? {};
+  return { ...(c.account ? { account: c.account } : {}), model: c.model ?? ROLE_TIERS[pack.model], ...(c.effort ? { effort: c.effort } : {}) };
+}
+
 /** The real one: an account chosen as for any task, read-only, on the role's size of model. */
 export function askAgent(root: string, home: string, over: Partial<Deps> = {}): AskAgent {
   return async (pack, prompt) => {
@@ -112,7 +118,7 @@ export function askAgent(root: string, home: string, over: Partial<Deps> = {}): 
     if (!store.accounts().length) throw new Error('no coding agent account is set up for it: onecrew account add');
     const deps: Deps = { store, ledger: new LedgerStore(store.ledgerRoot(), hostname().replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 60) || 'machine'), ...over };
     const r = await runTask(deps, {
-      prompt, cwd: root, title: pack.title, itemId: `role-${pack.name}`, phase: 'review', signals: { kind: 'review' }, model: ROLE_TIERS[pack.model], readOnly: true,
+      prompt, cwd: root, title: pack.title, itemId: `role-${pack.name}`, phase: 'review', signals: { kind: 'review' }, ...chosenFor(root, pack), readOnly: true,
       argsFor: (provider) => (provider === 'other' || provider === 'opencode' ? [] : READ_ONLY_ARGS[provider]),
     });
     if (r.status === 'done') return { text: r.text, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}) };
@@ -122,4 +128,4 @@ export function askAgent(root: string, home: string, over: Partial<Deps> = {}): 
 
 /** On a company server: the same question to an agent with no tools and no folder, so it knows only what was fetched. */
 export const askApartFrom = (root: string, home: string, over: Partial<Deps> = {}): AskAgent => (pack, prompt) =>
-  askWithoutTools(root, home, prompt, { title: pack.title, itemId: `role-${pack.name}`, phase: 'review', signals: { kind: 'review' }, model: ROLE_TIERS[pack.model] }, over);
+  askWithoutTools(root, home, prompt, { title: pack.title, itemId: `role-${pack.name}`, phase: 'review', signals: { kind: 'review' }, ...chosenFor(root, pack) }, over);

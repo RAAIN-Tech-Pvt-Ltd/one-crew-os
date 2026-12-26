@@ -5,10 +5,13 @@
  * renders. Pages are laid out for screens from 360 pixels wide, and every text a role read is shown as text, never as
  * markup.
  */
+import { AgentOpsStore } from '../core/agentops/store.ts';
+import { dataHome } from '../core/paths.ts';
+import { join } from 'node:path';
 import { signInRequired } from '../core/company/signin-rule.ts';
 import type { GitHubApi } from '../core/roles/github.ts';
 import { makeReady, type Answers } from '../core/roles/ready.ts';
-import { answerItem, roleSpend, briefings, connectionRows, inboxEntries, roleRows, roleRuns, setConnection, setRepositories, switchRole, packsAt, type InboxAnswer, type Where } from '../core/roles/service.ts';
+import { answerItem, roleSpend, briefings, connectionRows, customizeRole, inboxEntries, roleRows, roleRuns, setConnection, setRepositories, switchRole, packsAt, type InboxAnswer, type Where } from '../core/roles/service.ts';
 import { readSettings, ROLE_NAME } from '../core/roles/pack.ts';
 import { runNow } from '../core/host/assistants.ts';
 import { inventory } from '../core/company/repos.ts';
@@ -26,7 +29,7 @@ export const PAGES = [
   { path: '/quality', title: 'Quality', lead: 'Whether the checks passed on these files, the standards kit and the repository audit.' },
   { path: '/releases', title: 'Releases', lead: 'The next version and why, each open release and its next step.' },
   { path: '/settings', title: 'Settings', lead: 'The same settings config changes in the terminal.' },
-  { path: '/briefings', title: 'Briefings', lead: 'What the roles reported, newest first.' },
+  { path: '/briefings', title: 'Reports', lead: 'What the assistants and your jobs reported, newest first.' },
   { path: '/roles', title: 'Role assistants', lead: 'Each role assistant, when it runs and whether it is on.' },
   { path: '/connections', title: 'Connections', lead: 'What the roles may read and write here.' },
   { path: '/runs', title: 'Runs', lead: 'Every role run: when, why it started and how it ended.' },
@@ -92,6 +95,10 @@ export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http): { endpoint
         const name = text(b.name, 'name'), pack = packsAt(w).packs.find((p) => p.name === name);
         if (!pack) throw new Error(`no role '${name}'`);
         return { said: [...makeReady(w.root, pack, answersOf(b)), switchRole(w, name, true)].join(' ') };
+      } },
+      'role-custom': { run: (b) => {
+        const t = (k: string): string | undefined => (typeof b[k] === 'string' ? b[k] as string : undefined);
+        return { said: customizeRole(w, text(b.name, 'name'), { instructions: t('instructions'), account: t('account'), model: t('model'), effort: t('effort') }, new AgentOpsStore(join(w.home ?? dataHome(), 'agentops')).accounts()) };
       } },
       'role-repositories': { run: (b) => ({ said: setRepositories(w.root, Array.isArray(b.repositories) ? b.repositories.map(String) : String(b.repositories ?? '').split(/[\s,]+/)) }) },
       scope: { run: (b) => ({ said: `Scope: ${setCurrentScope(w.root, text(b.scope, 'scope'), w.home)}` }) },

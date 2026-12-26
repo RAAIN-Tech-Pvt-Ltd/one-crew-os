@@ -101,6 +101,9 @@ export function alive(pid: number | undefined): boolean {
   try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
+/** The time in the newest run's name made by this process. */
+let madeAt = 0;
+
 export class RunStore {
   readonly dir: string;
   readonly workspace: string;
@@ -115,7 +118,9 @@ export class RunStore {
   private folder(id: string): string { return join(this.dir, id); }
 
   create(o: { session: string; job?: string; provider: string; account: string; model?: string; dir?: string; request: string; pid?: number; rules?: string[]; decided?: KindDecision }): RunRecord {
-    const id = `r-${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
+    // A later run always has a later name, also within one millisecond: `latest` goes by the names.
+    madeAt = Math.max(Date.now(), madeAt + 1);
+    const id = `r-${madeAt.toString(36)}${randomBytes(2).toString('hex')}`;
     const now = Date.now();
     const rec: RunRecord = {
       id, session: o.session, ...(o.job ? { job: o.job } : {}), provider: o.provider, account: o.account, ...(o.model ? { model: o.model } : {}), ...(o.dir ? { dir: o.dir } : {}), request: safe(o.request), ...(o.decided ? { kind: o.decided.kind, kindSource: o.decided.source, kindConfidence: o.decided.confidence } : {}),

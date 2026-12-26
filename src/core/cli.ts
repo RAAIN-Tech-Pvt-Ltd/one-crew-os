@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
-import { Client } from './daemon/client.ts';
+import { Client, shutdownDaemon } from './daemon/client.ts';
 import { lookCommand } from './look.ts';
 import { VERSION } from './daemon/supervisor.ts';
 import { initWorkspace } from './init.ts';
@@ -495,7 +495,7 @@ async function dispatch(args: string[], dir: string | undefined, json: boolean):
         if (after !== 'relaunch') return 0;
         // A fresh start, as the first one: a new background service on the current code, which adopts what is running.
         // The service may be the thing that went away; then there is nothing to shut down.
-        if (!client.closed) await client.call('shutdown', { stopServices: false });
+        if (!client.closed) await shutdownDaemon(client, { stopServices: false });
         client.close();
         const graphics = await graphicsOnce();
         // The old process lets go of the keyboard entirely first: a read left open would take the new one's input.

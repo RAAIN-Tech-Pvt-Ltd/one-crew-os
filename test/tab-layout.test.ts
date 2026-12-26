@@ -42,7 +42,7 @@ test('every place shows its parts beside the open one, and a slow part waits to 
     assert.deepEqual(ran, ['runs']);
     ran.length = 0;
     await type('tab roles');
-    assert.match(screen(), /\[Company\][\s\S]*People[\s\S]*Decisions[\s\S]*\[ Assistants \][\s\S]*Briefings/);
+    assert.match(screen(), /\[Company\][\s\S]*People[\s\S]*Decisions[\s\S]*\[ Assistants \][\s\S]*Reports/);
     assert.deepEqual(ran, ['role list'], 'a part is the product command');
     ran.length = 0;
     await type('tab quality');

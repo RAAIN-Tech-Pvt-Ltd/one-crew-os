@@ -75,13 +75,28 @@ export const Service = ({ icon: Icon, name, about, state, good, children }: { ic
   </li>
 );
 
+const removal = (reload: () => void) => (action: string, body: object = {}) => void perform(() => act(action, { ...body, confirm: true }), reload);
+const gone = (r: unknown) => leave(r as Leave);
+
+/** Slack signs in on its own page, unlike the other chat apps, and stands first in their list. */
+export function SlackRow({ slack, reload }: { slack: Connect['slack']; reload: () => void }) {
+  const remove = removal(reload);
+  return (
+      <Service icon={MessageSquare} name="Slack" good={slack.team !== undefined} state={slack.team ? 'Connected' : 'Not connected'} about={slack.team ? `${slack.team}, connected by ${slack.by}.` : 'Messages to people and channels, and what your channels say, for the assistants.'}>
+        {slack.clientId ? <ConnectButton kind="slack" name="Slack" again={slack.team !== undefined} /> : null}
+        <FormAction action="connect-start" extra={{ kind: 'slack' }} confirm label={slack.clientId ? 'Change' : 'Connect'} size="sm" variant={slack.clientId ? 'ghost' : 'default'} icon={Link2} title="Connect Slack" submit="Go to Slack" onDone={gone} steps={slackSteps(slack.make)}
+          description="Slack wants your company to have an app of its own. It takes a minute, once."
+          fields={[{ name: 'clientId', label: 'Client ID', required: true, value: slack.clientId ?? '', placeholder: '1234567890.1234567890' }, { name: 'clientSecret', label: 'Client secret', kind: 'password', required: !slack.clientId, ...(slack.clientId ? { hint: 'Empty keeps the one it has' } : {}) }]} />
+        {slack.team ? <Button size="sm" variant="ghost" onClick={() => remove('connect-remove', { kind: 'slack' })}>Disconnect<span className="sr-only"> Slack</span></Button> : null}
+      </Service>
+  );
+}
+
 export function CompanyConnections({ c, drive, person, reload }: { c: Connect; drive: Drive; person: boolean; reload: () => void }) {
-  const remove = (action: string, body: object = {}) => void perform(() => act(action, { ...body, confirm: true }), reload);
-  const gone = (r: unknown) => leave(r as Leave);
-  const { github, google, slack } = c;
+  const remove = removal(reload), { github, google } = c;
   return (
     <Card>
-      <CardHeader><CardTitle>Company connections</CardTitle><CardDescription>Press Connect, allow it on the other page, and you come back here. Each is connected once, for everyone.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Work tools</CardTitle><CardDescription>Press Connect, allow it on the other page, and you come back here. Each is connected once, for everyone.</CardDescription></CardHeader>
       <CardContent className="grid gap-3 pt-3">
         <ul className="divide-y rounded-lg border">
           <Service icon={FolderGit2} name="GitHub" good={github ? github.installed && !github.problem : person} state={github ? (github.problem ? 'Needs you' : github.installed ? 'Connected' : 'Not installed yet') : person ? 'A person\'s account' : 'Not connected'}
@@ -106,13 +121,6 @@ export function CompanyConnections({ c, drive, person, reload }: { c: Connect; d
               : <FormAction action="server-drive" confirm label="Use a key file" size="sm" variant="ghost" icon={HardDrive} title="Connect Google Drive with a key file" submit="Connect" onDone={reload} steps={KEY_STEPS}
                 description="For a company that wants a service account instead of a person's sign-in. The key is kept in this server's closed data folder, never in a repository."
                 fields={[{ name: 'key', label: 'Everything in the key file', kind: 'area', required: true, placeholder: '{ "type": "service_account", ... }' }, { name: 'folder', label: 'The folder\'s address', required: true, placeholder: 'https://drive.google.com/drive/folders/...' }]} />}
-          </Service>
-          <Service icon={MessageSquare} name="Slack" good={slack.team !== undefined} state={slack.team ? 'Connected' : 'Not connected'} about={slack.team ? `${slack.team}, connected by ${slack.by}.` : 'Messages to people and channels, and what your channels say, for the assistants.'}>
-            {slack.clientId ? <ConnectButton kind="slack" name="Slack" again={slack.team !== undefined} /> : null}
-            <FormAction action="connect-start" extra={{ kind: 'slack' }} confirm label={slack.clientId ? 'Change' : 'Connect'} size="sm" variant={slack.clientId ? 'ghost' : 'default'} icon={Link2} title="Connect Slack" submit="Go to Slack" onDone={gone} steps={slackSteps(slack.make)}
-              description="Slack wants your company to have an app of its own. It takes a minute, once."
-              fields={[{ name: 'clientId', label: 'Client ID', required: true, value: slack.clientId ?? '', placeholder: '1234567890.1234567890' }, { name: 'clientSecret', label: 'Client secret', kind: 'password', required: !slack.clientId, ...(slack.clientId ? { hint: 'Empty keeps the one it has' } : {}) }]} />
-            {slack.team ? <Button size="sm" variant="ghost" onClick={() => remove('connect-remove', { kind: 'slack' })}>Disconnect<span className="sr-only"> Slack</span></Button> : null}
           </Service>
         </ul>
         <Notice tone="info">OneCrew OS does not change who may open a folder in Google Drive. Everyone the top folder is shared with can open them all, HR, Finance and Legal too, so share it with the company owners only until you have limited those in Google Drive.</Notice>

@@ -10,18 +10,20 @@ follows the menu from top to bottom.
 | Page | Company owner, System administrator | Auditor | Everyone else |
 | --- | --- | --- | --- |
 | Inbox, People, Decisions | everything | reads everything | what is theirs, and a directory of colleagues |
-| Briefings, Assistants, Spending, Connections | reads and changes | reads | not shown |
+| Assistants, Spending | reads and changes | reads | not shown |
+| Reports | assistants' reports, and those of their own jobs | the same | those of their own jobs |
+| Connections | their own, and the company's | their own | their own |
 | Tasks | yes | yes | if their teams have the company repository |
 | Pull requests, Tests, Releases | every repository | reads their teams' repositories | their teams' repositories |
-| Projects, Checks, Agents, Scheduled jobs, Runs | their own | their own | their own |
+| Projects, Checks, Scheduled jobs, Runs | their own | their own | their own |
 | Settings | reads and changes | reads | reads |
 | Models | yes | no | no |
-| Company server | everything | their own part | their own part |
+| Server | everything | what is connected | what is connected |
 | Setup | yes | no | no |
 
 A page with a small laptop beside it opens on your own computer: see [the last part](#what-stays-on-your-computer).
 
-A long list has a search, a choice to narrow it, and pages.
+A page with several parts has tabs, and the address names the open one, so you can send a link to it. A long list has a search, a choice to narrow it, and pages.
 
 ## Inbox
 
@@ -52,43 +54,71 @@ Press **Decided** for the record. You cannot approve your own proposal, except a
 
 ## Assistants
 
-An assistant reads one part of the company at its set times and reports. Those on the server start no coding agent, so they
-cost nothing to run.
+An assistant reads one part of the company at its set times and reports. Most start no coding agent, so they cost
+nothing to run.
 
 1. If the card says it needs something, press **Set up**. A form asks only for what is missing: the repositories to read, the
    objectives, or the month's budget. It connects what the assistant reads and switches it on.
 2. Otherwise turn the switch on. The card shows when it runs next, in your own time zone.
 3. Press **Run now** to see its first report at once.
-4. Read what it found in the **Inbox**, and reports in **Briefings**.
+4. Read what it found in the **Inbox**, and reports in **Reports**.
 
 Good ones to start with, because they need no connection: **Chief of staff**, daily, and **CEO**, weekly. The CEO assistant
 sums up what the others found, so switch on some others too.
 
-Architect, developer, QA and team lead work through a coding agent. They run here once an agent is signed in under
-**Chat agent** on [Company server](#company-server); the card has a button that takes you there. On the server the agent has
-no tools: it gets the evidence onecrew read from GitHub and answers with findings.
+Architect, developer, QA and team lead work through a coding agent. They run here once the
+company has an AI account: press **Connect one** on the card. On the server the agent gets the evidence onecrew read from GitHub
+and answers with findings; it cannot open the server's files.
 
-## Briefings
+Each card has up to three more buttons:
 
-Each report an assistant sent, newest first. Empty until a reporting assistant has run.
+| Button | What it sets | For whom |
+| --- | --- | --- |
+| **Customize** | what your company asks of it, and the account, model and thinking it works with | everyone; an owner or administrator changes it |
+| **For me** | how it works with you when you ask it in the chat | only you |
+| **Results** | where a copy of what it finds goes: a GitHub issue, Google Drive or your chat app | only you |
+
+Instructions add to what the assistant does. They never let it read or write more.
+
+## Reports
+
+What your assistants and your own jobs wrote, newest first. Nothing here waits for an answer: that is the Inbox. The tab **From
+assistants** is for those who run the company and auditors; **Your jobs** is only yours. On each report:
+
+| Button | What it does |
+| --- | --- |
+| **Mark as read** | takes the **New** mark off |
+| **Ask about it** | opens the chat with the report, put to the assistant that wrote it |
+| **Make an issue** | opens a GitHub issue in a repository you may write to |
+| **Send** | sends it to Google Drive or to you in a chat app, when those are connected |
 
 ## Spending
 
-Every run this month: what started it, whether it finished, what it found and what it cost against its budget. Open it when an
-assistant is quiet: a failed run shows its reason here.
+Three tabs: **Runs** is every run this month, what started it, whether it finished and what it cost; **Budgets** is what each
+assistant may still spend; **Team work** is what coding agents did for the company. Open it when an assistant is quiet: a failed
+run shows its reason here.
 
 ## Connections
 
-Two tabs. **Services** is everything the company is signed in to, each connected once by an owner or administrator:
+The one place where accounts are connected. It has three tabs, and each of them has parts.
 
-| Service | Guide |
+**Yours**, for everyone:
+
+| Part | What is there |
 | --- | --- |
-| GitHub | [Set up GitHub for your company](github-app.md) |
-| Google Drive | [Connect Google Drive](google-drive.md) |
-| Slack | [Connect Slack](connect-slack.md) |
-| Teams, Discord, WhatsApp, Telegram | [Messages to colleagues](messages.md#connect-a-service) |
-| Claude Code, which answers the chat | press **Sign in** beside it |
-| LinkedIn, X and other social accounts | [Company posts](social-posts.md) |
+| GitHub and AI accounts | your own sign-ins on this server, for your [jobs](#run-a-job-on-the-server): GitHub, Claude Code and Codex |
+| Chat apps | **Link me**, so messages reach you: [Link yourself](messages.md#link-yourself) |
+| Your instructions | how the chat answers you, and how the agents of your jobs work. Only yours |
+
+**Company**, for owners and administrators:
+
+| Part | Guide |
+| --- | --- |
+| GitHub and Google Drive | [Set up GitHub for your company](github-app.md), [Connect Google Drive](google-drive.md) |
+| Chat apps | [Slack](connect-slack.md), and [Teams, Discord, WhatsApp and Telegram](messages.md#connect-a-service) |
+| People in chat apps | who each person is there, if they did not link themselves |
+| AI accounts | Claude Code and Codex for the company: [below](#the-companys-ai-accounts) |
+| Social accounts | [Company posts](social-posts.md) |
 
 **For assistants** is what the assistants may read and write. Nothing is read until you turn it on.
 
@@ -105,7 +135,18 @@ Two tabs. **Services** is everything the company is signed in to, each connected
 
 All of these use the server's GitHub sign-in. The list is empty? A company owner presses **Sync with GitHub** on **People** first.
 Those marked **Not built yet** do nothing for now. Google Drive for company folders is on
-the **Services** tab.
+the **Company** tab.
+
+### The company's AI accounts
+
+They answer everyone's chat and work for the assistants.
+
+1. Beside **Claude Code** or **Codex** press **Sign in** and follow its steps. You can add more than one of each.
+2. Under **What answers the chat**, press **Account, model and thinking** and choose.
+3. An assistant can use another one: **Customize** on its card.
+
+Codex needs a server on Linux that is started as root, because it runs under an account of its own that can open nothing else
+there. Gemini and other agents work on your own computer and are not offered on the server.
 
 ## Tasks
 
@@ -125,9 +166,10 @@ Choose the repository at the top right. You see its open pull requests and issue
 
 An issue made here is written by the server's GitHub account, and its text names you.
 
-## QA
+## Tests
 
-The latest runs of the repository's checks on GitHub Actions.
+Three tabs: **Pull requests** with how each was tested, **Environments** with the same for each place your app runs, and
+**Workflow runs**, the newest checks on GitHub Actions.
 
 - **A run failed?** Press its name to read why on GitHub, then **Run failed jobs again** if it was a passing problem.
 - **Start one yourself:** press **Run a workflow**, choose the workflow and the branch, and press **Run it**. GitHub accepts this only
@@ -139,14 +181,28 @@ Test cases on your own browsers and phones run from a computer: [QA runs](qa-run
 
 ## Releases
 
-What each environment runs, what was released, and publishing the next one. The checks are on [QA](#qa).
+The tab **Environments** is each place your app runs, from dev to production; **Releases** is what was published. The checks are on
+[Tests](#tests).
 
-- **No environments?** GitHub lists one after a workflow job names it, with `environment: production` for example.
+### Environments
+
+1. Press **Add an environment**: its name, its address, which cases are tested there and, if GitHub should deploy it, the deploy
+   command. It opens a pull request, because this is kept in the repository.
+2. Merge the pull request, and add the secrets it names to the repository.
+3. Press **Deploy**, choose the branch or tag, and leave **Test it when it is there** on. An environment that needs a person's go
+   asks why it is ready, and keeps your answer on the commit.
+4. Press **Test** at any time, with the cases you choose.
+
+The result stands beside the environment, and on GitHub on the commit that is deployed there. If Vercel, Netlify or your own
+workflow deploys the app, leave the deploy command empty: the tests start when GitHub is told of the deployment. For production
+choose a tag under **Only tests tagged**, for cases that are safe where real people are.
+
+- **An environment without tests?** It came from a workflow. Press **Set up tests** on it.
 - **Waiting for approval:** the reviewers you set on GitHub approve it there.
 - **Your computer is connected?** A button with its name opens the tests and release steps of that computer:
   [Connect your computer](connect-your-computer.md).
 
-To publish:
+### Publish a release
 
 1. Choose the repository and press **Publish a release**.
 2. Type the version, such as `v1.2.0`. The last one is shown under the field.
@@ -167,9 +223,9 @@ whether the newest commit passed. Starting a project on your own machine is done
 Choose a repository. You see the newest run of each workflow on its main branch, security alerts, whether the branch is
 protected, and the files a healthy repository has. GitHub shows the alerts only if the server's sign-in may read them.
 
-## Agents, Scheduled jobs and Runs
+## Scheduled jobs and Runs
 
-Your own coding agents on this server, what they do at set times, and what they did. An owner allows each person first:
+What your own coding agents do on this server at set times, and what they did. An owner allows each person first:
 [Run a job on the server](#run-a-job-on-the-server). An owner also sees when each assistant runs next.
 
 ## Settings
@@ -191,23 +247,24 @@ The rules of the company, for everyone and every computer. An owner or administr
 The same list is on the Settings page of each computer, and in a terminal as `onecrew company settings`. A setting that is
 only yours, such as the theme or what starts by itself, stays on your computer and is changed there.
 
-## Company server
+## Server
 
-| Box | What it is for | Guide |
+| Tab | What it is for | Guide |
 | --- | --- | --- |
-| Chat agent | the Claude Code sign-in that answers everyone's questions | [Run a company server](company-server.md) |
-| Company connections, also on the **Connections** page | GitHub, Google Drive and Slack for everyone, one button each. [Teams, Discord, WhatsApp and Telegram](messages.md) are on the Connections page | [GitHub](github-app.md), [Google Drive](google-drive.md), [Slack](connect-slack.md) |
-| Company repository and copies | where records are saved, and what the chat may read | [Run a company server](company-server.md) |
-| Who may run their own jobs here | lets a person run jobs under an account of their own | below |
+| Overview | what the server is connected to, and the command that connects your computer. Connecting is done on [Connections](#connections) | [Connect your computer](connect-your-computer.md) |
+| Records and copies | where records are saved, and what the chat may read | [Run a company server](company-server.md) |
+| People's jobs | lets a person run jobs under an account of their own | below |
 
 ### Run a job on the server
 
 A job is a task your own coding agent does at set times, such as fixing failing tests each night, while your computer is off.
 
 1. An owner presses **Allow a person** and chooses you.
-2. Open **Agents** and sign in to **GitHub** and to one agent. Both are yours, and the agent's use is billed to you.
+2. Open **Connections**, **Yours**, and sign in to **GitHub** and to Claude Code or Codex. Both are yours, and the agent's use is billed to you.
 3. Open **Scheduled jobs** and press **Add a job**. Give it a name, what to do, the repository, when, and the most it may spend on one run.
-4. Choose what it leaves: a draft pull request, or only a report.
+   Choose the account and the model.
+4. Choose what it leaves: a draft pull request, or only a report. Then choose where the result goes: your Inbox, a GitHub issue,
+   Google Drive or a chat app. **Results** beside the job changes it later.
 5. Press **Run now** to try it, and open **Runs** to read the result.
 
 Times are in the server's time zone. This needs a Linux server.
@@ -222,8 +279,12 @@ loses nothing. It is also where you choose the repositories that hold company kn
 ## The chat
 
 Press the speech bubble at the top right and ask, for example, "Who is responsible for each product?". It answers from the
-company's records and the repositories added on **Company server**, and only from those your teams have. Drag its edge to resize
-it, or make it fill the page. If the server has no chat agent, your own computer answers while onecrew runs on it.
+company's records, its repositories and its [Google Drive](google-drive.md#what-the-chat-reads-in-your-drive), and only from what
+your teams, your role and the Drive's sharing let you read. Drag its edge to resize
+it, or make it fill the page. If the server has no AI account, your own computer answers while onecrew runs on it.
+
+It knows your position, authority, teams and repositories. **Your instructions** at the top sets how it answers you, and **Ask**
+puts the question to one of your assistants. Whoever answers, the sources stay those you may read.
 
 ## The terminal
 
@@ -253,6 +314,6 @@ Live coding sessions, files and running projects are on your computer. [Connect 
 | --- | --- |
 | "No repository is open to you yet" | a company owner presses **Sync with GitHub** on **People**; you must be in a GitHub team that has repositories |
 | "not one your teams have" | ask for the repository's team on GitHub, then an owner syncs again |
-| GitHub refused, with 401 or 403 | an owner opens **Company server** and presses **Sign in again** for GitHub |
+| GitHub refused, with 401 or 403 | an owner opens **Connections**, **Company**, and presses **Sign in again** or **Check again** for GitHub |
 | an assistant stays quiet | **Spending** says why; check its connections and repositories |
 | a page is missing | your authority does not include it: see the first table |

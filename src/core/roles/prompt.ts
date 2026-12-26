@@ -39,13 +39,16 @@ export function quoteNote(n: NoteIn): string {
 }
 
 /** The whole prompt for one run of a pack: its instructions, the rules, then each fetched text as quoted evidence. */
-export function buildPrompt(pack: Pack, fetched: readonly Fetched[], notes: readonly NoteIn[] = [], moved: readonly Pick<Item, 'id' | 'role' | 'reason'>[] = [], limits: Limits = DEFAULT_LIMITS): string {
+export function buildPrompt(pack: Pack, fetched: readonly Fetched[], notes: readonly NoteIn[] = [], moved: readonly Pick<Item, 'id' | 'role' | 'reason'>[] = [], limits: Limits = DEFAULT_LIMITS, company: { about?: readonly string[]; instructions?: string } = {}): string {
   const can = pack.outputs.filter((o) => o !== 'inbox' && pack.autonomy[o] === 'propose');
   const back = notes.filter((n) => n.from === 'person');
   const others = notes.filter((n) => n.from !== 'person');
   return [
     `You are the ${/ assistant$/i.test(pack.title) ? pack.title : `${pack.title} role assistant`}. ${pack.description}`,
     pack.instructions,
+    ...(company.about?.length ? [`Who you work for:\n${company.about.join('\n')}`] : []),
+    // Before the rules, so the company's words never loosen them.
+    ...(company.instructions?.trim() ? [`What the company asks of you:\n${company.instructions.trim()}`] : []),
     rules(limits),
     pack.reportsTo.length ? `You report to: ${pack.reportsTo.join(', ')}.` : 'You report to a person: what you send reaches them.',
     can.length ? `You may propose: ${can.join(', ')}.` : 'You may not propose actions; report findings only.',

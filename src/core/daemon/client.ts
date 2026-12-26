@@ -3,6 +3,7 @@ import { connect } from 'node:net';
 import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { workspacePaths } from '../paths.ts';
+import { waitGone } from '../proc.ts';
 import type { WorkspacePaths } from '../paths.ts';
 import { PROTOCOL_VERSION, createLineParser, encode, isEvent } from '../protocol.ts';
 import type { DaemonEvent, Message, Response } from '../protocol.ts';
@@ -134,6 +135,17 @@ export class Client {
   close(): void {
     this.socket.destroy();
   }
+}
+
+/**
+ * Ends the background service and waits until its process has gone: until then it holds its files, folder and address, so
+ * whatever follows a stop (an uninstall, a new version, a script) would find them in use.
+ */
+export async function shutdownDaemon<T = unknown>(client: Pick<Client, 'call'> & { daemonPid?: number }, params: { stopServices: boolean; endSession?: boolean; keepWeb?: boolean }): Promise<T> {
+  const pid = client.daemonPid;
+  const said = await client.call<T>('shutdown', params);
+  if (pid && !(await waitGone(pid, 10_000))) throw new DaemonError(`the background service (pid ${pid}) was asked to stop and is still running`);
+  return said;
 }
 
 /** Reads daemon.json without connecting: is a daemon recorded, and is its process alive? */

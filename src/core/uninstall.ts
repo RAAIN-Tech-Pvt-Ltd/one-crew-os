@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AgentOpsStore } from './agentops/store.ts';
-import { Client } from './daemon/client.ts';
+import { Client, shutdownDaemon } from './daemon/client.ts';
 import { dataHome, workspaceId, workspacePaths } from './paths.ts';
 import { applyUninstall, installed, planInstall } from './schedule/install.ts';
 import { stateDir } from './schedule/run.ts';
@@ -48,7 +48,7 @@ export async function uninstallParts(w: Where): Promise<Part[]> {
     running.close();
     parts.push({ id: 'services', title: 'Running projects and web screen', does: 'stopped', run: async () => {
       const client = await Client.open(w.workspace, { autostart: false });
-      try { await client.call('shutdown', { stopServices: true, endSession: true }); } finally { client.close(); }
+      try { await shutdownDaemon(client, { stopServices: true, endSession: true }); } finally { client.close(); }
     } });
   }
 

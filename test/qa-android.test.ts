@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Cdp, findBrowser, launch } from '../src/core/browser.ts';
 import { discover, select, type Runner } from '../src/core/devices.ts';
 import { liveFile } from '../src/core/qa/cast.ts';
 import { commandsOf, flow, flowLines, linkIn } from '../src/core/qa/mobile.ts';
@@ -14,6 +15,9 @@ import { missingForPhone } from '../src/core/qa/phone.ts';
 import { qaCommand } from '../src/core/qa/cli.ts';
 import { runCases } from '../src/core/qa/run.ts';
 import { QaRuns } from '../src/core/qa/runs.ts';
+import { qaPageApi } from '../src/web/qa-page.ts';
+import { WebHost } from '../src/web/server.ts';
+import { reader, type Frame } from '../src/web/app/src/lib/frames.ts';
 import { PHONE_CASE, qaPhone, signInOnPhone } from './fixtures/qa-phone/index.ts';
 import { qaWorkspace, standIn } from './fixtures/qa.ts';
 
@@ -43,6 +47,59 @@ test('a case passes on the emulator with its evidence, and fails on a broken bui
   const failed = (await runCases(bad.deps(standIn(signInOnPhone), { env: bad.env }), 'coupon', bad.cases)).cases[0]!;
   assert.equal(failed.state, 'failed');
   assert.match(failed.reason!, /Total: \$15/);
+});
+
+test('its own recording is watched as it comes and is the video of the run; without one the pictures are', { skip: posix }, async () => {
+  const p = qaPhone('android', { cases: { coupon: PHONE_CASE('android') } }), runs = new QaRuns(p.root, p.home), read = reader();
+  const page = qaPageApi({ root: p.root, home: p.home }), host = new WebHost({ endpoints: page.endpoints, actions: page.actions, files: page.files, screens: page.screens, tapes: page.tapes });
+  const started = await host.start(), base = `http://127.0.0.1:${started.port}`;
+  const login = await fetch(`${base}/login?token=${started.url!.split('token=')[1]}`, { redirect: 'manual' }), cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  await login.arrayBuffer();
+  const got: Frame[] = [];
+  let watched: Promise<void> | undefined;
+  const run = await runCases(p.deps(standIn(async (h) => {
+    const url = `${base}/api/qa-video?run=${runs.list()[0]!.id}&case=coupon`;
+    assert.equal((await fetch(url)).status, 401, 'only a signed-in viewer');
+    watched = (async () => { for await (const b of (await fetch(url, { headers: { cookie } })).body!) got.push(...read(b as Uint8Array)); })();
+    for (let i = 0; i < 100 && got.length < 20; i++) await new Promise((r) => setTimeout(r, 50));
+    await signInOnPhone(h);
+  }), { env: p.env }), 'coupon', p.cases);
+  await watched;
+  await host.stop();
+  const c = run.cases[0]!, video = c.evidence.find((e) => e.kind === 'video')!;
+  assert.equal(c.state, 'passed', c.reason);
+  assert.ok(got.length >= 20 && got[0]!.key, `${got.length} pictures came while it ran`);
+  assert.match(readFileSync(runs.folder(run.id, video.file)).toString('latin1'), /ftypisom[^]*avcC[^]*co64/, 'the recording itself, not a film of pictures');
+  assert.ok(p.state().asked.some((a) => /exec-out echo \$\$; exec screenrecord --output-format=h264/.test(a)) && p.state().asked.some((a) => /shell kill -2 \d+$/.test(a)), 'exactly this recorder is ended');
+
+  const old = qaPhone('android', { recorder: false, cases: { coupon: PHONE_CASE('android') } });
+  const plain = (await runCases(old.deps(standIn(signInOnPhone), { env: old.env }), 'coupon', old.cases)).cases[0]!;
+  assert.ok(plain.evidence.some((e) => e.kind === 'video') || /ffmpeg/.test(plain.notes.join()), plain.notes.join('; '));
+});
+
+const chrome = findBrowser(), built = existsSync(new URL('../build/web-app/index.html', import.meta.url));
+test('the run page plays the recording in a real browser', { skip: posix || (!chrome ? 'no Chrome, Chromium or Edge here' : built ? false : 'the web app is not built (npm run web:build)') }, async () => {
+  const p = qaPhone('android', { cases: { coupon: PHONE_CASE('android') } }), runs = new QaRuns(p.root, p.home), page = qaPageApi({ root: p.root, home: p.home });
+  const host = new WebHost({ app: true, endpoints: page.endpoints, actions: page.actions, files: page.files, screens: page.screens, tapes: page.tapes }), started = await host.start();
+  const browser = await launch(chrome!), cdp = await Cdp.open(browser.ws, false);
+  const { targetId } = await cdp.send('Target.createTarget', { url: started.url! }) as { targetId: string }, { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true }) as { sessionId: string };
+  const ask = async <T,>(expression: string): Promise<T> => ((await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId)) as { result: { value: T } }).result.value;
+  // The size of the picture that shows, and how many colors it has: a canvas nothing was drawn on has one.
+  const LOOK = `(() => { const c = document.querySelector('canvas[role=img]:not([hidden])'); if (!c) return null; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, n = new Set(); for (let i = 0; i < d.length; i += 4) n.add(d[i] >> 5 << 6 | d[i + 1] >> 5 << 3 | d[i + 2] >> 5); return { width: c.width, height: c.height, colors: n.size, name: c.getAttribute('aria-label'), pictures: document.querySelectorAll('img[src*=qa-live]').length }; })()`;
+  let seen: { width: number; height: number; colors: number; name: string; pictures: number } | null = null;
+  try {
+    const run = await runCases(p.deps(standIn(async (h) => {
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${started.port}/app/qa?view=runs&run=${runs.list()[0]!.id}` }, sessionId);
+      for (let i = 0; i < 200 && !seen; i++) { seen = await ask(LOOK); await new Promise((r) => setTimeout(r, 50)); }
+      await signInOnPhone(h);
+    }), { env: p.env }), 'coupon', p.cases);
+    assert.equal(run.cases[0]!.state, 'passed', run.cases[0]!.reason);
+    assert.deepEqual({ ...seen!, colors: seen!.colors > 5 }, { width: 90, height: 200, colors: true, name: 'The screen of Signing in and using a coupon lowers the total, live', pictures: 0 }, 'the video took the place of the pictures');
+    // The kept video plays in the same page once the run is over.
+    let plays = 0;
+    for (let i = 0; i < 100 && !plays; i++) { plays = await ask<number>(`document.querySelector('video')?.videoWidth ?? 0`); await new Promise((r) => setTimeout(r, 100)); }
+    assert.equal(plays, 90);
+  } finally { cdp.close(); await browser.close(); await host.stop(); }
 });
 
 test('the chosen emulator is started, used by one run at a time, and stopped again', { skip: posix }, async () => {

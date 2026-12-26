@@ -192,7 +192,7 @@ export function Shell({ children, terminal, host, where, view }: { view?: Compan
               {page ? <>{parts.length > 1 ? <><span className="text-muted-foreground max-sm:hidden">{page.group}</span><span className="text-muted-foreground max-sm:hidden">/</span></> : null}<span className="truncate font-medium">{page.title}</span></> : <span className="font-medium">Not found</span>}
             </nav>
             {where ? <Tooltip label={where.about}><Badge variant={WHERE[where.kind]} tabIndex={0} className="min-w-0 shrink" aria-label={`${where.label}. ${where.about}`}><span className="truncate max-md:hidden">{where.label}</span><span className="md:hidden">{where.short}</span></Badge></Tooltip> : null}
-            {newer.data?.update ? <Link to="/settings" className="shrink-0"><Badge variant="warning">Update {newer.data.update}</Badge></Link> : null}
+            {newer.data?.update ? <Link to="/settings?tab=version" className="shrink-0"><Badge variant="warning">Update {newer.data.update}</Badge></Link> : null}
             <button onClick={() => setPalette(true)} className="ml-auto flex h-9 w-full max-w-xs items-center gap-2 rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted max-sm:w-9 max-sm:px-2.5" aria-label="Search everything">
               <Search className="size-4 shrink-0" aria-hidden /><span className="max-sm:hidden">Search…</span><kbd className="ml-auto rounded border bg-card px-1.5 font-mono text-[11px] max-sm:hidden">Ctrl K</kbd>
             </button>
@@ -208,7 +208,7 @@ export function Shell({ children, terminal, host, where, view }: { view?: Compan
             <main id="content" tabIndex={-1} className={cn('relative min-h-0 min-w-0 flex-1 overflow-y-auto outline-none', panel && full && 'hidden')}>
               {/* Pages lay out by the space they have, which an open panel takes from. */}<div className="@container mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 sm:py-8"><PanelContext.Provider value={{ panel, open: setPanel }}>{view && !view.on && page?.place === 'company' ? <div className="mb-6"><Notice tone="info"><span className="flex flex-wrap items-center justify-between gap-2">These are the records kept on this computer. Your company's are on {new URL(view.address).host}.<Button size="sm" variant="outline" onClick={() => openCompany(true)}>Show the company's</Button></span></Notice></div> : null}{children}</PanelContext.Provider></div>
             </main>
-            {chat ? <Suspense fallback={null}><ChatPanel full={full} setFull={setFull} onClose={close} /></Suspense> : null}
+            {chat ? <Suspense fallback={null}><ChatPanel key={panel?.kind === 'chat' ? `${panel.as ?? ''}:${panel.ask ?? ''}` : ''} {...(panel?.kind === 'chat' ? { start: { ask: panel.ask ?? '', as: panel.as ?? '' } } : {})} full={full} setFull={setFull} onClose={close} /></Suspense> : null}
             {panel?.kind === 'session' ? <Suspense fallback={null}><SessionPanel key={panel.id} id={panel.id} full={full} setFull={setFull} onClose={close} /></Suspense> : null}
           </div>
           {terminal && opened ? <Suspense fallback={null}><TerminalDrawer open={drawer} onClose={() => setDrawer(false)} /></Suspense> : null}

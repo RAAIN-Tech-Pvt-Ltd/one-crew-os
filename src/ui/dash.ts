@@ -146,9 +146,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     suspended = true;
     stdin.off('keypress', keys.take);
     keys.flush();
+    // Before raw input ends: Windows passes a change of the mouse on only while it is on.
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
     if (stdin.isTTY) stdin.setRawMode(false);
     stdin.pause();
-    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
     try { await body(); }
     finally {
       if (stdin.isTTY) stdin.setRawMode(true);
@@ -1219,10 +1220,11 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     unsubscribe();
     stdin.off('keypress', keys.take);
     keys.flush();
+    // Before raw input ends, as in suspend.
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
     if (stdin.isTTY) stdin.setRawMode(false);
     process.off('exit', restore);
     process.off('uncaughtExceptionMonitor', crashed);
-    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
     done(r);
   };
 

@@ -6,13 +6,20 @@
  * reviewing stay on GitHub, under the person's own account.
  */
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { snapshot, type Permission, type Resolved } from '../company/people.ts';
 import { inventory, reposOf } from '../company/repos.ts';
 import { tree } from '../company/scopes.ts';
 import { VERSION } from '../daemon/supervisor.ts';
-import { QA_WORKFLOW, qaWorkflow, variables } from '../qa/ci.ts';
+import { QA_WORKFLOW, qaWorkflow, variables, writeWorkflow } from '../qa/ci.ts';
+import { casesOn, placeContext } from '../qa/place.ts';
 import { byTheTeam, CONTEXT, readNoted } from '../qa/pull.ts';
-import { parseQaSettings } from '../qa/settings.ts';
+import { ENVIRONMENT_NAME, parseQaSettings, qaSettings } from '../qa/settings.ts';
+import { DEPLOY_WORKFLOW, deployWorkflow, workflowState } from '../release/ci.ts';
+import { places, savePlace } from '../release/environments.ts';
 import { chooseKind } from '../roles/github.ts';
 import { ISSUE_TYPES, type IssueType } from '../roles/store.ts';
 
@@ -179,9 +186,10 @@ export class GitHubWork {
       // GitHub lists the newest first.
       const d = all.find((x) => x.environment === n);
       if (!d) return { name: n, approval };
-      const s = (await this.read<Row[]>(`repos/${repo}/deployments/${Number(d.id)}/statuses?per_page=1`))[0];
+      const [states, marks] = await Promise.all([this.read<Row[]>(`repos/${repo}/deployments/${Number(d.id)}/statuses?per_page=1`), this.read<Row>(`repos/${repo}/commits/${encodeURIComponent(String(d.sha))}/status`).catch((): Row => ({}))]);
+      const s = states[0], t = ((marks.statuses ?? []) as Row[]).find((x) => x.context === placeContext(n.toLowerCase()));
       const url = typeof s?.environment_url === 'string' && /^https?:\/\//.test(s.environment_url) ? cut(s.environment_url) : undefined;
-      return { name: n, approval, last: { ref: cut(d.ref, 100), state: cut(s?.state ?? 'pending', 30), at: cut(d.created_at, 30), by: cut(d.creator?.login, 60), ...(url ? { url } : {}) } };
+      return { name: n, approval, last: { ref: cut(d.ref, 100), state: cut(s?.state ?? 'pending', 30), at: cut(d.created_at, 30), by: cut(d.creator?.login, 60), ...(url ? { url } : {}) }, ...(t ? { test: { state: cut(t.state, 20), said: cut(t.description), at: cut(t.updated_at, 30), url: link(t.target_url) } } : {}) };
     })) };
   }
 
@@ -218,6 +226,80 @@ export class GitHubWork {
     await this.gh('POST', `repos/${repo}/actions/workflows/${QA_WORKFLOW.split('/').at(-1)}/dispatches`, { ref: this.ref(about.default_branch), inputs: { pull: String(n) } });
     this.changed(repo);
     return `#${n} is being tested on GitHub Actions. The result is written on the pull request.`;
+  }
+
+  /** One file of a repository, or nothing when it is not there. */
+  private async fileOf(repo: string, path: string, ref: string): Promise<string | undefined> {
+    try { return Buffer.from(String(((await this.gh('GET', `repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`)) as Row).content ?? ''), 'base64').toString('utf8'); } catch (e) { if (!/404|Not Found/i.test((e as Error).message)) throw e; return undefined; }
+  }
+  /** The settings of a repository in a folder of their own, so the server changes them with the same code a computer does. */
+  private async settingsOf<T>(repo: string, ref: string, f: (dir: string) => T): Promise<{ value: T; files: { path: string; content: string }[]; had: Map<string, string> }> {
+    const dir = mkdtempSync(join(tmpdir(), 'onecrew-places-')), paths = ['.onecrew/standards.json', '.onecrew/qa.json', DEPLOY_WORKFLOW, QA_WORKFLOW], had = new Map<string, string>();
+    try {
+      for (const p of paths) { const t = await this.fileOf(repo, p, ref); if (t === undefined) continue; had.set(p, t); mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), t); }
+      const value = f(dir), now = (p: string): string | undefined => { try { return readFileSync(join(dir, p), 'utf8'); } catch { return undefined; } };
+      return { value, had, files: paths.flatMap((p) => { const t = now(p); return t !== undefined && t !== had.get(p) ? [{ path: p, content: t }] : []; }) };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  /** What the repository itself says of its environments: where each answers, what is tested there, and whether GitHub deploys it. */
+  async places(p: Resolved, name: unknown): Promise<object> {
+    const repo = this.allowed(p, name), key = `repos/${repo}/#places`, have = this.kept.get(key);
+    if (have && this.now() - have.at < KEEP_MS) return have.value as Promise<object>;
+    const value = (async () => {
+      const about = await this.read<Row>(`repos/${repo}`);
+      const { value: all, had } = await this.settingsOf(repo, this.ref(about.default_branch), (dir) => places(dir).filter((e) => Object.keys(e.urls).length || e.deploy).map((e) => ({ name: e.name, urls: e.urls, tests: casesOn(dir, e.name).join(' '), ...(e.only ? { only: e.only } : {}), approval: e.approval, deploys: e.runs === 'github' && Boolean(e.deploy) })));
+      return { branch: cut(about.default_branch, 100), environments: all, testing: had.get(QA_WORKFLOW)?.includes('qa env ') === true, deploying: had.has(DEPLOY_WORKFLOW) };
+    })();
+    this.kept.set(key, { at: this.now(), value });
+    value.catch(() => this.kept.delete(key));
+    return value;
+  }
+  /** Opens a pull request that adds an environment or changes it: where it answers, what is tested there and how it is deployed. */
+  async setPlace(p: Resolved, b: Record<string, unknown>): Promise<string> {
+    const repo = this.allowed(p, b.repo, true), base = this.ref((await this.read<Row>(`repos/${repo}`)).default_branch), t = (k: string): string | undefined => (typeof b[k] === 'string' ? (b[k] as string) : undefined);
+    const given = Object.fromEntries((['url', 'project', 'deploy', 'rollback', 'tests', 'only'] as const).flatMap((k) => (t(k)?.trim() ? [[k, t(k)!]] : [])));
+    const { files, value } = await this.settingsOf(repo, base, (dir) => {
+      const e = savePlace(dir, { name: String(b.name ?? ''), ...given, ...(given.deploy ? { runs: 'github' } : {}), ...(b.approval === true ? { approval: true } : {}) });
+      const theirs = workflowState(dir) === 'theirs';
+      if (!theirs && workflowState(dir) !== 'not needed') { mkdirSync(join(dir, dirname(DEPLOY_WORKFLOW)), { recursive: true }); writeFileSync(join(dir, DEPLOY_WORKFLOW), deployWorkflow(dir)); }
+      const settings = qaSettings(dir);
+      writeWorkflow(dir, settings, VERSION, true);
+      return { name: e.name, secrets: [...variables(settings), 'ANTHROPIC_API_KEY'] };
+    });
+    if (!files.length) return `${value.name} already stands like that in ${repo}.`;
+    const n = await this.openPull(p, repo, base, files, `env-${value.name}`, `Set up the environment ${value.name}`, `Where ${value.name} answers, which cases are tested there, and how it is deployed when GitHub does it.\n\nSecrets the tests read: ${value.secrets.map((s) => `\`${s}\``).join(', ')}. A deploy command reads its own from the GitHub environment \`${value.name}\`.`);
+    return `Pull request #${n} sets up ${value.name}; it counts when it is merged.`;
+  }
+  /** Tests the app where it runs, on GitHub Actions. */
+  async testPlace(p: Resolved, b: Record<string, unknown>): Promise<string> {
+    const repo = this.allowed(p, b.repo, true), env = this.placeName(b.environment), about = await this.read<Row>(`repos/${repo}`), cases = String(b.cases ?? '').trim();
+    if (cases && (!/^[\w:./#-]+( [\w:./#-]+)*$/.test(cases) || /(^| )-/.test(cases))) throw new Error('name cases such as tag:smoke, sign-in or all');
+    await this.gh('POST', `repos/${repo}/actions/workflows/${QA_WORKFLOW.split('/').at(-1)}/dispatches`, { ref: this.ref(about.default_branch), inputs: { environment: env, ...(cases ? { cases } : {}) } });
+    this.changed(repo);
+    return `${env} is being tested on GitHub Actions. The result is shown beside it when it ends.`;
+  }
+  /** Deploys a branch with the repository's own command. GitHub holds it for an approval where the environment asks for one. */
+  async deploy(p: Resolved, b: Record<string, unknown>): Promise<string> {
+    const repo = this.allowed(p, b.repo, true), env = this.placeName(b.environment), branch = this.ref(b.branch), about = await this.read<Row>(`repos/${repo}`);
+    const place = ((await this.places(p, repo)) as { environments: { name: string; approval: boolean; deploys: boolean }[] }).environments.find((e) => e.name === env);
+    if (!place?.deploys) throw new Error(`${env} has no deploy that GitHub runs. Set one with Change`);
+    if (place.approval && !String(b.reason ?? '').trim()) throw new Error(`${env} needs a person's go: say why it is ready`);
+    const sha = String(((await this.gh('GET', `repos/${repo}/commits/${encodeURIComponent(branch)}`)) as Row).sha ?? '');
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`there is no branch or tag ${branch}`);
+    await this.gh('POST', `repos/${repo}/actions/workflows/${DEPLOY_WORKFLOW.split('/').at(-1)}/dispatches`, { ref: this.ref(about.default_branch), inputs: { environment: env, action: 'deploy', version: branch, commit: sha, request: randomBytes(4).toString('hex'), test: b.test === true ? 'true' : 'false' } });
+    if (place.approval) await this.gh('POST', `repos/${repo}/commits/${sha}/comments`, { body: `Go for ${env}, from @${p.employee.login} on the company server: ${String(b.reason).trim().slice(0, 1000)}` });
+    this.changed(repo);
+    return `${branch} is on its way to ${env}.${b.test === true ? ' It is tested there when it is deployed.' : ''}`;
+  }
+  private placeName(v: unknown): string { const s = String(v ?? '').trim(); if (!ENVIRONMENT_NAME.test(s)) throw new Error('an environment is required'); return s; }
+  private async openPull(p: Resolved, repo: string, base: string, files: { path: string; content: string }[], branch: string, title: string, body: string): Promise<number> {
+    const sha = String(((await this.gh('GET', `repos/${repo}/git/ref/heads/${base}`)) as Row).object?.sha ?? '');
+    const tree = (await this.gh('POST', `repos/${repo}/git/trees`, { base_tree: sha, tree: files.map((f) => ({ ...f, mode: '100644', type: 'blob' })) })) as Row;
+    const commit = (await this.gh('POST', `repos/${repo}/git/commits`, { message: `ci: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, tree: tree.sha, parents: [sha] })) as Row, head = `onecrew/${branch}-${String(commit.sha).slice(0, 7)}`;
+    await this.gh('POST', `repos/${repo}/git/refs`, { ref: `refs/heads/${head}`, sha: commit.sha });
+    const pr = (await this.gh('POST', `repos/${repo}/pulls`, { title, head, base, body: `${body}\n\nAsked for by @${p.employee.login} from the company server.` })) as Row;
+    this.changed(repo);
+    return Number(pr.number);
   }
 
   /** Opens a pull request that turns the tests on. Nothing changes until people there merge it. */

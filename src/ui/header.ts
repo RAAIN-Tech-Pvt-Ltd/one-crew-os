@@ -34,9 +34,12 @@ export function labelAt(rows: HeaderRow[], label: string): { y: number; from: nu
 }
 export const webLinkAt = (rows: HeaderRow[]) => labelAt(rows, WEB_LABEL);
 
-/** Dark text on a filled colour, one for each place the product runs, so it is seen without being read. */
+/**
+ * Text on a filled colour, one for each place the product runs, so it is seen without being read. The blue is a fixed one
+ * with white on it: many terminals' own blue is too dark for dark text.
+ */
 const FILL: Record<WhereBadge['kind'], { code: string; c: Color }> = {
-  local: { code: '30;44', c: 'blue' }, connected: { code: '30;46', c: 'cyan' }, server: { code: '30;45', c: 'magenta' },
+  local: { code: '38;5;231;48;5;25', c: 'blue' }, connected: { code: '30;46', c: 'cyan' }, server: { code: '30;45', c: 'magenta' },
 };
 
 /** The badge as one cell run: filled with colour, or in brackets of the same width without it. */

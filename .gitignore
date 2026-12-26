@@ -13,10 +13,6 @@ closed/platform/.env
 __pycache__/
 *.stackdump
 
-# Deployment settings and the account server secrets, kept on the machine that deploys.
-deploy/deploy.env
-deploy/platform.env
-deploy/platform.test.env
 
 # Rendered films stay on disk; the website links to the published video.
 .docs/media/

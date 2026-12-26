@@ -220,7 +220,7 @@ test('setup on a server reads the repositories its teams came without, and sends
   assert.match(readFileSync(join(root, '.onecrew', 'company', 'repositories.json'), 'utf8'), /acme\/handbook/);
   assert.equal(r[1]!.state, 'set');
   assert.ok(asked.includes('company:knowledge'), 'so the knowledge repositories can be chosen');
-  assert.match(r[5]!.note, /a button on the Server page/);
+  assert.match(r[5]!.note, /a button on the Connections page/);
   assert.doesNotMatch(said.join('\n'), /ONECREW_DRIVE_KEY|onecrew me --as me/);
 });
 
@@ -230,4 +230,42 @@ test('a broken settings file starts no assistant and is said', async () => {
   writeFileSync(join(root, '.onecrew', 'roles.json'), '{');
   assert.deepEqual(await new Assistants({ root, home, log: (t) => log.push(t), run: async () => ({ ok: true, out: '' }) }).tick(), []);
   assert.match(log[0]!, /could not be started/);
+});
+
+test('the company server shows where an app runs, and tests, deploys or changes it only for those who may', async () => {
+  const root = tmp();
+  person(root, 'dev', 2, 'employee');
+  person(root, 'reader', 3, 'employee');
+  importSnapshot(root, { version: 1, org: 'acme', importedAt: 'x', teams: [
+    { slug: 'eng', members: [2], repos: [{ repo: 'acme/shop', permission: 'write' }] }, { slug: 'read', members: [3], repos: [{ repo: 'acme/shop', permission: 'read' }] },
+  ] });
+  const files: Record<string, string> = {}, sent: { path: string; body?: any }[] = [];
+  const gh: Gh = async (method, path, body) => {
+    if (method === 'POST') { sent.push({ path, body }); return { number: 41, sha: 'c'.repeat(40) }; }
+    const at = /\/contents\/([^?]+)/.exec(path)?.[1];
+    if (at) { const t = files[decodeURIComponent(at)]; if (t === undefined) throw new Error('GitHub refused GET: HTTP 404: Not Found'); return { content: Buffer.from(t).toString('base64') }; }
+    if (path.includes('/git/ref/')) return { object: { sha: 'b'.repeat(40) } };
+    if (path.includes('/commits/')) return { sha: 'd'.repeat(40) };
+    return { default_branch: 'main' };
+  };
+  let now = 0;
+  const g = new GitHubWork({ root, gh, now: () => now }), who = (id: string) => resolve(root, id)!;
+  await assert.rejects(g.setPlace(who('reader'), { repo: 'acme/shop', name: 'staging', url: 'https://staging.acme.test' }), /not change it/);
+  assert.match(await g.setPlace(who('dev'), { repo: 'acme/shop', name: 'staging', url: 'https://staging.acme.test', deploy: 'npm run deploy:staging', tests: 'tag:smoke', approval: true }), /#41 sets up staging/);
+  for (const f of sent.find((s) => s.path.endsWith('/git/trees'))!.body.tree as { path: string; content: string }[]) files[f.path] = f.content;
+  assert.match(files['.github/workflows/onecrew-qa.yml']!, /qa env /, 'the tests on an environment come with it');
+  now += 10 * 60_000; sent.length = 0;
+  const p = await g.places(who('reader'), 'acme/shop') as { testing: boolean; deploying: boolean; environments: { name: string; tests: string; approval: boolean; deploys: boolean }[] };
+  const staging = p.environments.find((e) => e.name === 'staging')!;
+  assert.deepEqual([p.testing, p.deploying, staging.tests, staging.approval, staging.deploys], [true, true, 'tag:smoke', true, true]);
+  await assert.rejects(g.testPlace(who('reader'), { repo: 'acme/shop', environment: 'staging' }), /not change it/);
+  await assert.rejects(g.testPlace(who('dev'), { repo: 'acme/shop', environment: 'staging', cases: '--post' }), /name cases/);
+  await assert.rejects(g.deploy(who('dev'), { repo: 'acme/shop', environment: 'staging', branch: 'main' }), /say why/);
+  await assert.rejects(g.deploy(who('dev'), { repo: 'acme/shop', environment: 'nowhere', branch: 'main', reason: 'x' }), /no deploy/);
+  assert.equal(sent.length, 0, 'nothing refused reached GitHub');
+  await g.testPlace(who('dev'), { repo: 'acme/shop', environment: 'staging', cases: 'tag:smoke sign-in' });
+  assert.deepEqual(sent[0]!.body.inputs, { environment: 'staging', cases: 'tag:smoke sign-in' });
+  await g.deploy(who('dev'), { repo: 'acme/shop', environment: 'staging', branch: 'main', reason: 'All cases pass', test: true });
+  assert.deepEqual([sent[1]!.body.inputs.commit, sent[1]!.body.inputs.test], ['d'.repeat(40), 'true']);
+  assert.match(sent[2]!.body.body, /Go for staging, from @dev.*All cases pass/);
 });

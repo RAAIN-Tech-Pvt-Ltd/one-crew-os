@@ -139,7 +139,7 @@ test('each person sees and does only what their authority allows, and nothing of
     assert.equal(mine.manages, false);
     assert.equal('signIns' in mine, false);
     assert.equal(theirs.manages, true);
-    assert.deepEqual((await dev.get('/api/session')).json().host.pages, ['/inbox', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/agents', '/jobs', '/agent-runs', '/settings', '/server']);
+    assert.deepEqual((await dev.get('/api/session')).json().host.pages, ['/inbox', '/people', '/decisions', '/work', '/pipeline', '/pulls', '/qa', '/quality', '/projects', '/connections', '/briefings', '/jobs', '/agent-runs', '/settings', '/server']);
     const settings = (await dev.get('/api/company-settings')).json();
     assert.deepEqual([settings.mayChange, settings.settings.find((x: { key: string }) => x.key === 'name').value], [false, 'Acme'], 'everyone reads the rules they work under');
     assert.equal((await dev.act('company-setting', { confirm: true, key: 'name', value: 'Mine' })).status, 404);
@@ -147,7 +147,8 @@ test('each person sees and does only what their authority allows, and nothing of
     assert.equal((await boss.get('/api/session')).json().host.company, 'Acme Labs');
     assert.equal((await dev.get('/api/my-runs')).json().allowed, false, 'nobody runs jobs here until it is switched on for them');
     assert.deepEqual([(await dev.get('/api/models')).status, (await boss.get('/api/models')).status], [404, 200]);
-    for (const name of ['briefings', 'roles', 'roleruns', 'connections']) assert.equal((await dev.get(`/api/${name}`)).status, 404, `dev ${name}`);
+    assert.deepEqual((await dev.get('/api/briefings')).json(), { briefings: [], reads: false, mine: [] }, 'only the reports of their own jobs');
+    for (const name of ['roles', 'roleruns', 'connections']) assert.equal((await dev.get(`/api/${name}`)).status, 404, `dev ${name}`);
     assert.deepEqual((await dev.get('/api/inbox')).json().items, []);
     setStatus(s.root, 'dev', 'offboarded');
     assert.equal((await dev.get('/api/people')).status, 401, 'someone who left is out at once');
@@ -220,8 +221,8 @@ test('what each authority may read and do on the server is exactly this', async 
   try {
     addEmployee(s.root, { id: 'lead', githubId: 7, login: 'lead', email: 'l@acme.test', department: 'eng', position: 'Lead', authority: 'department_lead' });
     addEmployee(s.root, { id: 'po', githubId: 8, login: 'po', email: 'p@acme.test', department: 'eng', position: 'PO', authority: 'project_owner' });
-    const EVERYONE = ['chat', 'company-settings', 'decisions', 'github-checks', 'github-deployments', 'github-projects', 'github-qa', 'github-qa-found', 'github-quality', 'github-releases', 'github-repos', 'github-work', 'inbox', 'my-runs', 'people', 'pipeline', 'server', 'work'];
-    const RECORDS = ['briefings', 'connections', 'roleruns', 'roles'], POSTS = ['social-accounts', 'social-post', 'social-posts'];
+    const EVERYONE = ['briefings', 'chat', 'chat-links', 'company-settings', 'decisions', 'github-checks', 'github-deployments', 'github-places', 'github-projects', 'github-qa', 'github-qa-found', 'github-quality', 'github-releases', 'github-repos', 'github-work', 'inbox', 'my-runs', 'my-settings', 'people', 'pipeline', 'server', 'work'];
+    const RECORDS = ['connections', 'roleruns', 'roles'], POSTS = ['social-accounts', 'social-post', 'social-posts'];
     const RUNS = ['chat-apps', 'models', 'models-explain', 'setup', 'setup-parts', 'team-work', 'update'];
     const reads = async (id: string): Promise<string[]> => { const p = await s.as(id), out: string[] = []; for (const n of [...EVERYONE, ...RECORDS, ...POSTS, ...RUNS]) if ((await p.get(`/api/${n}`)).status !== 404) out.push(n); return out.sort(); };
     const all = (...l: string[][]): string[] => l.flat().sort();
@@ -232,16 +233,16 @@ test('what each authority may read and do on the server is exactly this', async 
     for (const id of ['boss', 'sys']) assert.deepEqual(await reads(id), all(EVERYONE, RECORDS, POSTS, RUNS), id);
     // Nobody but those who run the company has an action that no one else has here; what is new shows up as a difference.
     const does = async (id: string): Promise<Set<string>> => new Set(((await (await s.as(id)).get('/api/session')).json().actions as { name: string }[]).map((a) => a.name));
-    const own = ['chat-ask', 'chat-clear', 'connect-mine', 'job-add', 'job-change', 'job-history'];
+    const own = ['chat-ask', 'chat-clear', 'chat-link', 'connect-mine', 'job-add', 'job-change', 'job-history', 'my-results', 'my-words', 'report-read', 'report-send'];
     const dev = await does('dev'), aud = await does('aud'), lead = await does('lead'), boss = await does('boss'), sys = await does('sys');
-    const answers = ['decision-approve', 'decision-propose', 'decision-reject', 'github-issue', 'github-qa-setup', 'github-qa-test', 'github-release', 'github-rerun', 'github-workflow', 'inbox-done', 'inbox-ignore', 'inbox-reject', 'inbox-return'];
+    const answers = ['decision-approve', 'decision-propose', 'decision-reject', 'github-deploy', 'github-issue', 'github-place', 'github-place-test', 'github-qa-setup', 'github-qa-test', 'github-release', 'github-rerun', 'github-workflow', 'inbox-done', 'inbox-ignore', 'inbox-reject', 'inbox-return'];
     const more = (a: Set<string>, b: Set<string>): string[] => [...a].filter((x) => !b.has(x)).sort();
     for (const n of own) assert.ok(aud.has(n), n);
     assert.deepEqual(more(dev, aud), answers, 'an auditor answers and changes nothing');
     assert.deepEqual(more(aud, dev), []);
     assert.ok(more(lead, dev).every((n) => n.startsWith('social-')) && !lead.has('social-connect') && !lead.has('social-app'), more(lead, dev).join());
     assert.deepEqual([...boss].sort(), [...sys].sort());
-    for (const n of ['people-add', 'people-move', 'people-contact', 'hiring-rule', 'company-setting', 'connect-start', 'connect-remove', 'chat-app-connect', 'chat-app-remove', 'chat-app-test', 'server-drive', 'server-member', 'role', 'setup-start']) for (const who of [dev, aud, lead]) assert.ok(boss.has(n) && !who.has(n), n);
+    for (const n of ['people-add', 'people-move', 'people-contact', 'hiring-rule', 'company-setting', 'connect-start', 'connect-remove', 'chat-app-connect', 'chat-app-remove', 'chat-app-test', 'server-drive', 'server-member', 'role', 'role-custom', 'setup-start']) for (const who of [dev, aud, lead]) assert.ok(boss.has(n) && !who.has(n), n);
   } finally { await s.close(); }
 });
 
@@ -260,7 +261,8 @@ test('the terminal opens for an owner who signed in just now, and a sign-in open
 });
 
 test('a permission taken away closes a terminal that is open already', async () => {
-  const s = await server({ screen: () => ({ command: process.execPath, args: ['-e', 'process.stdin.resume()'], env: process.env, cwd: tmpdir() }) });
+  // It draws something first, as every real screen does; a silent program is in shell-pty.test.ts.
+  const s = await server({ screen: () => ({ command: process.execPath, args: ['-e', "console.log('up'); process.stdin.resume()"], env: process.env, cwd: tmpdir() }) });
   try {
     const sys = await s.as('sys'), csrf = (await sys.get('/api/session')).json().csrf as string;
     const type = () => s.call('POST', '/api/terminal/input', { cookie: sys.cookie, origin: ORIGIN, 'x-onecrew-csrf': csrf, 'content-type': 'application/json' }, { data: 'x' });

@@ -39,7 +39,15 @@ export function fetchSnapshot(org: string, api: GitHubApi, now = new Date()): Or
     const repos = all<{ full_name: string; role_name?: string; permissions?: Record<string, boolean> }>(api, `orgs/${org}/teams/${t.slug}/repos`);
     return { slug: t.slug, members: members.map((m) => m.id), repos: repos.map((r) => ({ repo: r.full_name, permission: permissionOf(r) })) };
   });
-  return { version: 1, org, importedAt: now.toISOString(), teams, logins };
+  // A sign-in that may not read these leaves the owners with what their teams give, which is less and never more.
+  let everything: Pick<OrgSnapshot, 'owners' | 'repos'> = {};
+  try {
+    const owners = all<{ id: number; login: string }>(api, `orgs/${org}/members?role=admin`);
+    const repos = all<{ full_name: string; archived?: boolean; size?: number }>(api, `orgs/${org}/repos`);
+    for (const m of owners) logins[m.login.toLowerCase()] = m.id;
+    everything = { owners: owners.map((m) => m.id).sort((a, b) => a - b), repos: repos.filter((r) => !r.archived).map((r) => ({ repo: r.full_name, kb: r.size ?? 0 })).sort((a, b) => a.repo.localeCompare(b.repo)) };
+  } catch { /* the teams alone decide */ }
+  return { version: 1, org, importedAt: now.toISOString(), teams, logins, ...everything };
 }
 
 /** Who is signed in to GitHub here: their numeric id and login, read from the API. */

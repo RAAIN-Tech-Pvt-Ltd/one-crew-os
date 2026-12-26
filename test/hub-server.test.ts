@@ -729,7 +729,7 @@ test('the phone switches roles and changes automations; the computer makes each 
   void w;
 });
 
-test('the phone has seven pages, Inbox, Briefings, Roles, Projects, Work, Connections and Runs, each fitted to a narrow screen and without run output', async (t) => {
+test('the phone has seven pages, Inbox, Reports, Roles, Projects, Work, Connections and Runs, each fitted to a narrow screen and without run output', async (t) => {
   const h = await hub(); t.after(() => h.server.close());
   const http = toLocal(h.origin);
   h.who.id = 1;
@@ -765,7 +765,7 @@ test('the phone has seven pages, Inbox, Briefings, Roles, Projects, Work, Connec
   const cookie = paired.headers.getSetCookie().find((c) => c.startsWith(`${PHONE_COOKIE}=`))!.split(';')[0]!;
   const get = async (path: string): Promise<{ res: Response; html: string }> => { const res = await fetch(`${h.origin}${path}`, { redirect: 'manual', headers: { cookie } }); return { res, html: await res.text() }; };
 
-  const pages = [['/inbox', 'Your Inbox'], ['/inbox/briefings', 'Briefings'], ['/inbox/roles', 'Roles'], ['/inbox/projects', 'Projects'], ['/inbox/work', 'Work'], ['/inbox/connections', 'Connections'], ['/inbox/runs', 'Runs']] as const;
+  const pages = [['/inbox', 'Your Inbox'], ['/inbox/briefings', 'Reports'], ['/inbox/roles', 'Roles'], ['/inbox/projects', 'Projects'], ['/inbox/work', 'Work'], ['/inbox/connections', 'Connections'], ['/inbox/runs', 'Runs']] as const;
   for (const [path, title] of pages) {
     const { res, html } = await get(path);
     assert.equal(res.status, 200, path);

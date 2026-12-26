@@ -36,7 +36,7 @@ test('Discord is connected with one token, tried first, and the secret is in no 
   await assert.rejects(connectChatApp(d, 'discord', { token: 'nonsense' }), /not a Discord bot token/);
   assert.match(await connectChatApp(d, 'discord', { token: DISCORD }), /connected as Acme crew/);
   assert.deepEqual(chatServices(d.root).discord, { secretEnv: 'DISCORD_BOT_TOKEN' });
-  assert.match(at(d, 'discord').link!, /client_id=123456789012345678&scope=bot&permissions=0/);
+  assert.match(at(d, 'discord').link!, /client_id=123456789012345678&scope=bot%20applications\.commands&permissions=0/);
   assert.equal(at(d, 'discord').answers, false);
   assert.ok(!files().includes(DISCORD));
   await disconnectChatApp(d, 'discord');

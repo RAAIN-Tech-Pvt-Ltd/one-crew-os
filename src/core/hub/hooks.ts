@@ -5,13 +5,15 @@
  */
 import { employeeByContact, type Channel } from '../company/people.ts';
 import { appendAudit } from './audit.ts';
-import { CHAT_SECRETS, slackChallenge, slackPress, slackSigned, slackWords, teamsPress, teamsSigned, teamsWords, telegramPress, telegramQuestion, telegramSigned, telegramWords, type Words, whatsappMessages, whatsappSigned, WHATSAPP_VERIFY, same, type BotKeys, type Headers } from './chat.ts';
+import { takeLink } from './chat-links.ts';
+import { CHAT_SECRETS, discordEvent, discordSigned, slackChallenge, slackPress, slackSigned, slackWords, teamsPress, teamsSigned, teamsWords, telegramPress, telegramQuestion, telegramSigned, telegramStart, telegramWords, type Words, whatsappMessages, whatsappSigned, WHATSAPP_VERIFY, same, type BotKeys, type Headers } from './chat.ts';
 import { answerAsk, awaited, heard, POST_ACTIONS, topicOf } from './posts.ts';
 import { takeWords } from './replies.ts';
 import type { AskService } from '../delivery/post-approval.ts';
+import { DISCORD_REPLY } from '../delivery/services.ts';
 import type { Http } from './signin.ts';
 
-export interface HookContext { root: string; home: string; audit: string; http: Http; now: () => number; env: NodeJS.ProcessEnv; botKeys: BotKeys }
+export interface HookContext { root: string; home: string; audit: string; http: Http; now: () => number; env: NodeJS.ProcessEnv; botKeys: BotKeys; /** Someone said who they are in a chat app, which the company's records now hold. */ linked?: (who: string, via: Channel) => void }
 export interface HookAnswer { status: number; body?: unknown }
 
 const STRANGER = 'You are not linked to a person in this company, so this was not counted. Ask for: onecrew company people contact.';
@@ -28,11 +30,21 @@ export function takePress(c: HookContext, via: Channel, p: { user: string; key: 
   } catch (e) { const why = (e as Error).message; note('refused', why); return `Not counted: ${why.replace(/^refused: /, '')}.`; }
 }
 
+/** A code that links the sender to a person here: what to tell them, or undefined when their words hold none. */
+function link(c: HookContext, via: Channel, w: { user: string; words: string }, from: string): string | undefined {
+  const r = takeLink(c.root, c.home, via, w.user, w.words, c.now());
+  if (!r) return undefined;
+  appendAudit(c.audit, { who: r.who ?? `${via} ${w.user.slice(0, 40)}`, what: 'chat app link', scope: 'self', outcome: r.who ? 'ok' : 'refused', from, detail: via });
+  if (r.who) c.linked?.(r.who, via);
+  return r.said;
+}
+
 /** A person's own words, kept for whoever wrote to them last. The audit trail says that they answered, never what. */
-function takeReply(c: HookContext, via: Channel, w: Words, from: string): void {
+function takeReply(c: HookContext, via: Channel, w: Words, from: string): boolean {
   const person = employeeByContact(c.root, via, w.user);
   const kept = person !== undefined && takeWords(c.home, person.id, via, w.words, w.id, c.now());
   if (person) appendAudit(c.audit, { who: person.id, what: 'message reply', scope: 'self', outcome: kept ? 'ok' : 'refused', from, detail: kept ? via : 'nobody wrote to them' });
+  return kept;
 }
 
 const unsigned = (c: HookContext, from: string, detail: string): HookAnswer => { appendAudit(c.audit, { who: 'unknown', what: 'post answer', scope: 'self', outcome: 'refused', from, detail }); return { status: 401 }; };
@@ -58,6 +70,8 @@ const telegram: Service = async (c, h, raw, from) => {
   const secret = c.env[CHAT_SECRETS.telegram];
   if (!secret) return { status: 404 };
   if (!telegramSigned(secret, h)) return unsigned(c, from, 'a Telegram request with a wrong secret');
+  const s = telegramStart(raw), linked = s && link(c, 'telegram', s, from);
+  if (s) return { status: 200, ...(linked ? { body: { method: 'sendMessage', chat_id: s.chat, text: linked } } : {}) };
   const p = telegramPress(raw);
   if (!p) { const w = telegramWords(raw); if (w) takeReply(c, 'telegram', w, from); return { status: 200 }; }
   // Telegram takes one call as the answer to a request, so the hub needs no bot token.
@@ -72,7 +86,7 @@ const teams: Service = async (c, h, raw, from) => {
   if (!appId) return { status: 404 };
   if (!(await teamsSigned(appId, h, raw, c.botKeys, c.now()))) return unsigned(c, from, 'a Teams request without a valid token');
   const p = teamsPress(raw);
-  if (!p) { const w = teamsWords(raw); if (w) takeReply(c, 'teams', w, from); return { status: 200 }; }
+  if (!p) { const w = teamsWords(raw); if (w && link(c, 'teams', w, from) === undefined) takeReply(c, 'teams', w, from); return { status: 200 }; }
   return { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: takePress(c, 'teams', p, from) } };
 };
 
@@ -82,6 +96,8 @@ const whatsapp: Service = async (c, h, raw, from) => {
   if (!secret) return { status: 404 };
   if (!whatsappSigned(secret, h, raw)) return unsigned(c, from, 'a WhatsApp request with a wrong signature');
   for (const m of whatsappMessages(raw)) {
+    // Meta counts the message as the start of a chat, so from now on the company may write to them.
+    if ('words' in m && link(c, 'whatsapp', m, from) !== undefined) { const now = employeeByContact(c.root, 'whatsapp', m.user); if (now) heard(c.home, now.id, c.now()); continue; }
     const person = employeeByContact(c.root, 'whatsapp', m.user);
     if ('key' in m) {
       const action = POST_ACTIONS.find((a) => a === m.action);
@@ -104,4 +120,19 @@ export function whatsappCheck(env: NodeJS.ProcessEnv, q: URLSearchParams): strin
   return word && q.get('hub.mode') === 'subscribe' && same(q.get('hub.verify_token') ?? '', word) ? (q.get('hub.challenge') ?? '').replace(/[^\w.-]/g, '').slice(0, 200) : undefined;
 }
 
-export const HOOKS: Record<AskService, Service> = { slack, telegram, teams, whatsapp };
+const discord: Service = async (c, h, raw, from) => {
+  const key = c.env[CHAT_SECRETS.discord];
+  if (!key) return { status: 404 };
+  // Discord also sends a wrongly signed request now and then, and takes the address away when that is let in.
+  if (!discordSigned(key, h, raw, c.now())) return unsigned(c, from, 'a Discord request with a wrong signature');
+  const e = discordEvent(raw);
+  // 64 shows the answer to that person only.
+  const tell = (content: string): HookAnswer => ({ status: 200, body: { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } } });
+  if (e?.kind === 'ping') return { status: 200, body: { type: 1 } };
+  if (e?.kind === 'ask') return { status: 200, body: { type: 9, data: { custom_id: DISCORD_REPLY, title: 'Your answer', components: [{ type: 1, components: [{ type: 4, custom_id: 'words', style: 2, label: 'Your answer', required: true, max_length: 4000 }] }] } } };
+  if (e?.kind === 'code') return tell(link(c, 'discord', e, from) ?? 'That is not a code. Press Link me in OneCrew OS to get one.');
+  if (e?.kind === 'reply') return tell(takeReply(c, 'discord', e, from) ? 'Sent.' : employeeByContact(c.root, 'discord', e.user) ? 'Not sent: nobody in OneCrew OS wrote to you in the last two weeks.' : 'Not sent: you are not linked to a person in OneCrew OS. Press Link me there first.');
+  return tell('OneCrew OS does not know that.');
+};
+
+export const HOOKS: Record<AskService | 'discord', Service> = { slack, telegram, teams, whatsapp, discord };

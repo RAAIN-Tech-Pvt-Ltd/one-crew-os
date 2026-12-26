@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { Case } from './cases.ts';
 import type { Driver } from './carry.ts';
 import { Film } from './cast.ts';
+import { liveVideo } from './stream.ts';
 import { McpClient, said, textOf, type Tool, type ToolResult } from './mcp.ts';
 import { maestroFile, type Phone } from './phone.ts';
 import type { Ready } from './prepare.ts';
@@ -136,10 +137,12 @@ export interface MobileOptions { phone: Phone; app: string; ready: Ready; case: 
 
 export async function openMobile(o: MobileOptions): Promise<Driver> {
   const { phone, ready } = o, dir = join(o.runDir, o.case.id), film = new Film(o.runDir, o.case.id);
+  const recording = phone.record?.(liveVideo(o.runDir, o.case.id)), video = join(dir, 'video.mp4');
   let live = true, code: string[] = [];
-  // Pictures as fast as the phone gives them, a few a second.
-  const watch = (async () => { while (live) { try { film.add(await phone.picture()); } catch { await new Promise((r) => setTimeout(r, 500)); } await new Promise((r) => setTimeout(r, 100)); } })();
-  const end = async (): Promise<string | undefined> => { live = false; await watch; return film.end(join(dir, 'video.mp4')); };
+  // Pictures as fast as the phone gives them, a few a second; one a second for a browser that cannot play its video.
+  const watch = (async () => { while (live) { try { film.add(await phone.picture()); } catch { await new Promise((r) => setTimeout(r, 500)); } for (let i = recording?.watched() ? 10 : 1; live && i > 0; i--) await new Promise((r) => setTimeout(r, 100)); } })();
+  // The recorder's own video is smoother and needs no ffmpeg; the pictures become one where it has none.
+  const end = async (): Promise<string | undefined> => { live = false; const whole = await recording?.end(video); await watch; return whole ? film.drop() : film.end(video); };
   let notes: string[], fingers: Fingers;
   try {
     notes = await phone.open(o.case.start === '/' ? undefined : linkIn(ready, o.case.start));
@@ -180,11 +183,11 @@ export async function openMobile(o: MobileOptions): Promise<Driver> {
       return { met: c.kind === 'text' ? has : !has, saw: has ? 'the screen shows it' : 'the screen does not show it' };
     },
     close: async () => {
-      const video = await end();
+      const none = await end();
       if (phone.log) writeFileSync(join(dir, 'app.log'), await phone.log().catch((e: Error) => `no log: ${e.message}`));
       fingers.close();
       scrub(dir, ready.secrets);
-      return [...notes, ...(video ? [video] : [])];
+      return [...notes, ...(none ? [none] : [])];
     },
   };
 }

@@ -1,7 +1,8 @@
 // Teams, Discord, WhatsApp and Telegram for the company, and who each person is in them. Each window says what to copy
 // from the service's own page, in order; the server tries it there before it keeps anything.
-import { type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Download, ExternalLink, Link2, MessagesSquare, Phone, Send, UserPlus, Users } from 'lucide-react';
+import { toast } from 'sonner';
 import { act, can, useApi } from '../api.ts';
 import { Loader, Notice, perform } from './app.tsx';
 import { Away, CopyLine, Service } from './CompanyConnections.tsx';
@@ -17,7 +18,7 @@ interface Data { apps: State[]; origin?: string; teamsApp?: string; connected: s
 const secret = (name: string, label: string, placeholder?: string): FormField => ({ name, label, kind: 'password', required: true, ...(placeholder ? { placeholder } : {}) });
 const HOW: Record<App, { icon: typeof Link2; about: string; intro: string; steps: (origin?: string) => ReactNode[]; fields: FormField[] }> = {
   discord: {
-    icon: MessagesSquare, about: 'Messages to people in your Discord server. Answers there do not come back.', intro: 'A bot of your company\'s own. You copy one token, once.',
+    icon: MessagesSquare, about: 'Messages to people in your Discord server, and their answers.', intro: 'A bot of your company\'s own. You copy one token, once, and the rest is set for you.',
     steps: () => [
       <>Open the <Away href="https://discord.com/developers/applications">Discord Developer Portal</Away>, press New Application and name it OneCrew OS.</>,
       <>Open Bot in the menu, press Reset Token and copy the token into the field below.</>,
@@ -75,21 +76,45 @@ function AppRow({ a, d, reload }: { a: State; d: Data; reload: () => void }) {
   );
 }
 
-export function ChatApps() {
+interface Links { apps: { app: App; name: string; linked: boolean }[] }
+/** Each person says who they are in a chat app by writing to the bot from their own account, so nobody looks up an id. */
+export function MyChatApps({ onLinked }: { onLinked?: () => void }) {
+  const data = useApi<Links>('chat-links'), [sent, setSent] = useState<{ app: App; said: string; code: string; url?: string }>();
+  const apps = data.data?.apps ?? [], waiting = sent !== undefined && !apps.find((a) => a.app === sent.app)?.linked;
+  const { reload } = data;
+  useEffect(() => { if (!waiting) return; const t = setInterval(reload, 3000), end = setTimeout(() => setSent(undefined), 15 * 60_000); return () => { clearInterval(t); clearTimeout(end); }; }, [waiting, reload]);
+  const done = sent !== undefined && !waiting ? sent.app : undefined;
+  useEffect(() => { if (!done) return; setSent(undefined); toast.success('You are linked'); onLinked?.(); }, [done, onLinked]);
+  if (!can('chat-link') || !apps.length) return null;
+  const link = async (app: App) => { try { setSent({ app, ...(await act<{ said: string; code: string; url?: string }>('chat-link', { app })) }); } catch (e) { toast.error('Not linked', { description: (e as Error).message }); } };
+  return (
+    <Card>
+      <CardHeader><CardTitle>You in chat apps</CardTitle><CardDescription>Link your own account, so messages reach you there and your answers count as yours.</CardDescription></CardHeader>
+      <CardContent className="pt-3"><ul className="divide-y rounded-lg border">{apps.map((a) => <li key={a.app} className="grid gap-2 px-3 py-2.5 text-sm">
+        <div className="flex flex-wrap items-center gap-2"><p className="min-w-0 flex-1 font-medium">{a.name}</p><Badge variant={a.linked ? 'success' : 'secondary'}>{a.linked ? 'Linked' : 'Not linked'}</Badge>
+          <Button size="sm" variant={a.linked ? 'ghost' : 'default'} onClick={() => void link(a.app)}><Link2 />{a.linked ? 'Link again' : 'Link me'}<span className="sr-only"> in {a.name}</span></Button></div>
+        {sent?.app === a.app ? <div role="status" className="grid gap-2 text-muted-foreground"><p>{sent.said} The code works once, for 15 minutes.</p>
+          {sent.url ? <div><Button size="sm" asChild><a href={sent.url} target="_blank" rel="noreferrer"><ExternalLink />Open {a.name}<span className="sr-only"> (opens another site)</span></a></Button></div> : null}<CopyLine text={sent.code} /></div> : null}
+      </li>)}</ul></CardContent>
+    </Card>
+  );
+}
+
+/** `part`: the apps themselves, or who each person is there. */
+export function ChatApps({ part, first }: { part: 'apps' | 'people'; /** A row before the others. */ first?: ReactNode }) {
   const data = useApi<Data>('chat-apps');
   if (!can('chat-app-connect')) return null;
   return (
-    <Loader loaded={data}>{(d) => <>
-      <Card>
+    <Loader loaded={data}>{(d) => part === 'apps' ? <Card>
         <CardHeader><CardTitle>Chat apps</CardTitle><CardDescription>Where OneCrew OS writes to your people. Each window says what to copy, and tries it before it is kept.</CardDescription></CardHeader>
         <CardContent className="grid gap-3 pt-3">
-          <ul className="divide-y rounded-lg border">{d.apps.map((a) => <AppRow key={a.app} a={a} d={d} reload={data.reload} />)}</ul>
+          <ul className="divide-y rounded-lg border">{first}{d.apps.map((a) => <AppRow key={a.app} a={a} d={d} reload={data.reload} />)}</ul>
           {d.apps.some((a) => a.app === 'teams' && a.connected) && d.teamsApp ? <Notice tone="info">Teams: download the Teams app above, then in Teams open Apps, Manage your apps, Upload an app. It reaches the people it is installed for.</Notice> : null}
           {d.origin ? null : <Notice tone="info">On this computer messages go out. Answers come back through a company server.</Notice>}
         </CardContent>
       </Card>
-      {d.connected.length && d.people.length ? <Card>
-        <CardHeader><CardTitle>People in chat apps</CardTitle><CardDescription>Who each person is there, so a message reaches them and their answer counts as theirs.</CardDescription></CardHeader>
+      : d.connected.length && d.people.length ? <Card>
+        <CardHeader><CardTitle>People in chat apps</CardTitle><CardDescription>Who each person is there. They link themselves with Link me under Yours; here you can also set it for them.</CardDescription></CardHeader>
         <CardContent className="pt-3"><ul className="divide-y rounded-lg border">{d.people.map((p) => {
           const known = d.connected.filter((c) => p.contact[c]);
           return <li key={p.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm"><p className="min-w-0 flex-1 break-words font-medium">{p.id}</p>
@@ -97,7 +122,6 @@ export function ChatApps() {
             <FormAction action="people-contact" extra={{ id: p.id }} label={known.length ? 'Change' : 'Add'} size="sm" variant="ghost" icon={UserPlus} title={`${p.id} in chat apps`} submit="Save" onDone={data.reload}
               fields={d.connected.flatMap((c) => { const w = WHERE[c]; return w ? [{ name: c, value: p.contact[c] ?? '', ...w }] : []; })} /></li>;
         })}</ul></CardContent>
-      </Card> : null}
-    </>}</Loader>
+      </Card> : <Notice tone="info">Connect a chat app first; then each person can be linked here.</Notice>}</Loader>
   );
 }

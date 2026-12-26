@@ -6,10 +6,11 @@ import { spawn as run } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { invocation, which } from '../agents/providers.ts';
 import { INSTALL_ARGS } from '../product-packages.ts';
+import { isAlive, killTree } from '../runs/tree.ts';
 
 const PRODUCT = fileURLToPath(new URL('../../..', import.meta.url));
 
-interface Pty { onData(f: (d: string) => void): void; onExit(f: (e?: { exitCode?: number }) => void): void; write(d: string): void; resize(c: number, r: number): void; kill(): void }
+interface Pty { pid?: number; _agent?: { _getConsoleProcessList?: () => Promise<number[]>; inSocket?: { on(event: 'error', f: () => void): unknown } }; onData(f: (d: string) => void): void; onExit(f: (e?: { exitCode?: number }) => void): void; write(d: string): void; resize(c: number, r: number): void; kill(): void }
 interface Screen {
   write(d: string, done?: () => void): void;
   resize(c: number, r: number): void;
@@ -63,12 +64,21 @@ export async function ensureShellDeps(out: (line: string) => void, load = loadSh
 const released = new WeakSet<Pty>();
 /**
  * Ends the program and gives back its terminal, once. On Windows a program that ended by itself still holds one, and that
- * keeps this process open.
+ * keeps this process open. There node-pty also puts off kill() until the program's first output, so one that has printed
+ * nothing is ended here. And five seconds after kill() it force-ends the program's number, without looking whose it is by
+ * then: Windows gives numbers out again, so that can end somebody else's program. It is given no numbers to end.
  */
 export function release(pty: Pty, ended: boolean): void {
   if (released.has(pty)) return;
   released.add(pty);
-  if (!ended || process.platform === 'win32') pty.kill();
+  const win = process.platform === 'win32';
+  if (win && pty._agent) {
+    pty._agent._getConsoleProcessList = () => Promise.resolve([]);
+    // A key typed while the terminal closes has nowhere to go; node-pty has nobody listen for that, which ends this process.
+    pty._agent.inSocket?.on('error', () => undefined);
+  }
+  if (!ended || win) pty.kill();
+  if (!ended && win && pty.pid && isAlive(pty.pid)) killTree(pty.pid);
 }
 
 export class ShellPane {

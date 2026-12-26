@@ -11,6 +11,10 @@ import { GRAPH_VERSION } from './chat.ts';
 import { redact } from './sync-io.ts';
 import { companyFile } from '../company/home.ts';
 
+export const DISCORD_REPLY = 'onecrew_reply';
+/** The button under a message; pressing it asks for the person's words. */
+export const DISCORD_BUTTON = [{ type: 1, components: [{ type: 2, style: 2, label: 'Reply', custom_id: DISCORD_REPLY }] }];
+
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export const SECRET_ENV = /^[A-Z][A-Z0-9_]{2,60}$/;
 
@@ -111,8 +115,10 @@ export const TELL: Record<Channel, (s: To, text: string) => Promise<void>> = {
   async discord({ to, secret, fetch }, text) {
     const call = async (path: string, body: unknown): Promise<Record<string, unknown>> => answered('Discord', await fetch(`${DISCORD_API}${path}`, json(secret, body, 'Bot')), secret);
     const chat = await call('/users/@me/channels', { recipient_id: to });
+    // A button works only where the app has an address for answers, which a company server sets.
+    const app = await answered('Discord', await fetch(`${DISCORD_API}/applications/@me`, { method: 'GET', headers: { authorization: `Bot ${secret}` } }), secret).catch(() => ({} as Record<string, unknown>));
     // 4 keeps link previews out.
-    await call(`/channels/${String(chat.id)}/messages`, { content: text, flags: 4, allowed_mentions: { parse: [] } });
+    await call(`/channels/${String(chat.id)}/messages`, { content: text, flags: 4, allowed_mentions: { parse: [] }, ...(app.interactions_endpoint_url ? { components: DISCORD_BUTTON } : {}) });
   },
 };
 /** The longest text each service takes in one message. */

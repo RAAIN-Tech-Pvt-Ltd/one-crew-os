@@ -4,14 +4,22 @@
  * its pictures and its log, with the platform's own tools. What the run started it stops again.
  */
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { discover, list, selected, type Device, type Runner, type Tool } from '../devices.ts';
 import { openIphone } from './iphone.ts';
 import type { Fingers } from './mobile.ts';
 import { command } from './prepare.ts';
+import { Cutter, keep, writeMp4 } from './stream.ts';
 import type { Missing } from './tools.ts';
 
+/** The platform's own recorder at work on one case. */
+export interface Recording {
+  /** Whether its pictures can be watched as they come, so hardly any others are needed. */
+  watched: () => boolean;
+  /** Ends it, and says whether the whole case is in the video. */
+  end: (to: string) => Promise<boolean>;
+}
 export interface AppBuild { /** The app's id. */ app: string; /** The build to install, from the project's folder. */ file?: string; /** The command that makes it. */ build?: string }
 export interface Phone {
   /** What Maestro calls it. */
@@ -21,6 +29,8 @@ export interface Phone {
   /** Opens the app at its start for one case, or at a link of its own. Gives what a person should know about it. */
   open: (link: string | undefined) => Promise<string[]>;
   picture: () => Promise<Buffer>;
+  /** Records the screen; what can be watched meanwhile goes to the file `live`. */
+  record?: (live: string) => Recording;
   /** What the app logged since it was opened. */
   log?: () => Promise<string>;
   close: () => Promise<void>;
@@ -99,6 +109,62 @@ export async function openPhone(platform: Device['platform'], build: AppBuild, i
   return platform === 'android' ? android(device, build.app, file, run, io) : simulator(device, build.app, file, run, io);
 }
 
+/** Android ends a recording after three minutes at the latest, so the next one follows at once. */
+const RECORD = 'screenrecord --output-format=h264 --bit-rate=2500000 --time-limit=180 - 2>/dev/null';
+function recordAndroid(serial: string, env: NodeJS.ProcessEnv, live: string): Recording {
+  let on = true, moving = false, gap = false, pid = '', ended: Promise<void> = Promise.resolve(), child: ReturnType<typeof spawn> | undefined;
+  const start = (): void => {
+    let pictures = 0, first = true;
+    const cut = new Cutter((f) => { pictures++; moving = true; try { keep(live, f); } catch { gap = true; } });
+    // The device's shell says its process number and then becomes the recorder, so exactly this one is ended.
+    const c = child = spawn('adb', ['-s', serial, 'exec-out', `echo $$; exec ${RECORD}`], { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    pid = '';
+    ended = new Promise((done) => {
+      c.stdout!.on('data', (d: Buffer) => {
+        if (first) { const n = d.indexOf(10); pid += d.subarray(0, n < 0 ? d.length : n).toString(); if (n < 0) return; first = false; pid = /^\d+$/.test(pid.trim()) ? pid.trim() : ''; d = d.subarray(n + 1); }
+        if (d.length) cut.push(d);
+      });
+      c.on('error', () => undefined);
+      c.on('close', () => {
+        cut.flush();
+        // A recorder that gave nothing gives nothing the next time either: this device's pictures do instead.
+        if (on && pictures) start(); else { if (on) { gap = true; rmSync(live, { force: true }); } moving = false; }
+        done();
+      });
+    });
+  };
+  start();
+  return {
+    watched: () => moving,
+    end: async (to) => {
+      on = false;
+      if (pid) await exec(env)('adb', ['-s', serial, 'shell', 'kill', '-2', pid], 10_000);
+      const stop = setTimeout(() => child?.kill(), pid ? 3000 : 0);
+      await ended;
+      clearTimeout(stop);
+      try { return !gap && existsSync(live) && writeMp4(live, to); } catch { return false; } finally { rmSync(live, { force: true }); }
+    },
+  };
+}
+
+/** simctl writes its video when it is interrupted, and can show nothing of it before. */
+function recordSimulator(udid: string, env: NodeJS.ProcessEnv, live: string): Recording {
+  const file = `${live}.mp4`, c = spawn('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', '--force', file], { env, stdio: 'ignore' });
+  let over = false;
+  const ended = new Promise<void>((done) => { for (const e of ['error', 'close'] as const) c.on(e, () => { over = true; done(); }); });
+  return {
+    watched: () => false,
+    end: async (to) => {
+      const early = over;
+      c.kill('SIGINT');
+      const stop = setTimeout(() => c.kill('SIGKILL'), 20_000);
+      await ended;
+      clearTimeout(stop);
+      try { if (early || !statSync(file).size) return false; renameSync(file, to); return true; } catch { return false; } finally { rmSync(file, { force: true }); }
+    },
+  };
+}
+
 async function android(device: Device, app: string, file: string | undefined, run: Exec, io: PhoneIO): Promise<Phone> {
   let serial = device.id.replace(/^android(-avd)?:/, ''), started = false;
   if (device.id.startsWith('android-avd:')) {
@@ -144,6 +210,7 @@ async function android(device: Device, app: string, file: string | undefined, ru
       return emulator ? [] : [`${device.name} is a real device, so the app kept the data it had`];
     },
     picture: async () => (await must(adb('exec-out', 'screencap', '-p'), 'no picture of the screen')).out,
+    record: (live) => recordAndroid(serial, io.env, live),
     log: async () => { await running(); return (await adb('logcat', '-d', '-v', 'threadtime', '-T', since)).out.toString().split(/\r?\n/).filter((l) => l.includes(app) || pids.has(l.trim().split(/\s+/)[2] ?? '')).join('\n'); },
   };
 }
@@ -176,6 +243,7 @@ async function simulator(device: Device, app: string, file: string | undefined, 
       return file ? [] : ['the app kept the data it had, because .onecrew/qa.json names no build to install again'];
     },
     picture: async () => (await must(simctl('io', udid, 'screenshot', '--type=jpeg', '-'), 'no picture of the screen')).out,
+    record: (live) => recordSimulator(udid, io.env, live),
     log: async () => (await simctl('spawn', udid, 'log', 'show', '--style', 'compact', '--start', since, '--predicate', `processImagePath CONTAINS "${bundle}"`)).out.toString(),
   };
 }

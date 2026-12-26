@@ -9,7 +9,10 @@ import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
 import { FOLDER } from './api.ts';
 import type { DriveConfig, Expanded, Rule } from './layout.ts';
 
-export type Person = Pick<Employee, 'id' | 'email' | 'department' | 'authority' | 'status'>;
+export type Person = Pick<Employee, 'id' | 'email' | 'department' | 'authority' | 'status'> & {
+  /** The Google account this person proved is theirs, by signing in with it to connect the Drive. */
+  account?: string;
+};
 
 /** Whether the person passes a layout rule. Someone offboarded passes none. */
 export function passes(rule: Rule, p: Person, owner?: string): boolean {
@@ -25,11 +28,11 @@ export function passes(rule: Rule, p: Person, owner?: string): boolean {
 
 /** Whether the Drive itself shares the file with the person: to them, to their domain, to anyone, or to a group they are in. */
 export function driveShares(perms: DrivePermission[], p: Person, groups: DriveConfig['groups'] = {}): boolean {
-  const email = p.email.toLowerCase();
+  const email = p.email.toLowerCase(), mine = [email, ...(p.account ? [p.account.toLowerCase()] : [])];
   const domain = email.split('@')[1] ?? '';
   return perms.some((x) => x.type === 'anyone'
     || (x.type === 'domain' && x.domain?.toLowerCase() === domain)
-    || (x.type === 'user' && x.emailAddress?.toLowerCase() === email)
+    || (x.type === 'user' && mine.includes(x.emailAddress?.toLowerCase() ?? ''))
     || (x.type === 'group' && Boolean(x.emailAddress && (groups[x.emailAddress.toLowerCase()] ?? groups[x.emailAddress] ?? []).includes(p.id))));
 }
 
@@ -42,25 +45,43 @@ const entryOf = (layout: Expanded[], config: DriveConfig, folderId: string): Exp
 };
 const ownerOf = (e: Expanded): string | undefined => (e.template === 'hr/employees/{employee}' ? e.key.split('/').pop() : undefined);
 
+export interface Look {
+  write?: boolean;
+  /** Also answer for a file outside the mapped folders: read when the Drive shares it with the person, their group or their domain. A link anyone can open does not count, because the company never placed that file. */
+  outside?: boolean;
+  /** Folders already read for the same question, so their parents are not asked for again. Sharing is never kept here. */
+  folders?: Map<string, Promise<DriveFile | undefined>>;
+}
+
 /**
  * May the person open this file now? The file's folder (or the nearest mapped folder above it) gives the rule; the
  * file's own sharing, read now, must include them too. A file outside every mapped folder is closed.
  */
 export async function mayOpen(api: DriveApi, layout: Expanded[], config: DriveConfig, p: Person, fileId: string, write = false): Promise<Verdict> {
   const file = await api.file(fileId);
-  if (!file) return { ok: false, why: 'no such file, or the company Drive does not share it with OneCrew' };
+  return file ? mayOpenFile(api, layout, config, p, file, { write }) : { ok: false, why: 'no such file, or the company Drive does not share it with OneCrew' };
+}
+
+/** `mayOpen` for a file just read from the Drive, with its sharing when that came with it. */
+export async function mayOpenFile(api: DriveApi, layout: Expanded[], config: DriveConfig, p: Person, file: DriveFile, look: Look = {}): Promise<Verdict> {
+  const write = look.write === true;
+  const folder = (id: string): Promise<DriveFile | undefined> => { const had = look.folders?.get(id); if (had) return had; const f = api.file(id); look.folders?.set(id, f); return f; };
   let entry: Expanded | undefined = entryOf(layout, config, file.id);
   let at: DriveFile | undefined = file;
   for (let hops = 0; !entry && at && hops < 20; hops++) {
     const up: string | undefined = at.parents[0];
     if (!up) break;
     entry = entryOf(layout, config, up);
-    if (!entry) at = await api.file(up);
+    if (!entry) at = await folder(up);
   }
-  if (!entry) return { ok: false, why: 'it is outside every folder the company mapped for OneCrew' };
+  if (!entry) {
+    if (!look.outside || write || p.status === 'offboarded') return { ok: false, why: 'it is outside every folder the company mapped for OneCrew' };
+    const named = (file.permissions ?? await api.permissions(file.id)).filter((x) => x.type !== 'anyone');
+    return driveShares(named, p, config.groups) ? { ok: true, why: 'the Drive shares it with them' } : { ok: false, why: 'the Drive does not share this file with them' };
+  }
   const rule = write ? entry.write : entry.read;
   if (!passes(rule, p, ownerOf(entry))) return { ok: false, why: `${entry.name} (${entry.key}) is ${write ? 'changed' : 'opened'} only by ${describe(rule)}`, entry: entry.key };
-  const perms = await api.permissions(file.id);
+  const perms = file.permissions ?? await api.permissions(file.id);
   if (!driveShares(perms, p, config.groups)) return { ok: false, why: 'the Drive does not share this file with them', entry: entry.key };
   return { ok: true, why: `${entry.name} lets ${describe(rule)} ${write ? 'change' : 'open'} it, and the Drive shares it with them`, entry: entry.key };
 }

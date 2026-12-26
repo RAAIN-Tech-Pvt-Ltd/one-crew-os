@@ -82,14 +82,16 @@ You land on the Inbox, signed in as the owner.
 
 ## Step 6: Connect GitHub and the chat
 
-Open **Settings**, then **Server**. GitHub and Claude Code are also under **Settings**, **Connections**.
+Open **Settings**. Accounts are connected on **Connections**, **Company**; the repositories are on **Server**, **Records and
+copies**.
 
 | Do this | Why |
 | --- | --- |
-| **GitHub**, under Company connections: press **Connect**, then **Create** and **Install** on GitHub | reads teams, invites people, and saves the company's records. An owner of the organization does it: part 2 of [Set up GitHub for your company](github-app.md) |
-| **Connect it to GitHub** | keeps the records in a private repository, so they are not only on this server. Use an empty private repository, or the one they came from |
-| **Claude Code**: Sign in | answers everyone's chat questions. Without it, each question is answered by the asker's own computer |
-| **Add a repository to answer from** | lets the chat read it. Each person gets answers only from repositories their teams have |
+| Connections, **GitHub and Google Drive**: beside **GitHub** press **Connect**, then **Create** and **Install** on GitHub | reads teams, invites people, and saves the company's records. An owner of the organization does it: part 2 of [Set up GitHub for your company](github-app.md) |
+| Server: **Connect it to GitHub** | keeps the records in a private repository, so they are not only on this server. Use an empty private repository, or the one they came from |
+| Connections, **AI accounts**: sign in **Claude Code** or **Codex** | answers everyone's chat questions. Without it, each question is answered by the asker's own computer |
+| Server: **Bring up to date** | reads your teams and repositories from GitHub and copies the repositories, so the chat can answer from them. It repeats by itself: the copies every 15 minutes, the teams every six hours. Each person gets answers only from repositories their teams have; an owner of the GitHub organization, from all of them. A repository over 500 MB, or from elsewhere, is added with **Add a repository to answer from** |
+| Connections: **Google Drive** | lets the chat answer from your files, each person only from those they may open: [Google Drive](google-drive.md#what-the-chat-reads-in-your-drive) |
 
 ## Step 7: Finish the setup and switch assistants on
 
@@ -102,7 +104,7 @@ All of this is in the browser, on the server.
 5. Open **Company**, then **Assistants**, turn on the ones you want, such as the CTO and CEO assistants, and press **Run now** on one.
 6. Open the **Inbox** to read what it found.
 
-Optional, on the **Services** tab of Connections: [Google Drive](google-drive.md), [Slack](connect-slack.md), and
+Optional, on the **Company** tab of Connections: [Google Drive](google-drive.md), [Slack](connect-slack.md), and
 [Teams, Discord, WhatsApp and Telegram](messages.md#connect-a-service).
 
 What every other page does, step by step: [Use the company server, page by page](company-server-pages.md).

@@ -4,6 +4,7 @@
  * name in the text. The secrets are the hub process's own environment; a service whose secret is not set has no address.
  */
 import { createHmac, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
+import { DISCORD_REPLY } from '../delivery/services.ts';
 import { KEY } from './posts.ts';
 import type { Http } from './signin.ts';
 
@@ -13,7 +14,7 @@ export interface Press { user: string; key: string; action: string; words?: stri
 /** Words a person wrote to the company's app or bot, outside any button; `id` is the service's own for that message. */
 export interface Words { user: string; words: string; id: string }
 /** Where the hub finds each service's secret. */
-export const CHAT_SECRETS = { slack: 'ONECREW_SLACK_SIGNING_SECRET', telegram: 'ONECREW_TELEGRAM_WEBHOOK_SECRET', teams: 'ONECREW_TEAMS_APP_ID', whatsapp: 'ONECREW_WHATSAPP_APP_SECRET' } as const;
+export const CHAT_SECRETS = { slack: 'ONECREW_SLACK_SIGNING_SECRET', telegram: 'ONECREW_TELEGRAM_WEBHOOK_SECRET', teams: 'ONECREW_TEAMS_APP_ID', whatsapp: 'ONECREW_WHATSAPP_APP_SECRET', discord: 'ONECREW_DISCORD_PUBLIC_KEY' } as const;
 /** The word Meta sends once to check the address, chosen by whoever sets the webhook up. */
 export const WHATSAPP_VERIFY = 'ONECREW_WHATSAPP_VERIFY_TOKEN';
 
@@ -87,6 +88,15 @@ export function telegramPress(raw: string): TelegramPress | null {
   return { user: String(obj(m.from).id ?? ''), key: q[2]!, action: q[1]!, words: text(m.text), chat: String(chat.id ?? '') };
 }
 
+/** The words after /start, which a link to the bot carries: `t.me/<bot>?start=<words>`. */
+export function telegramStart(raw: string): { user: string; chat: string; words: string } | null {
+  let u: Record<string, unknown>;
+  try { u = obj(JSON.parse(raw)); } catch { return null; }
+  const m = obj(u.message), hit = /^\/start ([\w-]{1,64})$/.exec(text(m.text).trim());
+  if (!hit || obj(m.chat).type !== 'private' || obj(m.from).is_bot === true) return null;
+  return { user: String(obj(m.from).id ?? ''), chat: String(obj(m.chat).id ?? ''), words: hit[1]! };
+}
+
 /** What a person wrote to the bot in their private chat with it; never a command such as /start. */
 export function telegramWords(raw: string): Words | null {
   let u: Record<string, unknown>;
@@ -146,6 +156,32 @@ export function teamsWords(raw: string): Words | null {
   const a = obj(JSON.parse(raw)), words = text(a.text).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').trim();
   if (a.type !== 'message' || obj(a.conversation).conversationType !== 'personal' || !words) return null;
   return { user: text(obj(a.from).aadObjectId), words, id: text(a.id) };
+}
+
+// ---- Discord -------------------------------------------------------------------------------------------------------
+
+/** An ed25519 public key as Discord gives it, 32 bytes in hex, in the form node reads. */
+const ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
+/** Discord signs the time and the raw body with the app's own key. An old request is refused, so one cannot be played back. */
+export function discordSigned(publicKey: string, h: Headers, raw: string, now: number): boolean {
+  const at = one(h, 'x-signature-timestamp'), sig = one(h, 'x-signature-ed25519');
+  if (!/^[0-9a-f]{64}$/i.test(publicKey) || !/^[0-9a-f]{128}$/i.test(sig) || !/^\d{9,11}$/.test(at) || Math.abs(now / 1000 - Number(at)) > FIVE_MINUTES) return false;
+  return verify(null, Buffer.from(at + raw), createPublicKey({ key: Buffer.concat([ED25519, Buffer.from(publicKey, 'hex')]), format: 'der', type: 'spki' }), Buffer.from(sig, 'hex'));
+}
+/** The command a person links themselves with. */
+export const DISCORD_COMMAND = { name: 'onecrew', type: 1, description: 'Link yourself to OneCrew OS', options: [{ type: 3, name: 'code', description: 'The code from OneCrew OS', required: true }] };
+export type DiscordEvent = { kind: 'ping' | 'ask' } | { kind: 'code' | 'reply'; user: string; words: string; id: string };
+export function discordEvent(raw: string): DiscordEvent | null {
+  let b: Record<string, unknown>;
+  try { b = obj(JSON.parse(raw)); } catch { return null; }
+  if (b.type === 1) return { kind: 'ping' };
+  const d = obj(b.data), user = text(obj(obj(b.member).user).id) || text(obj(b.user).id), id = text(b.id);
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(obj) : []);
+  if (b.type === 3 && d.custom_id === DISCORD_REPLY) return { kind: 'ask' };
+  if (!user) return null;
+  if (b.type === 2 && d.name === DISCORD_COMMAND.name) return { kind: 'code', user, id, words: text(list(d.options)[0]?.value) };
+  if (b.type === 5 && d.custom_id === DISCORD_REPLY) return { kind: 'reply', user, id, words: text(list(d.components).flatMap((r) => list(r.components))[0]?.value) };
+  return null;
 }
 
 // ---- WhatsApp ------------------------------------------------------------------------------------------------------

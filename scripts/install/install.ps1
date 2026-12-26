@@ -8,7 +8,7 @@
 # Without Node.js 24, npm or git here, it installs the download that brings its own Node.js instead, from the same release.
 # $env:ONECREW_BUNDLE = '1'   that download also where Node.js is installed. $env:ONECREW_BIN is where its command goes
 #   (default: bin inside the install folder). $env:ONECREW_UNINSTALL = '1' removes it.
-# $env:ONECREW_DOWNLOAD_BASE = '...'   another URL or folder for it, with SHA256SUMS and onecrew-<version>-win-<cpu>.tar.gz
+# $env:ONECREW_DOWNLOAD_BASE = '...'   another URL or folder for it, with SHA256SUMS and onecrewos-cli-<version>-win-<cpu>.tar.gz
 # No `exit` anywhere: under `iex` that would close your terminal.
 $ErrorActionPreference = 'Stop'
 
@@ -74,6 +74,7 @@ $ErrorActionPreference = 'Stop'
             & $shim --version
             if (($env:PATH -split ';') -notcontains $bin) { Write-Host "Add $bin to your PATH to run: onecrew" }
             Write-Host "Next, in your project's folder: onecrew setup"
+            Write-Host 'It offers to install a coding agent too, and does so only when you choose one.'
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         return
     }

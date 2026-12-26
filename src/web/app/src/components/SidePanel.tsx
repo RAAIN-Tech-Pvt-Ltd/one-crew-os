@@ -5,7 +5,7 @@ import { Maximize2, Minimize2, X, type LucideIcon } from 'lucide-react';
 import { Button } from './ui/button.tsx';
 import { cn } from '../lib/utils.ts';
 
-export type Panel = { kind: 'chat' } | { kind: 'session'; id: string } | null;
+export type Panel = { kind: 'chat'; /** What to begin with, and the assistant to put it to. */ ask?: string; as?: string } | { kind: 'session'; id: string } | null;
 export const PanelContext = createContext<{ panel: Panel; open: (p: Panel) => void }>({ panel: null, open: () => undefined });
 export const usePanel = () => useContext(PanelContext);
 

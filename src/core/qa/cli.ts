@@ -31,6 +31,7 @@ import { installWebTools, missingForWeb, WEB_TOOLS } from './tools.ts';
 import { prepare, type PrepareIO } from './prepare.ts';
 import { routesIn } from './routes.ts';
 import { selected } from '../devices.ts';
+import { casesOn, deployedOn, environmentNamed, placeContext, sayOn } from './place.ts';
 import { missingForPhone } from './phone.ts';
 import { flowOf, inEnvironment, qaSettings } from './settings.ts';
 
@@ -42,6 +43,7 @@ onecrew qa plan --module <path> [--pick 1,3|all]    the pages or screens of a pa
       --target ${TARGETS.join('|')}   what the cases run on, web when not said
 onecrew qa plan list | show <D-n> | accept <D-n> [<case> ...] | reject <D-n>   nothing is written to the repository before you accept it
 onecrew qa run <case>|tag:<tag>|issue:<n>|module:<path>|all [--on <environment>] [--headed] [--fresh] [--background]   carry the cases out, each in a browser of its own or on the phone chosen with onecrew devices select; --on runs them on an environment such as staging instead of this computer's app (onecrew release env), --headed shows its window, --fresh asks an agent for every step instead of repeating the saved script, --background goes on without you and tells you in the Inbox
+onecrew qa env <environment> [--cases "<case> tag:<tag> all"] [--post] [--deployed <commit>]   test the app where it runs, such as dev, staging or production, with the cases set for that environment; --post says it on the commit deployed there
 onecrew qa run draft:<D-n>          carry out drafted cases without saving them to the repository
 onecrew qa pr <n> [--on <environment>] [--post] [--fork] [--background]   test a pull request by itself: the cases of its issues, of the parts it touches and tagged smoke, and new ones from its acceptance criteria or test plan; --post says the result on the pull request, on its issues and as a check on the commit
 onecrew qa pr --open [--post]       test every open pull request with a commit that is not tested yet; a schedule does this for you
@@ -213,6 +215,24 @@ export async function qaCommand(args: string[], root: string, io: QaIO): Promise
       const run = await runCases({ ...running(root, io, on), ...(f.has('headed') ? { headed: true } : {}), ...(f.has('fresh') ? { fresh: true } : {}), started: (r) => out(`${r.id}: ${picked.length} ${picked.length === 1 ? 'case' : 'cases'}`) }, what, picked);
       if (f.has('json')) out(JSON.stringify(run, null, 2)); else out(`${summary(run)}. onecrew qa show ${run.id} has the evidence.`);
       // As for every onecrew check: 1 is a finding, 2 means that it could not run.
+      return run.cases.every((c) => c.state === 'passed') ? 0 : run.cases.some((c) => c.state === 'failed') ? 1 : 2;
+    }
+    if (sub === 'env') {
+      const s = qaSettings(root), wanted = rest[0] ?? '', on = environmentNamed(s, wanted), sha = f.one('deployed');
+      // Hosts report previews and places nobody arranged tests for; that is no failure of theirs.
+      if (!on && sha) { out(`No tests are arranged for ${wanted}, so nothing ran. onecrew release env set <name> --url <address> adds one.`); return 0; }
+      if (!on) { inEnvironment(s, wanted); return 2; }
+      const { cases, wrong } = readCases(root), named = f.one('cases')?.trim(), words = named ? named.split(/\s+/) : casesOn(root, on);
+      for (const w of wrong) out(`! ${w.file}: ${w.errors.join('; ')}`);
+      const picked = [...new Set(words.flatMap((w) => pick(cases, w)))], repo = f.one('repo') ?? originRepo(root), api = io.api ?? ghApi;
+      if (f.has('post') && !repo) throw new Error('this repository has no GitHub remote; name one with --repo <owner/name>');
+      const run = await runCases({ ...running(root, io, on), started: (r) => out(`${r.id}: ${picked.length} ${picked.length === 1 ? 'case' : 'cases'} on ${on}`) }, words.join(' '), picked);
+      out(`${on}: ${summary(run)}. onecrew qa show ${run.id} has the evidence.`);
+      for (const c of run.cases) if (c.state !== 'passed') out(`  ${c.id}: ${c.state}${c.reason ? `, ${c.reason}` : ''}`);
+      if (f.has('post')) {
+        const at = sha || deployedOn(api, repo!, on);
+        if (at) { sayOn(api, repo!, at, on, run, summary(run)); out(`said on ${at.slice(0, 9)} as ${placeContext(on)}`); } else out(`GitHub knows no deployment to ${on}, so the result is said here only.`);
+      }
       return run.cases.every((c) => c.state === 'passed') ? 0 : run.cases.some((c) => c.state === 'failed') ? 1 : 2;
     }
     if (sub === 'verify') {

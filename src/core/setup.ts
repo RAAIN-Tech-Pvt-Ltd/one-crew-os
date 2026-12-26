@@ -24,7 +24,7 @@ import { ensureInstalled } from './agents/ensure.ts';
 import { addAccount } from './agentpane/connect.ts';
 import { PROVIDER_BIN } from './agentops/providers.ts';
 import { interactive } from './agentops/cli.ts';
-import { ollamaState, type OllamaState } from './agents/ollama.ts';
+import { OLLAMA_INSTALL, ollamaState, type OllamaState } from './agents/ollama.ts';
 import { discoverScripts } from './scripts.ts';
 import { registeredWorkspaceFor } from './workspace.ts';
 import { topLevel as gitTopLevel } from './git/git.ts';
@@ -778,9 +778,9 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
     if (!path) {
       say(`\n  ${p.name} is not installed yet.`);
       // The unattended mode never installs on its own: it says the step instead, so nothing starts that was not asked for.
-      path = !o.yes ? await (io.ensure ?? ensureInstalled)({ name: p.name, command: p.command, install: p.install }, (l) => say(`  ${l}`)) : null;
+      path = !o.yes ? await (io.ensure ?? ensureInstalled)(p, (l) => say(`  ${l}`)) : null;
       if (path) say(`  ${p.name} is installed.`);
-      else say(`  ${p.name} could not be installed from here. Install it yourself (${p.install ?? p.command}), then: onecrew agent use ${p.id}`);
+      else say(`  ${p.name} could not be installed from here. Install it yourself (${p.install ?? p.command}, or see ${p.docs}), then: onecrew agent use ${p.id}`);
     }
     const signedInNow = !!already.get(p.id);
     // A signed-in account suggests a subscription, a key variable an API key; otherwise the answer waits.
@@ -840,6 +840,7 @@ async function questions(io: SetupIO, o: SetupOptions, memory: Map<string, strin
   // The detection is injected, so a test can say what the screen shows.
   const ollama = await probes.ollama();
   if (ollama) say(`  Local models: an Ollama server is running on ${ollama.host} with ${ollama.models.length} model${ollama.models.length === 1 ? '' : 's'}. It needs no sign-in and no key; onecrew lists them with: onecrew agent`);
+  else say(`  Local models, with no account and no key, come from Ollama if you want them: ${OLLAMA_INSTALL}`);
 
   // Each assistant that can be given a model answers for itself; nothing is saved before the last step.
   const presets: { provider: Provider; preset: string }[] = [];

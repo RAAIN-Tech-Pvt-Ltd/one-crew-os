@@ -9,7 +9,7 @@ A company server uses GitHub for two separate things. Most problems come from mi
 | What it is for | proving who each person is | reading teams, inviting people, saving the company's records, pull requests, issues and checks |
 | Who sets it up | an owner of the GitHub organization, once | an owner of the GitHub organization, once |
 | What it may do | read the public profile of the person signing in, nothing else | only what is listed in part 2, only in the repositories you choose |
-| Where | GitHub's settings, then the server's first page | one button on the **Server** page |
+| Where | GitHub's settings, then the server's first page | one button on the **Connections** page |
 
 Working only on your own computer? You need neither: `gh auth login` is enough, and you can skip this page.
 
@@ -93,7 +93,7 @@ Open **People** and press **Sync with GitHub**. It says how many teams and membe
 
 ### Your own GitHub, for your own jobs
 
-A person who runs jobs on the server connects their own account: **Agents**, **Your sign-ins on this server**, **GitHub**,
+A person who runs jobs on the server connects their own account: **Connections**, **Yours**, **GitHub**,
 **Connect**. GitHub asks once whether the company's app may act for you. It must be the GitHub account you sign in to the server with.
 
 ### The second way: a person's account
@@ -133,14 +133,14 @@ gh auth refresh -h github.com -s admin:org
 | "GitHub refused to start a sign-in" | device flow is off, or the Client ID is wrong | open the app on GitHub, tick **Enable Device Flow** and press **Update application** |
 | "is not an active employee in the registry" | the app works; the person has not been added | a company owner adds them under **People** |
 | "the sign-in code expired" | codes last about 15 minutes | start again |
-| "Not installed yet" | the app was made and the install page was closed | press **Install** on the **Server** page |
+| "Not installed yet" | the app was made and the install page was closed | press **Install** on the **Connections** page |
 | "That sign-in is no longer open" | more than 15 minutes passed, or another browser finished it | press **Connect** again |
 | GitHub says the name is already taken | an app with that name exists, perhaps from an earlier try | change the name on GitHub's page, or delete the old app |
 | "Needs you" beside GitHub | the app was removed or suspended on GitHub | install it again, then **Check again** |
 | you signed in as someone else | the browser is signed in to another GitHub account | sign out on GitHub, then connect again |
 | teams are missing, or 403 when inviting, with a person's account | the account is not an owner, or GitHub CLI is not approved | connect the app instead |
 | 404 for the organization | the name is misspelled, or the account is not in it | use the name in `github.com/<name>` |
-| a new repository is not covered | the app is installed on selected repositories only | **Change repositories** on the **Server** page, then **Bring up to date** |
+| a new repository is not covered | the app is installed on selected repositories only | **Change repositories** on the **Connections** page, then **Bring up to date** on **Server**, **Records and copies** |
 
 ## Change it later
 
@@ -148,8 +148,8 @@ gh auth refresh -h github.com -s admin:org
 | --- | --- |
 | move the server to a new address | change the addresses in both apps on GitHub, then `ONECREW_DOMAIN` on the server |
 | use another sign-in app | in the server's terminal: `onecrew hub client-id <new id> --as me`, while the server is signed in to GitHub as a company owner |
-| add or remove repositories | **Server**, **GitHub**, **Change repositories** |
+| add or remove repositories | **Connections**, **GitHub**, **Change repositories** |
 | end the server's access at once | on GitHub, the organization's **Settings**, **GitHub Apps**, **Configure**, **Uninstall** |
-| go back to a person's account | **Server**, **GitHub**, **Disconnect**, then **Sign in** |
+| go back to a person's account | **Connections**, **GitHub**, **Disconnect**, then **Sign in** |
 
 The app is tested against a stand-in for GitHub, not yet with a real organization.

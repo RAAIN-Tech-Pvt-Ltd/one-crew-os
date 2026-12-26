@@ -5,8 +5,9 @@
  * not exist on a server. Everything is done as the person signed in, whatever a request names, and saved as them.
  */
 import { updatePageApi } from './update-page.ts';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { accountEnv, addAccount } from '../core/agentpane/connect.ts';
 import { AgentOpsStore } from '../core/agentops/store.ts';
 import { which } from '../core/agents/providers.ts';
@@ -20,7 +21,8 @@ import type { GitHubWork } from '../core/host/github-work.ts';
 import { readSettings } from '../core/roles/pack.ts';
 import { packsAt } from '../core/roles/service.ts';
 import { approvalBlock, authorityFor, find } from '../core/company/decisions.ts';
-import type { Resolved } from '../core/company/people.ts';
+import { fetchSnapshot } from '../core/company/github-org.ts';
+import { CHANNELS, importSnapshot, sameGrants, snapshot, type Resolved } from '../core/company/people.ts';
 import { onecrewEntry } from '../core/entry.ts';
 import { connectOrigin, originOf, saveCompany, syncCompany } from '../core/host/company-git.ts';
 import { apiAs, hostState } from '../core/host/first-run.ts';
@@ -29,11 +31,18 @@ import { findInstallation, readApp, type GitHubKeeper } from '../core/host/githu
 import { endGoogle, endSlack } from '../core/host/org-services.ts';
 import type { ConnectDesk } from './connect.ts';
 import { REMOTE, type Computers } from '../core/host/remote-runs.ts';
-import { addHostRepo, hostRepos, refreshHostRepos, removeHostRepo } from '../core/host/repos.ts';
+import { addHostRepo, hostRepos, removeHostRepo } from '../core/host/repos.ts';
 import { originRepo } from '../core/knowledge/scope.ts';
 import { ghApi } from '../core/roles/github.ts';
 import { chatAppsApi } from './chat-apps-page.ts';
 import { companyPagesApi } from './company-pages.ts';
+import { COMPANY_AGENTS, companyAgentOf, companyReady, companySignIn, nextAccountId, whyNotApart, type CompanyAgent } from '../core/chat/apart.ts';
+import { placesOf, setPlaces } from '../core/company/preferences.ts';
+import { CHAT_NAMES, placeWords } from '../core/results/places.ts';
+import { reports, type Results } from '../core/results/server.ts';
+import { customizeRole } from '../core/roles/service.ts';
+import { chatServices } from '../core/delivery/services.ts';
+import { minePageApi, modelsOf } from './mine-page.ts';
 import { modelsPageApi } from './models-page.ts';
 import { rolePagesApi, told, answersOf } from './pages.ts';
 import { repoPagesApi } from './repo-pages.ts';
@@ -45,7 +54,7 @@ import { ACTION as POST_ACTION } from '../core/social/approval.ts';
 export const manages = (p: Resolved): boolean => p.employee.status === 'active' && (p.authority === 'company_owner' || p.authority === 'system_administrator');
 
 export interface PersonApi { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction>; /** The pictures and videos of a post. */ media?: (name: string) => { file: string; type: string } | undefined; /** The browser comes back from a social platform. */ social?: (address: string) => Promise<string> }
-interface SignIns { at: number; github: boolean; installed: boolean; chat: { id: string; signedIn: boolean }[] }
+interface SignIns { at: number; github: boolean; installed: boolean; chat: { id: string; provider: CompanyAgent; signedIn: boolean }[]; /** Each agent this server can use for the company: whether it is installed, why not, and the name a new account gets. */ agents: { provider: CompanyAgent; name: string; installed: boolean; why?: string; next: string }[] }
 
 export interface HostedApi {
   forPerson: (p: Resolved, session?: string) => PersonApi;
@@ -54,15 +63,47 @@ export interface HostedApi {
   signIns: () => Promise<SignIns>;
   signInsChanged: () => void;
   githubSignIn: () => Launch;
-  chatSignIn: () => Launch;
+  /** Signs in one of the company's own agent accounts, by its id. */
+  agentSignIn: (id: string) => Launch;
   screen: () => Launch;
 }
 
 const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is required`); return v.trim(); };
 
-export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: string; home: string; origin: string; chat: ChatService; members: Members; computers: Computers; assistants: Assistants; github: GitHubWork; now: () => number; chatFetch?: Fetch }): HostedApi {
-  const { desk, keeper, root, home, chat, members, computers, assistants, github, now } = o;
+export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: string; home: string; origin: string; chat: ChatService; members: Members; computers: Computers; assistants: Assistants; github: GitHubWork; results: Results; people: string; now: () => number; chatFetch?: Fetch }): HostedApi {
+  const { desk, keeper, root, home, chat, members, computers, assistants, github, results, now } = o;
   const agentops = new AgentOpsStore(join(home, 'agentops'));
+
+  let grantsAt = 0;
+  /** Who may read what, read again from GitHub: every six hours, and at once when asked. Written only when it changed or is a day old, so the company repository is not filled with dates. */
+  const readGrants = (by: { id: string; githubId: number; login: string }, force = false): string | undefined => {
+    const had = snapshot(root);
+    if (!had || (!force && now() - Math.max(grantsAt, Date.parse(had.importedAt)) < 6 * 3_600_000)) return undefined;
+    grantsAt = now();
+    const next = fetchSnapshot(had.org, ghApi);
+    if (sameGrants(had, next) && now() - Date.parse(had.importedAt) < 86_400_000) return undefined;
+    importSnapshot(root, { ...next, logins: { ...had.logins, ...next.logins } });
+    return saveCompany(root, by, 'Read the teams and repositories from GitHub').problem;
+  };
+  let copying: ChildProcess | undefined;
+  /** Copies and indexes the repositories in a process of its own; one at a time. */
+  const copy = (): void => {
+    if (copying) return;
+    copying = spawn(process.execPath, [fileURLToPath(new URL('../core/host/copies-worker.ts', import.meta.url)), root, home], { stdio: 'ignore', windowsHide: true });
+    const over = (): void => { copying = undefined; };
+    copying.on('exit', over).on('error', over);
+    copying.unref();
+  };
+
+  /** What the company is connected to, in names only: everyone may know it, and only those who run the company change it. */
+  const connectedHere = (): { name: string; kind: 'work' | 'chat' | 'agent' }[] => {
+    const slack = chatServices(root), drive = driveState(root, home) as { account?: string };
+    return [
+      ...(readApp(home)?.installation || known?.github ? [{ name: 'GitHub', kind: 'work' as const }] : []), ...(drive.account ? [{ name: 'Google Drive', kind: 'work' as const }] : []),
+      ...CHANNELS.filter((c) => slack[c]).map((c) => ({ name: CHAT_NAMES[c], kind: 'chat' as const })),
+      ...chatAccounts(root, home, true).map((a) => ({ name: `${COMPANY_AGENTS.find((x) => x.provider === a.provider)?.name ?? a.provider} (${a.id})`, kind: 'agent' as const })),
+    ];
+  };
 
   let sync: { at: number; problem?: string } | undefined;
   const synced = (problem?: string): void => { sync = { at: now(), ...(problem ? { problem } : {}) }; };
@@ -81,12 +122,13 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
   /** Asking the programs takes a second or two, so an answer is kept for a minute and dropped when a sign-in ends. */
   async function signIns(): Promise<SignIns> {
     if (known && now() - known.at < 60_000) return known;
-    const path = await which('claude');
+    const [path, codex] = await Promise.all([which('claude'), which('codex')]);
     // Only the account in use counts: one that somebody signed out elsewhere would make all of them look signed out.
     const github = readApp(home)?.installation ? keeper.problem === undefined : spawnSync('gh', ['auth', 'status', '--hostname', 'github.com', '--active'], { windowsHide: true, timeout: 20_000 }).status === 0;
-    const accounts = agentops.accounts().filter((a) => a.provider === 'claude');
-    const signedIn = await Promise.all(accounts.map((a) => (a.auth === 'api-key' ? Boolean(process.env[a.secretRef ?? '']) : signInChecker({ env: accountEnv(a.id, process.env, agentops) }).signedIn('claude', path))));
-    known = { at: now(), github, installed: path !== null, chat: accounts.map((a, i) => ({ id: a.id, signedIn: signedIn[i]! })) };
+    const accounts = agentops.accounts().filter((a): a is typeof a & { provider: CompanyAgent } => companyAgentOf(a.id) !== undefined || a.provider === 'claude');
+    const signedIn = await Promise.all(accounts.map((a) => (a.provider === 'codex' ? companyReady(a) : a.auth === 'api-key' ? Boolean(process.env[a.secretRef ?? '']) : signInChecker({ env: accountEnv(a.id, process.env, agentops) }).signedIn('claude', path))));
+    known = { at: now(), github, installed: path !== null, chat: accounts.map((a, i) => ({ id: a.id, provider: a.provider, signedIn: signedIn[i]! })),
+      agents: COMPANY_AGENTS.map((a) => { const why = a.provider === 'codex' ? whyNotApart() : undefined; return { ...a, installed: (a.provider === 'claude' ? path : codex) !== null, ...(why ? { why } : {}), next: nextAccountId(agentops.accounts(), a.provider) }; }) };
     return known;
   }
 
@@ -128,6 +170,12 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         return { ...r, ...(byEngine(pack) ? {} : { agent }), ...(elsewhere ? { elsewhere } : {}), ...(next ? { next } : {}) };
       }) };
     };
+    const mine_ = minePageApi({
+      root, home, me, who: () => me, chat, jobs: () => { const v = members.view(me); return v.jobs.map((j) => j.id); }, repos: () => github.repos(p).filter((r) => r.write).map((r) => r.repo), reads: all,
+      send: (r, to) => results.send(p, r, to),
+    });
+    /** The assistants' reports for those who run or audit the company, and everyone's own. */
+    const briefings = async (q: URLSearchParams): Promise<object> => ({ ...(all ? (await records.endpoints.briefings!(q)) as object : { briefings: [] }), reads: all, mine: reports(home, me).slice().reverse() });
     const people = async (): Promise<{ people: { id: string; status: string }[] }> => (await company.endpoints.people!(new URLSearchParams())) as { people: { id: string; status: string }[] };
     const recorded = (name: string): WebAction => {
       const a = company.actions[name]!;
@@ -152,7 +200,9 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
           const seen = full.decisions.map((d) => { const why = p.authority === 'auditor' ? 'an auditor reads the record and never approves' : approvalBlock(root, find(root, d.id)!, { id: me, authority: p.authority }); return why ? { ...d, blocked: why } : d; });
           return all ? { ...full, decisions: seen } : { ...full, decisions: seen.filter((d) => d.proposedBy === me || (authorityFor(root, d.action) ?? []).includes(p.authority)) };
         },
-        inbox,
+        inbox: async (q) => ({ ...(await inbox(q)), mine: reports(home, me).filter((r) => !r.read).reverse() }),
+        briefings,
+        ...mine_.endpoints,
         'github-repos': () => ({ repos: github.repos(p) }),
         'github-work': (q) => github.work(p, q.get('repo')),
         'github-checks': (q) => github.checks(p, q.get('repo')),
@@ -164,8 +214,9 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         'github-qa': (q) => github.qa(p, q.get('repo')),
         'github-qa-found': (q) => github.noted(p, q.get('repo'), q.get('pull')),
         'github-deployments': (q) => github.deployments(p, q.get('repo')),
+        'github-places': (q) => github.places(p, q.get('repo')),
         'github-releases': (q) => github.releases(p, q.get('repo')),
-        ...(all ? { briefings: records.endpoints.briefings!, roles, roleruns: records.endpoints.roleruns!, connections: records.endpoints.connections! } : {}),
+        ...(all ? { roles, roleruns: records.endpoints.roleruns!, connections: records.endpoints.connections! } : {}),
         work: (q) => {
           const here = originRepo(root);
           if (!all && !(here && Object.keys(p.access).some((r) => r.toLowerCase() === here.toLowerCase()))) return { items: [], closed: 'The company work map is for people whose teams have the company repository. Ask a company owner to add you to one.' };
@@ -173,23 +224,32 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         },
         // Their own computers only: what a workspace holds is shown to the person whose computer it is.
         pipeline: (q) => computers.view(me, q.get('computer') ?? ''),
-        chat: () => { const here = chat.agent() !== undefined; return { messages: chat.view(me), ready: true, answers: here ? 'server' : 'computer' }; },
+        'chat-links': (q) => chatApps(me).endpoints['chat-links']!(q),
+        chat: () => { const here = chat.agent() !== undefined; return { messages: chat.view(me), ready: true, answers: here ? 'server' : 'computer', assistants: chat.assistants() }; },
         server: async () => ({
-          mode: 'server', address: o.origin, company: hostState(root).company ?? '', you: me, manages: boss, access: Object.keys(p.access).sort(), mine: { ...members.view(me), ...(readApp(home) ? { githubApp: true } : {}) }, note: desk.note(me) ?? null,
+          mode: 'server', address: o.origin, company: hostState(root).company ?? '', you: me, manages: boss, access: Object.keys(p.access).sort(), mine: { ...members.view(me), ...(readApp(home) ? { githubApp: true } : {}) }, note: desk.note(me) ?? null, connected: connectedHere(),
           ...(boss ? {
             signIns: await signIns(), chat: { ...chatAgent(home), accounts: chatAccounts(root, home, true) },
             connect: desk.view(), drive: driveState(root, home), origin: originOf(root), sync: sync ?? null, repos: hostRepos(home), noJobs: members.why(), allowed: memberList(home).map((m) => m.id),
-            employees: (await people()).people.filter((x) => x.status === 'active').map((x) => x.id),
+            models: modelsOf(agentops), employees: (await people()).people.filter((x) => x.status === 'active').map((x) => x.id),
           } : {}),
         }),
         ...(boss ? { 'team-work': company.endpoints['team-work']!, ...chatApps(me).endpoints, ...setup.endpoints, 'setup-parts': (q) => { asked = p; return setup.endpoints['setup-parts']!(q); }, ...models.endpoints, ...updatePageApi({ by: me }).endpoints } : {}),
       },
       actions: {
-        'chat-ask': { run: (b) => { const r = chat.ask(me, b.question); void r.done; return { id: r.id, state: r.state }; } },
+        'chat-ask': { run: (b) => { const r = chat.ask(me, b.question, typeof b.as === 'string' && b.as ? b.as : undefined); void r.done; return { id: r.id, state: r.state }; } },
         'chat-clear': { run: () => { chat.clear(me); return { said: 'The conversation is cleared.' }; } },
+        'chat-link': chatApps(me).actions['chat-link']!,
+        ...mine_.actions,
         'connect-mine': { run: () => desk.start('my-github', p, session, {}) },
         // Their agent then works by itself and is billed to them, so the page confirms it.
-        'job-add': { confirm: true, run: (b) => ({ said: members.addJob(me, { id: text(b.id, 'a name'), at: text(b.at, 'when it runs'), repo: text(b.repo, 'a repository'), agent: text(b.agent, 'an agent'), prompt: text(b.prompt, 'what it does'), budget: text(b.budget, 'a budget'), mode: text(b.mode, 'how it is delivered') }) }) },
+        'job-add': { confirm: true, run: (b) => {
+          // Where its result goes is checked first, so a job is not made and then refused.
+          const to = b.results === true ? placesOf(b) : undefined, id = text(b.id, 'a name');
+          const said = members.addJob(me, { id: text(b.id, 'a name'), at: text(b.at, 'when it runs'), repo: text(b.repo, 'a repository'), agent: text(b.agent, 'an agent'), prompt: text(b.prompt, 'what it does'), budget: text(b.budget, 'a budget'), mode: text(b.mode, 'how it is delivered'), ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}) });
+          if (to) setPlaces(home, me, `job:${id}`, to);
+          return { said: `${said} Its result goes to ${placeWords(to)}.` };
+        } },
         'job-change': { run: (b) => ({ said: members.changeJob(me, text(b.id, 'a job'), text(b.what, 'what to do')) }) },
         'job-history': { run: () => ({ said: 'What your jobs did', lines: members.history(me).split('\n') }) },
       },
@@ -203,6 +263,9 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
       // Each of these can start the repository's own release or deployment.
       'github-release': { confirm: true, run: async (b) => ({ said: await github.release(p, b) }) },
       'github-workflow': { confirm: true, run: async (b) => ({ said: await github.start(p, b) }) },
+      'github-place': { confirm: true, run: async (b) => ({ said: await github.setPlace(p, b) }) },
+      'github-place-test': { run: async (b) => ({ said: await github.testPlace(p, b) }) },
+      'github-deploy': { confirm: true, run: async (b) => ({ said: await github.deploy(p, b) }) },
       'github-rerun': { confirm: true, run: async (b) => ({ said: await github.again(p, b) }) },
     } satisfies Record<string, WebAction>);
     if (p.authority !== 'auditor') for (const n of ['inbox-approve', 'inbox-reject', 'inbox-return', 'inbox-done', 'inbox-ignore']) {
@@ -244,6 +307,10 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
       'company-setting': recorded('company-setting'),
       role: { run: (b) => kept(assistants.turn(text(b.name, 'an assistant'), b.on === true)) },
       connection: { run: (b) => kept(assistants.connect(text(b.name, 'a connection'), b.on === true)) },
+      'role-custom': { run: (b) => {
+        const t = (k: string): string | undefined => (typeof b[k] === 'string' ? b[k] as string : undefined);
+        return kept(customizeRole({ root, home }, text(b.name, 'an assistant'), { instructions: t('instructions'), account: t('account'), model: t('model'), effort: t('effort') }, chatAccounts(root, home, true)));
+      } },
       'role-run': { run: async (b) => told(await assistants.runNow(text(b.name, 'an assistant'))) },
       'role-setup': { run: (b) => {
         const a = answersOf(b);
@@ -275,15 +342,16 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         if (!agentops.accounts().some((a) => a.id === id)) throw new Error(`no account ${id}`);
         agentops.saveAccounts(agentops.accounts().filter((a) => a.id !== id));
         known = undefined;
-        return { said: `${id} no longer answers the chat.` };
+        return { said: `${id} is removed. The chat and the assistants use the company's other accounts.` };
       } },
       'server-origin': { confirm: true, run: (b) => { const r = connectOrigin(root, text(b.repo, 'the repository')); synced(); return { said: `The company repository is connected${r.pushed ? ' and up to date' : ''}.` }; } },
       'server-sync': { run: () => {
+        copy();
         const r = syncCompany(root);
-        refreshHostRepos(home);
-        synced(r.problem);
-        if (r.problem) throw new Error(r.problem);
-        return { said: r.pushed ? 'Everything is up to date.' : 'The copies are up to date. The company repository is only on this server.' };
+        const grants = r.problem ? undefined : readGrants({ id: me, githubId: p.employee.githubId, login: p.employee.login }, true);
+        synced(r.problem ?? grants);
+        if (r.problem ?? grants) throw new Error(r.problem ?? grants);
+        return { said: `${r.pushed ? 'The company records and who may read what are up to date.' : 'Who may read what is up to date. The company repository is only on this server.'} The copies of the repositories follow in a few minutes.` };
       } },
       'server-repo-add': { run: (b) => { const r = addHostRepo(home, text(b.repo, 'the repository')); return { said: `The chat can answer from ${r.repo}, for people whose teams have it.` }; } },
       'server-repo-remove': { confirm: true, run: (b) => { const r = text(b.repo, 'the repository'); removeHostRepo(home, r); return { said: `${r} is no longer kept here.` }; } },
@@ -294,7 +362,7 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
         return { said: on ? `${id} can run their own jobs here.` : `${id}'s jobs here are stopped.` };
       } },
     };
-    for (const [n, a] of Object.entries(chatApps(me).actions)) mine[n] = { ...a, run: async (b) => { const r = (await a.run(b)) as { said: string }; return n === 'chat-app-test' ? r : kept(r.said); } };
+    for (const [n, a] of Object.entries(chatApps(me).actions)) mine[n] = { ...a, run: async (b) => { const r = (await a.run(b)) as { said: string }; return n === 'chat-app-test' || n === 'chat-link' ? r : kept(r.said); } };
     Object.assign(api.actions, mine);
     return api;
   }
@@ -302,11 +370,15 @@ export function hostedApi(o: { desk: ConnectDesk; keeper: GitHubKeeper; root: st
   return {
     forPerson, save, signIns,
     signInsChanged: () => { known = undefined; },
-    refresh: () => { synced(syncCompany(root).problem); refreshHostRepos(home); },
+    refresh: () => {
+      let problem = syncCompany(root).problem;
+      if (!problem) try { problem = readGrants({ id: 'onecrew', githubId: 0, login: 'onecrew' }); } catch (e) { problem = `GitHub did not say who may read what: ${(e as Error).message}`; }
+      synced(problem);
+      copy();
+    },
     // admin:org is what GitHub asks for inviting people and adding them to teams, which the People page does.
     githubSignIn: () => ({ command: 'sh', args: ['-c', githubLogin('admin:org')], env: process.env, cwd: home }),
-    // The account is made when someone signs it in, so an unused one never looks connected.
-    chatSignIn: () => { const id = (agentops.accounts().find((a) => a.id === 'chat') ?? addAccount('claude', 'chat', agentops)).id; return { command: 'claude', args: ['auth', 'login'], env: accountEnv(id, process.env, agentops), cwd: home }; },
+    agentSignIn: (id) => { known = undefined; return companySignIn(id, agentops, o.people, addAccount); },
     screen: () => ({ command: process.execPath, args: [onecrewEntry(), 'deck'], env: { ...process.env, ONECREW_SERVER: o.origin }, cwd: root }),
   };
 }

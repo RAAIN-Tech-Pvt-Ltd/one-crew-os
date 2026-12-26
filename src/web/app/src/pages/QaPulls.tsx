@@ -8,6 +8,7 @@ import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
 import { EmptyState, Loader, Notice, perform } from '../components/app.tsx';
 import { FormAction, type FormField } from '../components/forms.tsx';
+import { PageTabs } from '../components/PageTabs.tsx';
 import { Listed } from '../components/list.tsx';
 
 interface Moves { status?: string; addLabels?: string[]; removeLabels?: string[]; review?: string }
@@ -67,7 +68,8 @@ export function PullTests() {
           {d.auto && !d.ticking ? <Notice><span className="mb-2 block">This computer does not run scheduled jobs yet, so nothing starts by itself.</span><FormAction action="schedule-install" confirm label="Let this computer run them" size="sm" icon={Play} title="Run scheduled jobs on this computer?" submit="Turn it on" description="It adds an entry to this computer's own scheduler that looks for due jobs every 15 minutes, also when OneCrew is closed. onecrew schedule uninstall removes it." fields={[]} onDone={reload} /></Notice> : null}
           {d.problem ? <Notice>{d.problem}</Notice> : null}
         </CardContent></Card>
-      <Card className="overflow-hidden">{d.pulls.length ? <Listed items={d.pulls} text={(p) => `#${p.number} ${p.title} ${p.by ?? ''} ${p.said ?? ''}`} label="pull requests" filter={{ label: 'Result', of: (p) => outcomeOf(p).text }}>{(shown) => <ul aria-label="Pull requests" className="divide-y">{shown.map((p) => (
+      <PageTabs small param="part" label="Parts of pull request tests" tabs={[
+        { id: 'pulls', label: 'Pull requests', content: () => <Card className="overflow-hidden">{d.pulls.length ? <Listed items={d.pulls} text={(p) => `#${p.number} ${p.title} ${p.by ?? ''} ${p.said ?? ''}`} label="pull requests" filter={{ label: 'Result', of: (p) => outcomeOf(p).text }}>{(shown) => <ul aria-label="Pull requests" className="divide-y">{shown.map((p) => (
         <li key={p.number} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
           <div className="min-w-0 flex-1"><p className="break-words font-medium"><a className="hover:underline" href={p.url} target="_blank" rel="noreferrer">#{p.number} {p.title}<ExternalLink className="ml-1 inline size-3.5 text-muted-foreground" aria-label="opens GitHub" /></a></p>
             <p className="break-words text-sm text-muted-foreground">{[p.said && !p.stale ? p.said : '', p.by ? `by ${p.by}` : '', p.at ? when(p.at) : '', p.rounds ? `reworked by an agent ${p.rounds} ${p.rounds === 1 ? 'time' : 'times'}` : ''].filter(Boolean).join(' · ')}</p></div>
@@ -80,8 +82,9 @@ export function PullTests() {
               : <FormAction action="qa-pull" extra={{ number: p.number }} label={p.outcome && !p.stale ? 'Test again' : 'Test'} size="sm" icon={Play} title={`Test #${p.number}`} submit="Test it" onDone={reload}
                 fields={[...(d.environments.length ? [{ name: 'on', label: 'Where', kind: 'select' as const, options: [{ value: '', label: 'Its own version of the app' }, ...d.environments] }] : []), { name: 'post', label: 'Write the result on GitHub', kind: 'check', value: true }]} /> : null}
           </div>
-        </li>))}</ul>}</Listed> : <EmptyState icon={GitPullRequest} title="No pull request is open">Open one on GitHub and it is listed here with its test.</EmptyState>}</Card>
-      {can('qa-flow') ? <FlowCard d={d} onDone={reload} /> : null}
+        </li>))}</ul>}</Listed> : <EmptyState icon={GitPullRequest} title="No pull request is open">Open one on GitHub and it is listed here with its test.</EmptyState>}</Card> },
+        { id: 'after', label: 'What follows a test', show: can('qa-flow'), content: () => <FlowCard d={d} onDone={reload} /> },
+      ]} />
       <p className="flex items-start gap-2 text-sm text-muted-foreground"><FileCode2 className="mt-0.5 size-4 shrink-0" aria-hidden />How a pull request&apos;s app is started, or where its preview is, stands in .onecrew/qa.json under projects, pulls.</p>
     </div>)}</Loader>;
 }

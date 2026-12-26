@@ -14,7 +14,7 @@ export const liveFile = (runDir: string, caseId: string): string => join(runDir,
 export const FPS = 10;
 const MAX_FRAMES = 20_000;
 
-/** Takes pictures as they come, from a browser or a device, and turns them into a video. */
+/** Takes pictures as they come, from a browser or a device, and turns them into a video. A phone's own recorder is in stream.ts. */
 export class Film {
   private frames: { file: string; at: number }[] = [];
   private live: string;
@@ -32,6 +32,8 @@ export class Film {
     writeFileSync(`${this.live}.new`, jpeg);
     renameSync(`${this.live}.new`, this.live);
   }
+  /** Ends it without a video, because there is a better one. */
+  drop(): undefined { rmSync(this.live, { force: true }); rmSync(this.dir, { recursive: true, force: true }); }
   /** The video, or why there is none. The newest picture goes, so a viewer knows it is over. */
   async end(to: string): Promise<string | undefined> {
     rmSync(this.live, { force: true });

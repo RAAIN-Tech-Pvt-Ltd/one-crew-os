@@ -7,6 +7,7 @@ import { cn } from '../lib/utils.ts';
 import { Badge, type Tone } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
+import { LiveScreen } from '../components/LiveScreen.tsx';
 import { Loader, Notice, Section, perform } from '../components/app.tsx';
 
 interface Evidence { file: string; sha256: string; bytes: number; kind: string; step?: number }
@@ -33,9 +34,9 @@ function CaseView({ run, c, live }: { run: string; c: QaCaseRun; live: boolean }
     <div className="grid gap-4 @5xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)] @5xl:items-start">
       <Card className="overflow-hidden">
         <div className="flex items-center gap-2 border-b px-4 py-2 text-sm text-muted-foreground">{live ? <><Eye className="size-4" aria-hidden />Live, as it happens</> : shot ? `After step ${shot.step}` : 'No picture was kept'}</div>
-        {live ? <img src={`/api/qa-live?run=${encodeURIComponent(run)}&case=${encodeURIComponent(c.id)}`} alt={`The screen of ${c.name}, live`} className="block min-h-48 w-full bg-muted/40 object-contain" />
-          : shot ? <img src={fileUrl(run, shot)} alt={`The screen after step ${shot.step}`} className="block w-full bg-muted/40 object-contain" /> : null}
-        {!live && video ? <div className="border-t p-3"><video controls preload="metadata" className="w-full rounded-md" src={fileUrl(run, video)} aria-label={`Video of ${c.name}`} /></div> : null}
+        {live ? <LiveScreen run={run} id={c.id} name={`The screen of ${c.name}, live`} video={c.target === 'android'} />
+          : shot ? <img src={fileUrl(run, shot)} alt={`The screen after step ${shot.step}`} className="block max-h-[80vh] w-full bg-muted/40 object-contain" /> : null}
+        {!live && video ? <div className="border-t p-3"><video controls preload="metadata" className="max-h-[80vh] w-full rounded-md" src={fileUrl(run, video)} aria-label={`Video of ${c.name}`} /></div> : null}
       </Card>
       <Card className="grid gap-5 p-5">
         <div className="grid gap-2"><div className="flex flex-wrap items-center gap-2"><Badge variant={CASE_STATES[c.state]?.tone ?? 'secondary'}>{CASE_STATES[c.state]?.name ?? c.state}</Badge>{c.how === 'script' ? <Badge>From its script</Badge> : null}<span className="text-sm text-muted-foreground">{c.target}</span></div><h2 className="font-semibold leading-snug">{c.name}</h2>{c.reason ? <p className={cn('text-sm', c.state === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{c.reason}</p> : null}</div>

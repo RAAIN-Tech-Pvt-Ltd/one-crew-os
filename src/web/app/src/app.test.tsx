@@ -91,7 +91,7 @@ beforeEach(() => {
       const name = url.slice('/api/action/'.length);
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       writes.push({ name, body, csrf: new Headers(init?.headers).get('x-onecrew-csrf') });
-      return new Response(JSON.stringify({ result: { said: `${name} done` } }), { status: 200 });
+      return new Response(JSON.stringify({ result: { said: `${name} done`, ...(name === 'chat-link' ? { code: 'join-1', url: 'https://t.me/crew_bot?start=join-1' } : {}) } }), { status: 200 });
     }
     const name = url.replace(/^\/api\//, '').split('?')[0]!;
     const r = reads[name];
@@ -105,10 +105,14 @@ const chatApps = {
     { app: 'whatsapp', name: 'WhatsApp', connected: true, as: '+977 980', answers: false, paste: { address: 'https://crew.acme.test/hooks/whatsapp', word: 'a-word' } }, { app: 'telegram', name: 'Telegram', connected: false, answers: false }],
   origin: 'https://crew.acme.test', connected: ['discord', 'whatsapp'], people: [{ id: 'lee', contact: { discord: '123456789012345678' } }],
 };
+/** Opens one part of a page, as a person does. */
+const part = (name: string | RegExp) => { fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 }); };
 const open = async (path: string) => { history.replaceState(null, '', '/app' + path); render(<App />); };
 
 // A page's code loads when it is first opened. It is loaded here once, so a busy computer does not spend a test's wait on it.
 beforeAll(() => Promise.all(Object.values(import.meta.glob(['./pages/*.tsx', './components/*Panel.tsx'])).map((load) => load())), 60_000);
+
+const mySettings = { words: { chat: '', agents: '', roles: {} }, results: {}, assistants: [{ name: 'ceo', title: 'CEO assistant' }], places: { repos: ['acme/shop'], folders: [], apps: [{ value: 'slack', label: 'Slack' }] }, models: { claude: ['opus', 'sonnet'], codex: ['gpt-5'] }, reads: true };
 
 describe('the web app', () => {
   it('has a page for every entry in the sidebar', () => {
@@ -242,7 +246,7 @@ describe('the web app', () => {
   it('lists the social accounts, starts a sign-in, says what is missing and asks before disconnecting', async () => {
     const tab = { location: { href: '' }, opener: {}, close: vi.fn() };
     vi.stubGlobal('open', vi.fn(() => tab));
-    await open('/connections');
+    await open('/connections?tab=company&part=social');
     const list = await screen.findByRole('list', { name: 'Social accounts' });
     expect(within(list).getByText('signed in until 2027-02-01 09:00')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Connect an account' }));
@@ -372,6 +376,7 @@ describe('the web app', () => {
     fireEvent.click(within(list).getByRole('button', { name: 'Test' }));
     expect(screen.getByRole('dialog').textContent).toContain('Read the change first');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    part('What follows a test');
     fireEvent.click(within(screen.getByText('When it fails').closest('li')!).getByRole('button', { name: 'Change' }));
     fireEvent.change(screen.getByLabelText('Move its issues to'), { target: { value: 'rework' } });
     await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' })); });
@@ -413,7 +418,7 @@ describe('the web app', () => {
   it('shows a newer version, and updates only after a yes', async () => {
     reads.session = { csrf: 'token-1', actions: [], update: '0.1.1' };
     reads.update = { version: '0.1.0', newer: [{ version: '0.1.1', url: '', at: '', notes: 'Faster start' }], checkedAt: Date.now(), installed: { method: 'git', canApply: true, command: 'onecrew upgrade' } };
-    await open('/settings');
+    await open('/settings?tab=version');
     expect(await screen.findByRole('link', { name: 'Update 0.1.1' })).toBeTruthy();
     expect(await screen.findByText('Faster start')).toBeTruthy();
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Update to 0.1.1' })); });
@@ -423,7 +428,7 @@ describe('the web app', () => {
   });
 
   it('changes a company setting from the same list as the terminal', async () => {
-    await open('/settings');
+    await open('/settings?part=people');
     fireEvent.change(await screen.findByLabelText('Adding a person needs'), { target: { value: '2' } });
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save: Adding a person needs' })); });
     await waitFor(() => expect(writes[0]).toMatchObject({ name: 'company-setting', body: { key: 'hiring', value: '2', confirm: true } }));
@@ -448,7 +453,7 @@ describe('the web app', () => {
   });
 
   it('saves a setting only once it changed', async () => {
-    await open('/settings');
+    await open('/settings?tab=computer');
     const field = await screen.findByLabelText('Default Projects');
     const save = field.closest('div.grid')!.querySelector('button')!;
     expect(save.disabled).toBe(true);
@@ -781,7 +786,7 @@ describe('the chat and the company server', () => {
   const hosted = (manages: boolean) => ({
     mode: 'server', address: 'https://crew.example.com', company: 'Acme', you: 'lee', manages, access: ['acme/shop'],
     mine: { allowed: true, github: true, running: true, agents: [{ id: 'claude', connected: true }, { id: 'codex', connected: false }], jobs: [{ id: 'nightly', at: 'daily 02:00', repo: 'acme/shop', agent: 'claude', mode: 'propose', paused: false, prompt: 'Run the tests' }] },
-    ...(manages ? { signIns: { github: true, installed: true, chat: [{ id: 'chat', signedIn: true }] }, chat: { accounts: [{ id: 'chat', provider: 'claude', label: 'Chat' }] }, origin: 'https://github.com/acme/acme-os.git', sync: null, repos: [], noJobs: null, allowed: ['lee'], employees: ['lee', 'kim'] } : {}),
+    ...(manages ? { signIns: { github: true, installed: true, chat: [{ id: 'chat', signedIn: true }], agents: [{ provider: 'codex', name: 'Codex', installed: true, next: 'chat-codex' }] }, models: { claude: ['opus'] }, chat: { accounts: [{ id: 'chat', provider: 'claude', label: 'Chat' }] }, origin: 'https://github.com/acme/acme-os.git', sync: null, repos: [], noJobs: null, allowed: ['lee'], employees: ['lee', 'kim'] } : {}),
   });
 
   it('shows a member only their own jobs and sign-ins, and an administrator the server too', async () => {
@@ -800,7 +805,7 @@ describe('the chat and the company server', () => {
 
   it('lets an administrator choose the chat account, model and thinking on the page', async () => {
     reads.server = hosted(true);
-    await open('/server');
+    await open('/connections?tab=company&part=ai');
     fireEvent.click(await screen.findByRole('button', { name: /Account, model and thinking/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/Account/), { target: { value: 'chat' } });
@@ -827,21 +832,34 @@ describe('the chat and the company server', () => {
     reads['github-work'] = { pulls: [{ number: 3, title: 'Fix the total', by: 'lee', draft: true, from: 'fix', into: 'main', at: new Date().toISOString(), url: 'https://github.com/acme/shop/pull/3' }], issues: [] };
     reads['github-checks'] = { branch: 'main', runs: [{ id: 9, name: 'Tests', title: 'Fix the total', branch: 'fix', state: 'failure', at: new Date().toISOString(), url: 'https://github.com/x' }], workflows: [{ id: 5, name: 'Deploy' }] };
     reads['github-releases'] = { branch: 'main', releases: [{ id: 1, tag: 'v1.0.0', name: 'First', draft: false, prerelease: false, by: 'lee', at: new Date().toISOString(), notes: 'Hello', url: 'https://github.com/y' }] };
+    reads['github-places'] = { branch: 'main', testing: true, deploying: true, environments: [{ name: 'staging', urls: { app: 'https://staging.acme.test' }, tests: 'tag:smoke', approval: false, deploys: true }] };
     localStorage.removeItem('onecrew.github.repo');
+    history.replaceState(null, '', '/app/qa');
     const git = render(<GitHubGitPage />);
     expect((await screen.findByText('Fix the total')).closest('a')!.getAttribute('href')).toBe('https://github.com/acme/shop/pull/3');
     git.unmount();
     const qa = render(<GitHubQaPage />);
+    await screen.findByRole('tab', { name: 'Workflow runs' });
+    part('Workflow runs');
     fireEvent.click(await screen.findByRole('button', { name: /Run failed jobs again/ }));
     await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run again' })); });
     expect(writes.at(-1)).toMatchObject({ name: 'github-rerun', body: { repo: 'acme/shop', run: 9, confirm: true } });
     qa.unmount();
+    history.replaceState(null, '', '/app/pipeline');
     reads['github-deployments'] = { environments: [{ name: 'production', approval: true, last: { ref: 'v1.0.0', state: 'success', at: new Date().toISOString(), by: 'lee', url: 'https://acme.test' } }, { name: 'staging', approval: false }] };
     reads.pipeline = { remote: { computers: [] } };
     const pipeline = render(<GitHubPipelinePage />);
     expect(await screen.findByText('Live')).toBeTruthy();
     expect(screen.getByText(/needs an approval on GitHub/)).toBeTruthy();
     expect(screen.queryByText(/None of your computers/)).toBeNull();
+    const staging = within(screen.getAllByText('staging').map((e) => e.closest('li')).find(Boolean)!);
+    fireEvent.click(staging.getByRole('button', { name: 'Test' }));
+    await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Test it' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'github-place-test', body: { repo: 'acme/shop', environment: 'staging', cases: 'tag:smoke' } });
+    fireEvent.click(staging.getByRole('button', { name: 'Deploy' }));
+    await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Deploy it' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'github-deploy', body: { environment: 'staging', branch: 'main', test: true, confirm: true } });
+    part('Releases');
     expect(await screen.findByText('First')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Publish a release/ })).toHaveLength(1);
     pipeline.unmount();
@@ -851,11 +869,22 @@ describe('the chat and the company server', () => {
     expect(screen.queryByRole('button', { name: /Publish a release/ })).toBeNull();
   });
 
+  it('links a person in a chat app with a code, and says when it is done', async () => {
+    const { MyChatApps } = await import('./components/ChatApps.tsx');
+    reads['chat-links'] = { apps: [{ app: 'telegram', name: 'Telegram', linked: false }, { app: 'discord', name: 'Discord', linked: true }] };
+    render(<MyChatApps />);
+    const press = await screen.findByRole('button', { name: /Link me ?in Telegram/ });
+    await flush(async () => { fireEvent.click(press); });
+    expect(writes.at(-1)).toMatchObject({ name: 'chat-link', body: { app: 'telegram' } });
+    expect((await screen.findByRole('link', { name: /Open Telegram/ })).getAttribute('href')).toBe('https://t.me/crew_bot?start=join-1');
+    expect(screen.getByRole('button', { name: /Link again ?in Discord/ })).toBeTruthy();
+  });
+
   it('connects GitHub, Google Drive and Slack from one card, with a key file as the second way', async () => {
-    const { ServerPage } = await import('./pages/Server.tsx');
     const connect = { github: null, google: { clientId: null, back: 'https://crew.acme.test/connect/google' }, slack: { clientId: '1.2', make: 'https://api.slack.com/apps?new_app=1' } };
-    reads.server = { mode: 'server', address: 'https://crew.acme.test', company: 'Acme', you: 'dana', manages: true, access: [], mine: { allowed: false, why: 'Ask an owner', agents: [], jobs: [], github: false }, signIns: { installed: true, github: true, chat: [] }, chat: { accounts: [] }, connect, note: { ok: false, text: 'It was refused on the other page' }, drive: { folders: 0, of: 20 }, repos: [], allowed: [], employees: [] };
-    render(<ServerPage />);
+    reads.server = { mode: 'server', address: 'https://crew.acme.test', company: 'Acme', you: 'dana', manages: true, access: [], mine: { allowed: false, why: 'Ask an owner', agents: [], jobs: [], github: false }, signIns: { installed: true, github: true, chat: [], agents: [] }, chat: { accounts: [] }, connect, note: { ok: false, text: 'It was refused on the other page' }, drive: { folders: 0, of: 20 }, repos: [], allowed: [], employees: [] };
+    reads['chat-apps'] = chatApps;
+    await open('/connections?tab=company');
     expect(await screen.findByText(/HR, Finance and Legal too, so share it with the company owners only/)).toBeTruthy();
     expect(screen.getByText('It was refused on the other page')).toBeTruthy();
     const row = (name: string) => within(screen.getByText(name, { selector: 'p' }).closest('li')!);
@@ -877,6 +906,8 @@ describe('the chat and the company server', () => {
     await flush(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in with Google' })); });
     expect(writes.at(-1)).toMatchObject({ name: 'connect-start', body: { kind: 'google', clientId: '1.apps.googleusercontent.com', confirm: true } });
 
+    part('Chat apps');
+    await screen.findByText('Slack', { selector: 'p' });
     // Slack is known here already, so connecting is one press and asks for nothing.
     await flush(async () => { fireEvent.click(row('Slack').getByRole('button', { name: /^Connect/ })); });
     expect(writes.at(-1)).toMatchObject({ name: 'connect-start', body: { kind: 'slack', confirm: true } });
@@ -884,7 +915,7 @@ describe('the chat and the company server', () => {
 
   it('connects the chat apps on the Connections page, says what is left to do, and who is who', async () => {
     reads['chat-apps'] = chatApps;
-    await open('/connections');
+    await open('/connections?tab=company&part=chat');
     const row = (name: string) => within(screen.getByText(name, { selector: 'p' }).closest('li')!);
     await screen.findByText('Discord', { selector: 'p' });
     expect(row('Discord').getByRole('link', { name: /Add to your server/ }).getAttribute('href')).toContain('client_id=1');
@@ -896,6 +927,7 @@ describe('the chat and the company server', () => {
     fireEvent.change(within(screen.getByRole('dialog')).getByLabelText('Bot token'), { target: { value: '1:a' } });
     await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Connect' })); });
     expect(writes.at(-1)).toMatchObject({ name: 'chat-app-connect', body: { app: 'telegram', token: '1:a', confirm: true } });
+    part('People in chat apps');
     fireEvent.click(row('lee').getByRole('button', { name: 'Change' }));
     fireEvent.change(screen.getByLabelText(/WhatsApp number/), { target: { value: '+9779800000000' } });
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
@@ -965,6 +997,7 @@ describe('the chat and the company server', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Run tests' }))[1]!);
     await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' })); });
     expect(writes[0]).toMatchObject({ name: 'qa-start', body: { on: 'staging', tag: 'smoke' } });
+    part(/Bugs found/);
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'File on GitHub' })); });
     expect(writes[1]).toMatchObject({ name: 'inbox-approve', body: { id: 'I-9' } });
   });
@@ -985,7 +1018,7 @@ describe('the chat and the company server', () => {
   });
 
   it('shows what coding agents did for the company, and how to turn the record on', async () => {
-    await open('/runs');
+    await open('/runs?tab=team');
     expect(await screen.findByText('Agent work is not recorded for the company')).toBeTruthy();
     const total = { name: 'dana', runs: 3, hours: 1.5, commits: 2, checked: 2, passed: 1, tokens: 9, costUsd: 0, unpriced: 3 };
     reads['team-work'] = { kept: true, days: 30, runs: 3, people: [total], agents: [{ ...total, name: 'claude opus' }], repositories: [], latest: [], bad: 0 };
@@ -994,5 +1027,38 @@ describe('the chat and the company server', () => {
     expect(screen.getByText('Not reported')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Show agent work'), { target: { value: 'agents' } });
     expect(await screen.findByText('claude opus')).toBeTruthy();
+  });
+
+  it('hands a report on: marked as read, asked about, made an issue, and shows whose each is', async () => {
+    reads['my-settings'] = mySettings;
+    reads.briefings = { briefings: [{ id: 'I-3', title: 'Three deals are late', role: 'ceo', status: 'open', updatedAt: Date.now(), text: ['Acme has not answered.'] }], reads: true, mine: [{ id: 'R1', from: 'job:nightly', title: 'nightly finished', lines: ['Updated two packages.'], at: Date.now() }] };
+    await open('/briefings');
+    expect(await screen.findByText('Acme has not answered.')).toBeTruthy();
+    await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mark as read' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'inbox-done', body: { id: 'I-3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make an issue' }));
+    await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Open the issue' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'report-send', body: { id: 'I-3', repo: 'acme/shop' } });
+    part('Your jobs');
+    expect(await screen.findByText('Updated two packages.')).toBeTruthy();
+    expect(location.search).toBe('?tab=yours');
+  });
+
+  it('lets a person set how an assistant works for the company and for them, with the models of the account chosen', async () => {
+    reads['my-settings'] = mySettings;
+    reads.server = { mode: 'computer', chat: { accounts: [{ id: 'claude', provider: 'claude', label: '' }, { id: 'codex', provider: 'codex', label: '' }] }, models: mySettings.models };
+    reads.roles = { ...(reads.roles as object), roles: [{ ...(reads.roles as { roles: object[] }).roles[0]!, name: 'ceo', title: 'CEO assistant', custom: { instructions: 'Numbers first' } }] };
+    await open('/roles');
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    const box = within(screen.getByRole('dialog'));
+    fireEvent.change(box.getByLabelText('Account'), { target: { value: 'codex' } });
+    expect(within(box.getByLabelText('Model')).queryByText('sonnet')).toBeNull();
+    fireEvent.change(box.getByLabelText('Model'), { target: { value: 'gpt-5' } });
+    await flush(async () => { fireEvent.click(box.getByRole('button', { name: 'Save' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'role-custom', body: { name: 'ceo', instructions: 'Numbers first', account: 'codex', model: 'gpt-5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'For me' }));
+    fireEvent.change(screen.getByLabelText(/Your instructions/), { target: { value: 'In a table' } });
+    await flush(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' })); });
+    expect(writes.at(-1)).toMatchObject({ name: 'my-words', body: { role: 'ceo', words: 'In a table' } });
   });
 });

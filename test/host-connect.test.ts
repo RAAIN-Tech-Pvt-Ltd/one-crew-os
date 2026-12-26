@@ -71,7 +71,7 @@ test('GitHub is connected by making and installing the company\'s app, and the s
   assert.ok(String(manifest(ORIGIN, 'A company with a very long name indeed').name).length <= 34);
 
   const state = stateOf(go.url);
-  assert.equal((await desk.back('github', q({ code: 'good-code-1', state }), boss, 'another-session', true)).to, '/app/connections');
+  assert.equal((await desk.back('github', q({ code: 'good-code-1', state }), boss, 'another-session', true)).to, '/app/connections?tab=company');
   assert.equal(readApp(home), undefined, 'a sign-in is finished only in the browser that began it');
   const again = stateOf(desk.start('github', boss, 's1', { org: 'acme' }).url);
   assert.equal((await desk.back('github', q({ code: 'good-code-1', state: again }), boss, 's1', true)).to, 'https://github.com/apps/onecrew-os-acme/installations/new');
@@ -202,7 +202,7 @@ test('over the web: owners connect, the way back needs the session, and GitHub m
     assert.equal((await call('GET', `${back}&here=1`)).headers.location, '/');
     assert.equal(existsSync(join(home, 'host', 'github-app.json')), false);
     assert.match(String((await call('GET', `${back}&here=1`, { cookie: boss.cookie })).headers.location), /apps\/onecrew-os-acme\/installations\/new$/);
-    assert.equal((await call('GET', '/connect/installed?here=1', { cookie: boss.cookie })).headers.location, '/app/connections');
+    assert.equal((await call('GET', '/connect/installed?here=1', { cookie: boss.cookie })).headers.location, '/app/connections?tab=company');
     assert.deepEqual(given, ['ghs_1']);
     const seen = JSON.parse((await call('GET', '/api/server', { cookie: boss.cookie })).body);
     assert.deepEqual(seen.connect.github, { owner: 'acme', app: 'onecrew-os-acme', installed: true });
@@ -214,7 +214,7 @@ test('over the web: owners connect, the way back needs the session, and GitHub m
     assert.ok(!(await session(dev.cookie)).host.pages.includes('/posts'));
     assert.equal((await call('GET', '/api/social-accounts', { cookie: dev.cookie })).status, 404);
     assert.equal((await call('GET', '/api/media/../../secret.txt', { cookie: boss.cookie })).status, 404);
-    assert.match(String((await call('GET', '/connect/social?code=c&state=x&here=1', { cookie: boss.cookie })).headers.location), /^\/app\/connections\?problem=nothing%20is%20being%20connected/);
+    assert.match(String((await call('GET', '/connect/social?code=c&state=x&here=1', { cookie: boss.cookie })).headers.location), /^\/app\/connections\?tab=company&part=social&problem=nothing%20is%20being%20connected/);
     assert.match(String((await call('GET', '/connect/social?code=c&state=x&here=1', { cookie: dev.cookie })).headers.location), /problem=you%20may%20not/);
     assert.equal(JSON.parse((await call('GET', '/api/server', { cookie: dev.cookie })).body).connect, undefined);
   } finally { await site.stop(); s.closeAllConnections(); s.close(); }

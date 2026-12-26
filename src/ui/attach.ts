@@ -59,9 +59,10 @@ export async function handTerminal<T>(body: () => Promise<T>, o: HandOptions = {
   try { return await body(); }
   finally {
     try {
-      if (output.isTTY) output.write(MODES_OFF);
       const drop = () => undefined;
       if (input.isTTY) input.setRawMode?.(true);
+      // With raw input on: Windows passes a change of the mouse on only then.
+      if (output.isTTY) output.write(MODES_OFF);
       input.on('data', drop);
       input.resume();
       await new Promise((r) => setTimeout(r, o.settleMs ?? 150));
