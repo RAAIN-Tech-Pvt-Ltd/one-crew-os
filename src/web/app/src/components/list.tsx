@@ -9,7 +9,7 @@ import { Input, NativeSelect } from './ui/input.tsx';
 const SHORT = 8;
 
 export interface Filter<T> { label: string; /** The value to narrow by. */ of: (item: T) => string; name?: (value: string) => string }
-export interface Listing<T> { shown: T[]; found: number; total: number; q: string; setQ: (q: string) => void; pick: string; setPick: (v: string) => void; choices: string[]; page: number; pages: number; from: number; setPage: (n: number) => void }
+export interface Listing<T> { shown: T[]; /** Everything found, on every page. */ all: T[]; found: number; total: number; q: string; setQ: (q: string) => void; pick: string; setPick: (v: string) => void; choices: string[]; page: number; pages: number; from: number; setPage: (n: number) => void }
 
 export function useList<T>(items: readonly T[], text: (item: T) => string, { size = 20, filter }: { size?: number; filter?: Filter<T> } = {}): Listing<T> {
   const [q, setWords] = useState(''), [pick, setChoice] = useState(''), [at, setPage] = useState(0);
@@ -19,7 +19,7 @@ export function useList<T>(items: readonly T[], text: (item: T) => string, { siz
   const chosen = choices.includes(pick) ? pick : '';
   const found = items.filter((i) => (!chosen || filter!.of(i) === chosen) && (!words.length || ((t) => words.every((w) => t.includes(w)))(text(i).toLowerCase())));
   const pages = Math.max(1, Math.ceil(found.length / size)), page = Math.min(at, pages - 1), from = page * size;
-  return { shown: found.slice(from, from + size), found: found.length, total: items.length, q, setQ: (v) => { setWords(v); setPage(0); }, pick: chosen, setPick: (v) => { setChoice(v); setPage(0); }, choices, page, pages, from, setPage };
+  return { shown: found.slice(from, from + size), all: found, found: found.length, total: items.length, q, setQ: (v) => { setWords(v); setPage(0); }, pick: chosen, setPick: (v) => { setChoice(v); setPage(0); }, choices, page, pages, from, setPage };
 }
 
 /** The search and the choice above a list; nothing for a short one. */

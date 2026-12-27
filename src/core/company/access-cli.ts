@@ -9,6 +9,7 @@ import { CompanyView } from '../host/company-view.ts';
 import { dataHome } from '../paths.ts';
 import { proveActor } from './signin-rule.ts';
 import { documentFile, documentsFor, moveDocuments, planMove, type Doc, type MovePlan } from './documents.ts';
+import { MORE_ACCESS_HELP, moreAccess, wireHere, type AccessWire, type WireDeps } from './access-more-cli.ts';
 import { cleanPath, endAccess, giveAccess, holds, keepApart, readDocAccess, toWords } from './doc-access.ts';
 import { ghApi, type GitHubApi } from '../roles/github.ts';
 import { employees, resolve, type Resolved } from './people.ts';
@@ -19,29 +20,33 @@ onecrew company documents move <from> <to> [--yes] [--as <id>]   show what movin
 export const ACCESS_HELP = `onecrew company access [show] [--as <id>]   who may open which company documents, and by whose rule
 onecrew company access give <folder|all> <everyone|role:<role>|department:<name>|team:<name>|person:<id>> <view|edit|manage> [--until <date>] [--as <id>]   open a folder or file
 onecrew company access end <rule> [--as <id>]   end a rule
-onecrew company access apart <folder> on|off [--as <id>]   keep a folder closed to the rules of the folders above it`;
+onecrew company access apart <folder> on|off [--as <id>]   keep a folder closed to the rules of the folders above it
+${MORE_ACCESS_HELP}`;
 
-export interface AccessDeps { api?: GitHubApi; view?: Pick<CompanyView, 'address' | 'take'>; onServer?: boolean }
+export interface AccessDeps { api?: GitHubApi; view?: Pick<CompanyView, 'address' | 'take'>; onServer?: boolean; more?: WireDeps }
 const flag = (a: readonly string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
 const words = (a: readonly string[]): string[] => a.filter((x, i) => !x.startsWith('--') && !(i > 0 && ['--as', '--to', '--until'].includes(a[i - 1]!)));
 
 interface Rules { rules: { id: string; path: string; words: string; level: string; until?: string; by: string; over: boolean }[]; apart: string[] }
 /** The same few things, from the server or from the folder here. */
 interface Source {
+  wire: AccessWire;
   documents: () => Promise<Doc[]>; file: (path: string) => Promise<Buffer>; plan: (from: string, to: string) => Promise<MovePlan>; move: (p: MovePlan) => Promise<string>; rules: () => Promise<Rules>;
   give: (i: { path: string; to: string; level: string; until?: string }) => Promise<string>; end: (id: string) => Promise<string>; apart: (path: string, on: boolean) => Promise<string>;
 }
 function fromServer(v: Pick<CompanyView, 'take'>): Source {
   const read = <T>(name: string, q: Record<string, string> = {}): Promise<T> => v.take<T>('GET', `read/${name}?${new URLSearchParams(q)}`);
-  const act = async (name: string, b: object): Promise<string> => (await v.take<{ result: { said: string } }>('POST', `do/${name}`, { ...b, confirm: true })).result.said;
+  const does = async (name: string, b: object): Promise<{ said: string; lines?: string[] }> => (await v.take<{ result: { said: string; lines?: string[] } }>('POST', `do/${name}`, { ...b, confirm: true })).result, act = async (name: string, b: object): Promise<string> => (await does(name, b)).said;
   return {
+    wire: { read, act: does },
     documents: async () => (await read<{ documents: Doc[] }>('documents')).documents, file: async (path) => Buffer.from((await read<{ data: string }>('document-file', { path })).data, 'base64'),
     plan: (from, to) => read('document-move', { from, to }), move: (p) => act('document-move', { from: p.from, to: p.to, hash: p.hash }), rules: () => read('access'),
     give: (i) => act('access-give', i), end: (id) => act('access-end', { id }), apart: (path, on) => act('access-apart', { path, on }),
   };
 }
-function here(root: string, p: Resolved): Source {
+function here(root: string, p: Resolved, more?: WireDeps): Source {
   return {
+    wire: wireHere(root, p, more),
     documents: async () => documentsFor(root, p), file: async (path) => documentFile(root, p, path).bytes, plan: async (from, to) => planMove(root, p, { from, to }), move: async (m) => moveDocuments(root, p, m),
     rules: async () => { const a = readDocAccess(root), sees = ['company_owner', 'system_administrator', 'auditor'].includes(p.authority); if (!sees) throw new Error('the rules are for a company owner, an administrator or an auditor; company documents list shows what you may open'); return { apart: a.apart, rules: a.rules.map((r) => ({ ...r, words: toWords(r.to), over: !holds(r) })) }; },
     give: async (i) => giveAccess(root, p, i), end: async (id) => endAccess(root, p, id), apart: async (path, on) => keepApart(root, p, path, on),
@@ -56,7 +61,7 @@ export async function documentsCommand(args: string[], root: string, out: (t: st
     if (!away && !employees(root).length) { out('No company is set up here. Set one up with onecrew company setup, or connect to your company\'s server with onecrew host connect <address>.'); return 0; }
     let s: Source;
     if (away) s = fromServer(view);
-    else { const id = proveActor(root, flag(args, 'as') ?? 'me', deps.api ?? ghApi) ?? '', p = resolve(root, id); if (!p) throw new Error(`${id} is not in the people of this company`); s = here(root, p); }
+    else { const id = proveActor(root, flag(args, 'as') ?? 'me', deps.api ?? ghApi) ?? '', p = resolve(root, id); if (!p) throw new Error(`${id} is not in the people of this company`); s = here(root, p, deps.more); }
     if (docs && (!sub || sub === 'list')) {
       const all = (await s.documents()).filter((d) => !a || d.path === cleanPath(a) || d.path.startsWith(`${cleanPath(a)}/`));
       for (const d of all) out(`${d.level.padEnd(7)} ${d.path}`);
@@ -74,6 +79,8 @@ export async function documentsCommand(args: string[], root: string, out: (t: st
       return 0;
     }
     if (docs) return help();
+    const done = await moreAccess(args.slice(1), s.wire, out);
+    if (done !== undefined) return done;
     if (!sub || sub === 'show') {
       const r = await s.rules();
       for (const x of r.rules) out(`${x.id}  ${x.over ? 'ended ' : x.level.padEnd(6)}  ${(x.path || 'all documents').padEnd(32)} ${x.words}${x.until ? ` until ${x.until}` : ''}  (by ${x.by})`);

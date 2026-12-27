@@ -2,6 +2,7 @@
  * The chat and the Company server page on a person's own computer. The chat is `ChatService`, as `onecrew chat` uses it;
  * the page connects this computer to the company's server, as `onecrew host connect` does.
  */
+import { setConversations, setSync, syncLine, syncView } from '../core/host/sync.ts';
 import { chatAccounts, chatAgent, setChatAgent } from '../core/chat/agent.ts';
 import { askerHere } from '../core/chat/cli.ts';
 import { ChatService } from '../core/chat/service.ts';
@@ -17,6 +18,7 @@ import { readSettings } from '../core/roles/pack.ts';
 import { readSchedule } from '../core/schedule/file.ts';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { dayApi } from './day-api.ts';
 import { minePageApi, modelsOf } from './mine-page.ts';
 import { chatApi } from './chat-api.ts';
 import type { WebAction } from './server.ts';
@@ -45,15 +47,18 @@ export function chatPageApi(o: { root: string; home: string; companions: () => C
     github: signedOutOfGitHub,
     send: (r, to) => handHere(o.root, r, to, { home: o.home }),
   });
+  const day = dayApi({ root: o.root, home: o.home });
   return {
     endpoints: {
+      ...day.endpoints,
       chat: (q) => ({ ...talk.read(q), ready: chat.agent() !== undefined, answers: 'computer' }),
       'chat-follow': talk.follow,
       'chat-source': talk.source,
       ...mine.endpoints,
-      server: () => ({ mode: 'computer', connection: connection.view(), allows: allows(o.home), chat: { ...chatAgent(o.home), accounts: chatAccounts(o.root, o.home, false) }, models: modelsOf(new AgentOpsStore(join(o.home, 'agentops'))) }),
+      server: () => ({ mode: 'computer', connection: connection.view(), sync: { ...syncView(o.home), said: syncLine(syncView(o.home)) }, allows: allows(o.home), chat: { ...chatAgent(o.home), accounts: chatAccounts(o.root, o.home, false) }, models: modelsOf(new AgentOpsStore(join(o.home, 'agentops'))) }),
     },
     actions: {
+      ...day.actions,
       ...mine.actions,
       ...talk.actions,
       'server-chat-agent': { run: (b) => {
@@ -61,6 +66,10 @@ export function chatPageApi(o: { root: string; home: string; companions: () => C
         return { said: s.account ? `The chat answers with ${s.account}.` : 'The chat uses whichever connected account has room.' };
       } },
       'server-connect': { run: async (b) => ({ said: (await connection.connect(word(b.url))).code }) },
+      'server-sync': { run: (b) => {
+        if (typeof b.on !== 'boolean') throw new Error('on is true or false');
+        return { said: b.what === 'conversations' ? setConversations(o.home, b.on) : setSync(o.home, b.on) };
+      } },
       'server-runs': { confirm: true, run: (b) => ({ said: setAllows(o.home, word(b.allows)) }) },
       'server-disconnect': { confirm: true, run: async () => { await connection.disconnect(); return { said: 'This computer is no longer connected.' }; } },
     },

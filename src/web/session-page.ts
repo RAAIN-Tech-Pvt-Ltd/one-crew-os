@@ -33,10 +33,11 @@ export function sessionPageApi(o: { root: string; run: RunJob; running: () => Pr
   };
   const find = (id: unknown): PaneSession => { const s = panes().list().find((x) => x.id === id); if (!s) throw new Error(`no session ${String(id ?? '')}`); return s; };
   const conversationOf = (s: PaneSession) => {
-    const lines = panes().transcript(s.id, ROWS + 1), ask = asks(s.id);
+    const lines = [...panes().transcript(s.id, ROWS + 1), ...panes().drafted(s.id)], ask = asks(s.id);
     return {
       lines: lines.slice(-400), entries: conversation(lines.slice(-ROWS)), cut: lines.length > ROWS,
       ...(ask ? { ask: { tool: ask.tool, detail: ask.detail, ...(ask.tier ? { tier: ask.tier } : {}) } } : {}),
+      waiting: panes().waitingIn(s.id),
       set: { edits: s.edits, model: s.model ?? (s.mode === 'pinned' ? 'default' : 'auto'), effort: s.effort ?? 'default', mode: modeOf(s, ops()), allowed: s.allowed ?? [] },
       ...(s.activeModel ? { model: s.activeModel } : {}), ...(s.context?.used && s.context.window ? { full: Math.min(100, Math.round((s.context.used / s.context.window) * 100)) } : {}),
     };
@@ -79,7 +80,28 @@ export function sessionPageApi(o: { root: string; run: RunJob; running: () => Pr
         await tell(find(s.id), request);
         return { said: `${s.id} is working on it`, id: s.id };
       } },
-      'session-say': { run: async (b) => { const s = find(b.id); await tell(s, words(b.request)); return { said: `Sent to ${s.id}` }; } },
+      // The same conversation with another account: it carries on there, and the one here stays as it was.
+      'session-move': { run: async (b) => {
+        const s = find(b.id), to = connectedAccounts(ops()).find((a) => a.id === b.account);
+        if (!to || to.id === s.account) throw new Error('choose another of your connected agent accounts');
+        if ((await o.running()).includes(`agent:${s.id}`)) throw new Error(`${s.id} is still answering; stop it first`);
+        const made = panes().carryOn(s, to.provider as PaneSession['provider'], to.id);
+        return { said: `${made.id} carries it on with ${to.id}; say what to do next`, id: made.id };
+      } },
+      'session-say': { run: async (b) => {
+        const s = find(b.id), request = words(b.request);
+        // While it answers, the message waits and is sent by itself when the reply ends.
+        if ((await o.running()).includes(`agent:${s.id}`)) {
+          panes().wait(s.id, request);
+          // The reply may have ended just now, with nobody left to pick it up.
+          if ((await o.running()).includes(`agent:${s.id}`)) return { said: 'It is sent when this reply ends' };
+          const left = panes().unwait(s.id);
+          if (left.length) await tell(find(s.id), left.join('\n\n'));
+          return { said: `Sent to ${s.id}` };
+        }
+        await tell(s, [...panes().unwait(s.id), request].join('\n\n'));
+        return { said: `Sent to ${s.id}` };
+      } },
       // What the terminal sets with edits, /model, /thinking and /mode. A reply that is running keeps what it began with.
       'session-set': { run: async (b) => {
         const s = find(b.id), text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);

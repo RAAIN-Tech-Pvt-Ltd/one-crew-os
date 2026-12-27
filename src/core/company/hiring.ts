@@ -6,18 +6,20 @@
  * person who may approve hiring. They name no decision: one is recorded for them, marked with why it had one approver.
  */
 import { approve, archive, authorityFor, propose, requireDecision, hiresAlone } from './decisions.ts';
-import { departmentId, departments } from './departments.ts';
+import { findDepartment } from './department-list.ts';
+import { departments } from './departments.ts';
 import { addEmployee, employees, deciding, type Employee } from './people.ts';
 
 export function hire(root: string, e: Omit<Employee, 'status' | 'decision' | 'addedBy'>, o: { as?: string; decision?: string } = {}): Employee {
-  const all = employees(root);
+  const all = employees(root), recorded = findDepartment(departments(root).filter((d) => d.recorded), e.department);
+  if (recorded) e = { ...e, department: recorded.id };
   if (!all.some((x) => x.status === 'active' && x.authority === 'company_owner')) return addEmployee(root, e);
   if (!o.as) throw new Error('refused: adding a person is hiring; say who you are with --as <your id>');
   const by = deciding(root, o.as);
   const may = authorityFor(root, 'hiring') ?? [];
   if (!may.includes(by.authority)) throw new Error(`refused: hiring is approved by ${may.join(' or ')}; ${o.as} is ${by.authority}`);
   const units = departments(root);
-  if (units.some((d) => d.recorded) && !units.some((d) => d.id === departmentId(e.department))) throw new Error(`there is no department '${e.department}'; there ${units.length === 1 ? 'is' : 'are'} ${units.map((d) => d.id).join(', ')}. Add it first: onecrew company department add "${e.department}"`);
+  if (units.some((d) => d.recorded) && !findDepartment(units, e.department)) throw new Error(`there is no department '${e.department}'; there ${units.length === 1 ? 'is' : 'are'} ${units.map((d) => d.id).join(', ')}. Add it first: onecrew company department add "${e.department}"`);
   const alone = o.decision ? undefined : hiresAlone(root, by.employee.id);
   if (alone) {
     const who = { id: by.employee.id, kind: 'human' as const };

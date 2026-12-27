@@ -10,7 +10,7 @@ import type { GitHubApi } from '../core/roles/github.ts';
 import { readSchedule } from '../core/schedule/file.ts';
 import { ticking } from '../core/schedule/install.ts';
 import { makeReady, type Answers } from '../core/roles/ready.ts';
-import { answerItem, roleSpend, briefings, connectionRows, customizeRole, inboxEntries, roleRows, roleRuns, setConnection, setRepositories, switchRole, packsAt, type InboxAnswer, type MakeOptions, type Where } from '../core/roles/service.ts';
+import { answerItem, roleSpend, briefings, connectionRows, customizeRole, inboxEntries, pauseItem, pausesView, resumePause, roleRows, roleRuns, scheduleRole, setConnection, setRepositories, switchRole, packsAt, type InboxAnswer, type MakeOptions, type Where } from '../core/roles/service.ts';
 import { readSettings, ROLE_NAME } from '../core/roles/pack.ts';
 import { runNow } from '../core/host/assistants.ts';
 import { inventory } from '../core/company/repos.ts';
@@ -50,12 +50,12 @@ export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http, o: Partial<
         const role = q.get('role') || undefined;
         if (role !== undefined && !ROLE_NAME.test(role)) throw new Error('role is a role name, such as team-lead');
         // Notes sent to one role are this workspace's own: the hub's summaries do not say who a note went to.
-        return inScope({ items: [] }, () => ({ items: inboxEntries(w, q.get('all') === '1', role) }), (wide) => ({ items: role === undefined ? wideItems(wide, q.get('all') === '1') : [] }));
+        return inScope({ items: [], paused: [] } as { items: ReturnType<typeof inboxEntries>; paused: ReturnType<typeof pausesView> }, () => ({ items: inboxEntries(w, q.get('all') === '1', role), paused: pausesView(w) }), (wide) => ({ items: role === undefined ? wideItems(wide, q.get('all') === '1') : [] }));
       },
       briefings: () => inScope({ briefings: [] }, () => ({ briefings: briefings(w) }), (wide) => ({ briefings: wide.workspaces.flatMap((x) => x.briefings.map((b) => ({ ...b, workspace: x.workspace }))).sort((a, b) => b.at - a.at) })),
       roles: async () => {
         const waits = readSchedule(w.root).jobs.some((j) => j.check === 'role' && !j.runner && !j.paused);
-        return { ...roleRows(w), ...(waits ? { ticking: await ticking(w.root, w.home) } : {}) };
+        return { ...roleRows(w), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(waits ? { ticking: await ticking(w.root, w.home) } : {}) };
       },
       connections: () => ({
         connections: connectionRows(w), repositories: readSettings(w.root).repositories ?? [],
@@ -69,9 +69,12 @@ export function rolePagesApi(w: Where, api?: GitHubApi, http?: Http, o: Partial<
       'inbox-approve': { confirm: true, run: (b) => answer(b, 'approve') },
       'inbox-reject': { run: (b) => answer(b, 'reject') },
       'inbox-return': { run: (b) => answer(b, 'return') },
+      'inbox-pause': { run: (b) => ({ said: pauseItem(w, text(b.id, 'id'), { ...as(b), ...(api ? { api } : {}), ...(typeof b.scope === 'string' ? { scope: b.scope } : {}), ...(typeof b.length === 'string' ? { length: b.length } : {}) }) }) },
+      'inbox-resume': { run: (b) => ({ said: resumePause(w, text(b.id, 'id')) }) },
       'inbox-done': { run: (b) => answer(b, 'done') },
       role: { run: (b) => ({ said: switchRole(w, text(b.name, 'name'), b.on === true) }) },
       connection: { run: (b) => ({ said: setConnection(w.root, text(b.name, 'name'), b.on === true) }) },
+      'role-schedule': { run: (b) => ({ said: scheduleRole(w, text(b.name, 'name'), text(b.at, 'when it runs')) }) },
       'role-run': { run: async (b) => told(await runNow(w, text(b.name, 'name'))) },
       'role-setup': { run: (b) => {
         const name = text(b.name, 'name'), pack = packsAt(w).packs.find((p) => p.name === name);

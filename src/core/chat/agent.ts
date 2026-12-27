@@ -64,6 +64,16 @@ export function answererFor(root: string, home: string, server: boolean, over: P
   };
 }
 
+/** Like the answers of the chat, with what it cost where the agent says so. */
+export function reporterFor(root: string, home: string, server: boolean): ((prompt: string) => Promise<{ text: string; costUsd?: number }>) | undefined {
+  const usable = chatAccounts(root, home, server);
+  if (!usable.length) return undefined;
+  return (prompt) => {
+    const set = chatAgent(home), account = usable.some((a) => a.id === set.account) ? set.account : undefined;
+    return askApart(home, usable, server, prompt, { itemId: 'briefing', title: 'Write a scheduled report', signals: { kind: 'chat' }, brief: true, ...(account ? { account } : {}), ...(account && set.model ? { model: set.model } : {}) }, {});
+  };
+}
+
 type About = Pick<Parameters<typeof runTask>[1], 'itemId' | 'title' | 'signals' | 'phase' | 'brief' | 'account' | 'model' | 'effort'>;
 
 /** One question in an empty folder, to an agent that gets only what the prompt holds. */

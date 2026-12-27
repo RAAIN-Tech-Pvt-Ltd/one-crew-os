@@ -10,7 +10,7 @@ import { companyHands, handOver, parsePlaces, placeWords, type Desk, type Result
 
 const ENDED: Record<RunRecord['outcome'], string> = { passed: 'found nothing to do', found: 'finished', failed: 'failed', timeout: 'took too long', waiting: 'is waiting' };
 export const jobResult = (r: Pick<RunRecord, 'job' | 'outcome' | 'startedAt' | 'summary' | 'tail'>): Result => ({
-  of: `job:${r.job}`, title: `${r.job} ${ENDED[r.outcome]}`, lines: (r.summary?.length ? r.summary : r.tail).filter((l) => l.trim()).slice(0, 60), at: r.startedAt, found: r.outcome !== 'passed',
+  of: `job:${r.job}`, title: `${r.job} ${ENDED[r.outcome]}`, lines: (r.summary?.length ? r.summary : r.tail).filter((l) => l.trim()).slice(0, 400), at: r.startedAt, found: r.outcome !== 'passed',
 });
 /** What one run of an assistant left for a person: its report, its questions and its findings, as one result. */
 export function roleResult(role: string, title: string, items: readonly Item[], since: number): Result | undefined {
@@ -43,6 +43,7 @@ export async function handHere(root: string, r: Result, to: Places, o: Here): Pr
   });
 }
 
+export const placesChosen = (home: string, of: string): boolean => preferences(home, undefined).results?.[of] !== undefined;
 /** Shows or sets where the results of one job or assistant go on this computer; `none` goes back to how it came. */
 export function resultsHere(home: string, of: string, places?: string): string {
   if (places === 'none') savePreferences(home, undefined, (p) => ({ ...p, results: Object.fromEntries(Object.entries(p.results ?? {}).filter(([k]) => k !== of)) }));

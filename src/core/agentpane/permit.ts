@@ -102,11 +102,29 @@ export async function ask(store: PaneStore, id: string, tool: string, input: Rec
       await new Promise((r) => setTimeout(r, pollMs));
     }
     record('refused', { answer: 'no answer' });
+    // Said where the question is, so a refusal nobody gave is not a surprise at the end of the reply.
+    store.say(id, [`  answered: nobody, in ${Math.max(1, Math.round(waitMs / 60_000))} min`]);
     if (resume) where?.runs.move(where.run, resume, 'no answer; the tool was refused');
     return 'no';
   } finally {
     clearAsk(store, id);
   }
+}
+
+/**
+ * What to say at the end of a reply that was refused a tool, from what was asked in it: the person's own no is no
+ * error, and a question nobody answered says so. Undefined when the tool was refused without a question.
+ */
+export function refusal(lines: readonly string[], tool: string): string | undefined {
+  let asked = '', said = '';
+  for (const line of lines.slice(lines.findLastIndex((l) => l.startsWith('you> ')) + 1)) {
+    asked = /^\? (\S+)/.exec(line)?.[1] ?? asked;
+    const answer = /^ {2}answered: (\w+)/.exec(line)?.[1];
+    // Of several questions, one left unanswered is what the person does not know about.
+    if (asked === tool && answer && !/^(yes|always)$/.test(answer) && said !== 'nobody') said = answer;
+  }
+  if (!said) return undefined;
+  return said === 'nobody' ? `! ${tool} was not allowed. Its question was not answered in time. To allow it: allow ${tool}, then ask again` : `-- refused: you answered ${said} to ${tool}`;
 }
 
 interface Message { id?: number | string; method?: string; params?: Record<string, unknown> }

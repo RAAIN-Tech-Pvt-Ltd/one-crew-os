@@ -5,6 +5,7 @@
 import type { EntryView } from './protocol.ts';
 import type { QaRun } from './qa/runs.ts';
 import { readSchedule, writeSchedule } from './schedule/run.ts';
+import { resting } from './schedule/schedule.ts';
 
 export interface BackgroundEntry {
   /** Stable across reads: `<kind>:<name>`. */
@@ -22,7 +23,7 @@ export interface BackgroundEntry {
   stop: string;
 }
 
-export function listBackground(entries: EntryView[], schedule: { id: string; at: string; paused?: boolean }[], lastRun: Record<string, number>, qa: readonly QaRun[] = []): BackgroundEntry[] {
+export function listBackground(entries: EntryView[], schedule: { id: string; at: string; paused?: boolean; until?: string }[], lastRun: Record<string, number>, qa: readonly QaRun[] = []): BackgroundEntry[] {
   const out: BackgroundEntry[] = [];
   for (const e of entries) {
     if (e.state === 'idle') continue;
@@ -32,7 +33,7 @@ export function listBackground(entries: EntryView[], schedule: { id: string; at:
   for (const r of qa.filter((x) => x.state === 'running')) out.push({ id: `qa:${r.id}`, kind: 'qa', name: `${r.id} ${r.what}`, owner: 'qa', state: 'running', startedAt: r.startedAt, last: null, stop: `onecrew qa stop ${r.id}` });
   for (const j of schedule) {
     const ran = lastRun[j.id];
-    out.push({ id: `schedule:${j.id}`, kind: 'schedule', name: j.id, owner: 'schedule', state: j.paused ? 'stopped' : 'scheduled', startedAt: null, last: ran ? new Date(ran).toISOString().slice(0, 16).replace('T', ' ') + 'Z' : null, stop: `onecrew jobs stop schedule:${j.id}` });
+    out.push({ id: `schedule:${j.id}`, kind: 'schedule', name: j.id, owner: 'schedule', state: resting(j, new Date()) ? 'stopped' : 'scheduled', startedAt: null, last: ran ? new Date(ran).toISOString().slice(0, 16).replace('T', ' ') + 'Z' : null, stop: `onecrew jobs stop schedule:${j.id}` });
   }
   return out;
 }

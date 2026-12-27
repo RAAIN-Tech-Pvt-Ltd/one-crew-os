@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { onecrewEntry } from '../entry.ts';
 import { ghIn, type Gh } from '../git/github.ts';
 import type { GitHubApi } from '../roles/github.ts';
-import { addNote, RoleStore } from '../roles/store.ts';
+import { addNote, RoleStore, unanswered } from '../roles/store.ts';
 import type { RunRecord } from '../schedule/check-run.ts';
 import { runAgentJob } from '../schedule/agent-job.ts';
 import type { Job } from '../schedule/schedule.ts';
@@ -65,7 +65,7 @@ function settleAsked(store: RoleStore, n: number, now: number, why: string): voi
   for (const f of old) {
     f.status = 'done';
     f.history.push({ at: now, change: why });
-    for (const i of s.items) if (i.findingId === f.id && (i.status === 'open' || i.status === 'failed')) Object.assign(i, { status: 'read', result: why, updatedAt: now });
+    for (const i of s.items) if (i.findingId === f.id && unanswered(i)) Object.assign(i, { status: 'read', result: why, updatedAt: now });
   }
   store.save(s);
 }

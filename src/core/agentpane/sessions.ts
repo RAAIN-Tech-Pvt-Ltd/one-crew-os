@@ -12,6 +12,7 @@ import type { TaskKind } from '../routing/kinds.ts';
 import { withLock } from '../lock.ts';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { Handover } from './handover.ts';
+import { saidLines } from './transcript.ts';
 import type { PaneProvider } from './adapters.ts';
 import { forgetSession } from './rules.ts';
 
@@ -76,6 +77,15 @@ export const PANE_SECTIONS = ['outside'] as const;
 export type PaneSection = typeof PANE_SECTIONS[number];
 export interface PaneLayout { open: boolean; /** Whether the details are shown. */ info?: boolean; folded: PaneSection[]; /** The account used last in this workspace. */ account?: string }
 
+/**
+ * A line without what moves a terminal's cursor. A file with Windows line endings leaves a carriage return at the end
+ * of a line, and drawing it would write the rest of the row over the menu and the list at its left.
+ */
+const plain = (l: string): string => l.replace(/\u001b\[[\d;?]*[ -/]*[@-~]/g, '').replace(/\r+$/, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
+
+/** How much of a session is read for the screen: what its steps gave back is part of it. */
+export const SCREEN_LINES = 1500;
+
 export class PaneStore {
   readonly dir: string;
   readonly root: string;
@@ -117,6 +127,14 @@ export class PaneStore {
     });
   }
 
+  /** A session of another account that carries one on: its conversation goes along with the first request. */
+  carryOn(from: PaneSession, provider: PaneProvider, account: string): PaneSession {
+    const s: PaneSession = { ...this.create(provider, account), title: `${from.title} (from ${from.id})`.slice(0, 48), from: from.id, edits: from.edits };
+    this.save(s);
+    this.say(s.id, [`carries on ${from.id} (${from.provider} · ${from.account}): a summary of it, what changed, its checks and the shared context go with your first request`]);
+    return s;
+  }
+
   private lastNumber(): number {
     try { return Number(readFileSync(join(this.dir, 'last-session'), 'utf8')) || 0; } catch { return 0; }
   }
@@ -143,20 +161,43 @@ export class PaneStore {
       if (ids.length) writeJsonAtomic(join(this.dir, 'deleted.json'), [...new Set([...this.deleted(), ...ids])]);
       writeFileSync(join(this.dir, 'last-session'), String(Math.max(this.lastNumber(), Number(id.slice(1)) || 0)));
       writeJsonAtomic(join(this.dir, 'sessions.json'), this.list().filter((s) => s.id !== id));
-      for (const ext of ['log', 'request']) rmSync(join(this.dir, `${id}.${ext}`), { force: true });
+      for (const ext of ['log', 'request', 'waiting', 'draft']) rmSync(join(this.dir, `${id}.${ext}`), { force: true });
       // A personal rule aimed at this session no longer reaches it; one aimed only at deleted sessions goes.
       forgetSession(this.home, this.root, id);
     });
   }
 
+  /** Requests typed while the agent was answering, in order. */
+  waitingIn(id: string): string[] { return readRecord<string[]>(join(this.dir, `${id}.waiting`), []); }
+  wait(id: string, request: string): void { this.alone(() => { mkdirSync(this.dir, { recursive: true }); writeJsonAtomic(join(this.dir, `${id}.waiting`), [...this.waitingIn(id), request], 0o600); }); }
+  /** Takes them out, so each is sent once. */
+  unwait(id: string): string[] {
+    if (!existsSync(join(this.dir, `${id}.waiting`))) return [];
+    return this.alone(() => { const all = this.waitingIn(id); rmSync(join(this.dir, `${id}.waiting`), { force: true }); return all; });
+  }
+
+  /** Stops listing a conversation the program itself holds. */
+  hide(conversation: string): void {
+    this.alone(() => { mkdirSync(this.dir, { recursive: true }); writeJsonAtomic(join(this.dir, 'deleted.json'), [...new Set([...this.deleted(), conversation])]); });
+  }
+
   transcript(id: string, last = 400): string[] {
-    try { return readFileSync(join(this.dir, `${id}.log`), 'utf8').split('\n').slice(0, -1).slice(-last); } catch { return []; }
+    try { return readFileSync(join(this.dir, `${id}.log`), 'utf8').split('\n').slice(0, -1).slice(-last).map(plain); } catch { return []; }
   }
 
   say(id: string, lines: string[]): void {
     if (!lines.length) return;
     mkdirSync(this.dir, { recursive: true });
-    appendFileSync(join(this.dir, `${id}.log`), lines.map((l) => `${redact(l)}\n`).join(''));
+    appendFileSync(join(this.dir, `${id}.log`), lines.map((l) => `${redact(plain(l))}\n`).join(''));
+  }
+
+  /** The line the agent is writing now, not yet part of the transcript; empty takes it away. */
+  draft(id: string, text: string): void {
+    const file = join(this.dir, `${id}.draft`);
+    if (text) writeFileSync(file, redact(plain(text)), { mode: 0o600 }); else rmSync(file, { force: true });
+  }
+  drafted(id: string): string[] {
+    try { return saidLines(readFileSync(join(this.dir, `${id}.draft`), 'utf8')); } catch { return []; }
   }
 
   /** The request waits here between the screen and the process that runs it, so it is never a command argument. */

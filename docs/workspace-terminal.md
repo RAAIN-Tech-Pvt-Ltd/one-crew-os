@@ -79,6 +79,12 @@ What only reads or is easily undone runs at once. Anything else, such as stoppin
 is put in the box for you to read, and Enter sends it. An empty list says what the place is for, and Enter does the one
 thing that fills it.
 
+## Clocking in and out
+
+Where your company is set up, press F9 or click the clock at the top to start or end your working day. When this computer
+is signed in to your company's server, nobody asks for your id. Offline, the time is kept here and sent later. Home and the
+Inbox show your day and the commands you use most.
+
 ## Working with an agent
 
 The list at the left shows who needs you first, then what is working, then the recent sessions of all your accounts.
@@ -87,12 +93,25 @@ Conversations held outside OneCrew are folded at the end.
 | To | Press or type |
 | --- | --- |
 | move between sessions | Alt+Up, Alt+Down, or click one |
+| start a session, and choose its account | Alt+N, or click **+ New session** |
+| carry a session on with another account | `/switch <account>`, or Alt+I and click the account |
+| delete a session | click **×** on its row, then **yes** |
+| write a new line | Alt+Enter, or end the line with `\` |
+| send the next message while it answers | write it and press Enter; it goes when the reply ends |
+| stop the reply | Esc |
+| let it edit files, or not | Shift+Tab |
 | see the changed files, tests, run and account | Alt+I; click a file for its diff |
-| show or hide the list | Alt+S |
+| show or hide the list; the choice is kept | Alt+S, or click **☰** at the left of the accounts |
 | open the steps of a reply | click the line, or Alt+T for all |
+| copy text | drag over it; it stays in the part of the screen you began in. A double click takes a word, a triple click the whole line |
+| copy a long part | keep dragging past the top or bottom, and it scrolls |
+| copy the agent's last reply | `/copy` |
 | run a command of the agent, or of OneCrew | `/` and its name, or Ctrl+K |
 | run OneCrew's command where the agent has the same name | `//status` |
 | run a shell command | `!npm test` |
+
+Each step shows how it went: yellow is running, green is done, red failed, with a few lines of what came back. The agent's own
+task list is shown once, as it stands now.
 
 When an agent asks to do something, a card appears above the box:
 

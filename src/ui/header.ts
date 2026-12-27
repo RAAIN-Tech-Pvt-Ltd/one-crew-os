@@ -55,14 +55,19 @@ export interface HeaderFacts {
   theme?: Theme;
   /** A newer version of the product. */
   update?: string;
+  /** The clock button, for somebody who works for a company here. */
+  clock?: string;
 }
 
 const cut = (t: string, w: number): string => (t.length > w ? `${t.slice(0, Math.max(0, w - 1))}…` : t);
 
+/** The clock button: what a click does, and for how long the open session has run. */
+export const clockLabel = (openMinutes?: number): string => (openMinutes === undefined ? 'Clock in' : `Clock out ${Math.floor(openMinutes / 60)}h ${String(openMinutes % 60).padStart(2, '0')}m`);
+
 export const updateLabel = (version: string): string => `Update ${version}`;
 
-export function headerRow({ status: s, where, scope = '', theme = 'system', update }: HeaderFacts, width: number): HeaderRow {
-  const right: HeaderRow = [...(update ? [{ t: updateLabel(update), c: 'yellow' as const }, { t: '   ', c: 'gray' as const }] : []), { t: SEARCH_LABEL, c: 'gray' }, { t: '   ', c: 'gray' }, { t: WEB_LABEL, c: 'cyan' }, { t: '   ', c: 'gray' }, { t: themeLabel(theme), c: 'gray' }, { t: ' ', c: 'gray' }];
+export function headerRow({ status: s, where, scope = '', theme = 'system', update, clock }: HeaderFacts, width: number): HeaderRow {
+  const right: HeaderRow = [...(clock ? [{ t: clock, c: clock === clockLabel() ? 'cyan' as const : 'green' as const }, { t: '   ', c: 'gray' as const }] : []), ...(update ? [{ t: updateLabel(update), c: 'yellow' as const }, { t: '   ', c: 'gray' as const }] : []), { t: SEARCH_LABEL, c: 'gray' }, { t: '   ', c: 'gray' }, { t: WEB_LABEL, c: 'cyan' }, { t: '   ', c: 'gray' }, { t: themeLabel(theme), c: 'gray' }, { t: ' ', c: 'gray' }];
   const size = (row: HeaderRow): number => row.reduce((n, x) => n + x.t.length, 0);
   const git = s?.git;
   const facts: { t: string; c: Color }[] = s ? [
@@ -91,6 +96,6 @@ export function headerRow({ status: s, where, scope = '', theme = 'system', upda
   }
   // Narrower than the links need: the badge, then what fits.
   const row: HeaderRow = [badgeSeg(where, where.short), { t: ' ', c: 'gray' }];
-  for (const label of [WEB_LABEL, themeLabel(theme)]) if (size(row) + label.length + 1 <= width) row.push({ t: `${label} `, c: 'cyan' });
+  for (const label of [...(clock ? [clock] : []), WEB_LABEL, themeLabel(theme)]) if (size(row) + label.length + 1 <= width) row.push({ t: `${label} `, c: 'cyan' });
   return row;
 }

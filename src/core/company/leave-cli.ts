@@ -8,14 +8,15 @@ import { withRecords } from './records.ts';
 import type { Storage } from '../storage/index.ts';
 import { localDate } from './time.ts';
 
-export const HR_HELP = `onecrew hr leave request --from YYYY-MM-DD --to YYYY-MM-DD [--kind <word>] [--reason "..."] --as <id>
-onecrew hr leave list [--for <id>] --as <id> [--json]     your requests, or someone's you may approve
-onecrew hr leave pending --as <id>                         requests waiting for your decision
-onecrew hr leave approve <request> --as <id>
-onecrew hr leave reject <request> --reason "..." --as <id>
-onecrew hr leave cancel <request> --as <id>                your own, before approved leave starts
+export const HR_HELP = `onecrew hr leave request --from YYYY-MM-DD --to YYYY-MM-DD [--kind <word>] [--reason "..."]
+onecrew hr leave list [--for <id>] [--json]     your requests, or someone's you may approve
+onecrew hr leave pending                         requests waiting for your decision
+onecrew hr leave approve <request>
+onecrew hr leave reject <request> --reason "..."
+onecrew hr leave cancel <request>                your own, before approved leave starts
 
---as must be an active employee in the registry. Leave is approved by the person's manager, or by a company owner, or
+Without --as it is whoever is signed in: on the company server this computer is connected to, else on GitHub.
+--as <id> names an active employee in the registry by hand. Leave is approved by the person's manager, or by a company owner, or
 by a department lead of their department (.onecrew/company/authority.json can change who), never by the person. Days
 are whole calendar days, both ends included; the count of Monday-to-Friday days is shown beside them. Requests are
 kept where the storage plan keeps leave (SQLite under the onecrew data folder by default), never in the repository.`;

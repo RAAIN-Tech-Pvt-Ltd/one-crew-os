@@ -268,3 +268,28 @@ test('the programs that Linux and macOS start by name have no Windows line endin
     assert.ok(!text.includes('\r'), `${f} has Windows line endings`);
   }
 });
+
+test('an install finishes, or connects to a company server, without asking for a project', () => {
+  const work = mkdtempSync(join(tmpdir(), 'crew-server-'));
+  try {
+    const run = (server: string) => spawnSync(process.execPath, [join(ROOT, 'scripts', 'setup', 'install.mjs'), '--server', server, '--yes', '--no-link', '--no-open'], { env: { ...process.env, ONECREW_HOME: join(work, 'home') }, encoding: 'utf8', timeout: 120_000 });
+    const bad = run('not-an-address');
+    assert.notEqual(bad.status, 0);
+    assert.match(`${bad.stdout}${bad.stderr}`, /is not a server address[\s\S]*onecrew is installed/);
+    const down = run('https://127.0.0.1:1');
+    assert.notEqual(down.status, 0, 'a server that cannot be reached is not reported as connected');
+    const out = `${down.stdout}${down.stderr}`;
+    assert.match(out, /Connecting to https:\/\/127\.0\.0\.1:1/);
+    assert.match(out, /Not connected, but onecrew is installed/);
+    assert.doesNotMatch(out, /Step 4/, 'no project is asked about when a server is given');
+    // No flag and no keyboard, then an Enter: both finish, and neither touches a project.
+    for (const [flags, input] of [[['--yes'], ''], [[], ''], [[], '\n']] as const) {
+      const env = { ...process.env, ONECREW_HOME: join(work, 'home') };
+      delete (env as NodeJS.ProcessEnv).ONECREW_SERVER;
+      const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'setup', 'install.mjs'), ...flags, '--no-link', '--no-open'], { cwd: work, env, input, encoding: 'utf8', timeout: 120_000 });
+      assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /Installed\. In a new terminal, in any folder/);
+      assert.doesNotMatch(r.stdout, /Step 4/);
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});

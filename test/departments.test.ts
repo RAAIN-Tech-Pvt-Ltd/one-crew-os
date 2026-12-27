@@ -20,7 +20,7 @@ const of = (root: string, id: string): string => employees(root).find((e) => e.i
 
 test('a department is there as soon as a person names it, and its people follow them', () => {
   const root = base();
-  assert.deepEqual(departments(root).map((d) => [d.id, d.name, d.people.map((p) => p.id), d.recorded]), [['engineering', 'engineering', ['lee', 'kim'], false], ['finance', 'Finance', ['dana'], false]]);
+  assert.deepEqual(departments(root).map((d) => [d.id, d.name, d.people.map((p) => p.id), d.recorded]), [['engineering', 'Engineering', ['lee', 'kim'], false], ['finance', 'Finance', ['dana'], false]]);
   setStatus(root, 'lee', 'offboarded');
   assert.deepEqual(departments(root)[0]!.people.map((p) => p.id), ['kim'], 'who left is in none');
 });
@@ -68,5 +68,5 @@ test('departments are kept from the page under the rules of the terminal', async
   assert.equal(say('department', 'show', 'sales'), 0);
   assert.equal(say('people', 'move', 'lee', '--department', 'ops', '--manager', 'kim', '--as', 'dana'), 0);
   assert.equal(say('department', 'remove', 'sales', '--as', 'dana'), 0);
-  assert.deepEqual(said, ['Sales (sales) is added with 1 person.', 'Sales (sales), no lead', '  lee              Engineer', 'lee: Engineer, ops, reports to kim', 'Sales is closed.']);
+  assert.deepEqual(said, ['Sales (sales) is added with 1 person.', 'Sales (sales), no lead', '  lee              Engineer', 'lee: Engineer, Ops, reports to kim', 'Sales is closed.']);
 });

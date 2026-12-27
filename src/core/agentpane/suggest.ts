@@ -16,11 +16,11 @@ export const VENDOR_COMMANDS: Record<PaneProvider, string[]> = {
 };
 
 /** The product's own slash commands, which the Agents tab runs itself. */
-export const OWN_SLASH = ['/help', '/clear', '/new', '/resume', '/delete', '/model', '/kind', '/mode', '/handover', '/thinking', '/usage', '/status', '/permissions', '/review', '/login', '/logout', '/plan-with', '/implement-with', '/review-with', '/stages', '/staged'];
+export const OWN_SLASH = ['/help', '/clear', '/new', '/resume', '/delete', '/model', '/kind', '/mode', '/handover', '/switch', '/copy', '/thinking', '/usage', '/status', '/permissions', '/review', '/login', '/logout', '/plan-with', '/implement-with', '/review-with', '/stages', '/staged'];
 
 const ABOUT: Record<string, string> = {
   '/plan-with': 'route of the plan stage', '/implement-with': 'route of the implement stage', '/review-with': 'route of the review stage', '/stages': 'show the stage routes', '/staged': 'plan, implement, review one request',
-  '/help': 'what can be typed here', '/clear': 'start a fresh session', '/new': 'start a fresh session', '/resume': 'list sessions, or open one', '/delete': 'delete a session, after asking', '/model': 'choose the model', '/kind': 'the kind of work the next request is', '/mode': 'whether a task may go to another agent', '/handover': 'give a task to another agent, and get the result back', '/thinking': 'how hard it thinks',
+  '/help': 'what can be typed here', '/clear': 'start a fresh session', '/new': 'start a fresh session', '/resume': 'list sessions, or open one', '/delete': 'delete a session, after asking', '/model': 'choose the model', '/switch': 'carry this conversation on with another account', '/copy': 'copy the last reply', '/kind': 'the kind of work the next request is', '/mode': 'whether a task may go to another agent', '/handover': 'give a task to another agent, and get the result back', '/thinking': 'how hard it thinks',
   '/usage': 'this account\'s limits, from its provider', '/status': 'this account and session', '/permissions': 'what it may do', '/review': 'review uncommitted changes', '/login': 'sign this account in', '/logout': 'sign this account out',
   '/compact': 'shorten the conversation', '/context': 'what fills the context', '/cost': 'cost of this session', '/rewind': 'go back to an earlier point', '/security-review': 'security pass on the changes', '/init': 'write the project instructions file',
   '/memory': 'edit what it remembers', '/mcp': 'tool servers', '/agents': 'its sub-agents', '/hooks': 'its hooks', '/config': 'its settings', '/doctor': 'check its installation', '/export': 'save the conversation', '/add-dir': 'let it see another folder',

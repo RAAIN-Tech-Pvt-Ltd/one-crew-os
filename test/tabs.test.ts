@@ -235,10 +235,6 @@ test('the Git tab scopes to the workspace or one project, by chip and by command
     const rows = [...screen().matchAll(/\u001b\[(\d+);1H(.*?)(?=\u001b\[\d+;1H|$)/gs)].map((m) => ({ y: Number(m[1]), text: m[2]!.replace(/\u001b\[[\d;?]*[a-zA-Z]/g, '') }));
     return rows.filter((r) => r.text.includes(word)).at(-1)!;
   };
-  const click = (row: { y: number; text: string }, word: string) => {
-    const x = row.text.lastIndexOf(word) + 1;
-    return `\u001b[<0;${x};${row.y}M\u001b[<0;${x};${row.y}m`;
-  };
   const type = async (line: string) => {
     for (const ch of line) process.stdin.emit('keypress', ch, { name: ch });
     process.stdin.emit('keypress', '\r', { name: 'return' });
@@ -249,20 +245,20 @@ test('the Git tab scopes to the workspace or one project, by chip and by command
     try {
       await wait();
       await type('tab git');
-      assert.match(screen(), /\[ Workspace \]/, 'the scope strip names the open scope');
-      assert.match(screen(), /  api  │  web  /, 'one chip per project');
+      assert.match(rowWith('Workspace').text, /^▌ Workspace +│ /, 'the list down the left marks the open scope');
+      assert.deepEqual(['api', 'web'].map((n) => rowWith(`  ${n} `).y - rowWith('Workspace').y), [1, 2], 'one row per project, under it');
       assert.match(screen(), /src\/x\.ts +modified/, 'the workspace repository shows its own paths');
       assert.ok(calls.some((c) => c.method === 'git.status' && !c.project));
       assert.ok(calls.every((c) => c.method !== 'git.branches' || !c.project), 'branches are read repository-wide');
       await type('tab git api');
-      assert.match(screen(), /\[ api \]/, 'the project chip is the open scope');
+      assert.match(rowWith('▌ api ').text, /^▌ api +│ /, 'the project is the open scope');
       assert.match(screen(), /api\/src\/x\.ts +modified/, 'the project\'s paths');
       assert.ok(calls.some((c) => c.method === 'git.status' && c.project === 'api'), 'the status read is scoped');
-      const strip = rowWith('Workspace');
+      const web = rowWith('  web ');
       written.length = 0;
-      process.stdin.emit('data', Buffer.from(click(strip, 'web')));
+      process.stdin.emit('data', Buffer.from(`\u001b[<0;4;${web.y}M\u001b[<0;4;${web.y}m`));
       await wait();
-      assert.match(screen(), /\[ web \]/);
+      assert.match(rowWith('▌ web ').text, /^▌ web +│ /);
       assert.match(screen(), /web\/src\/x\.ts +modified/);
       assert.ok(calls.some((c) => c.method === 'git.status' && c.project === 'web'), 'a click scopes too');
       written.length = 0;

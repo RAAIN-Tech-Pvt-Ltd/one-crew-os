@@ -54,6 +54,49 @@ test('a signed-in agent has a tab, and sessions switch by key, command and click
   } finally { release(); process.stdin.pause(); }
 });
 
+test('dragging over a conversation copies what was said there, not the list beside it, and goes on past the edge', async () => {
+  const store = new PaneStore(root), s = store.create('claude', 'claude');
+  store.say(s.id, ['you> list them', ...Array.from({ length: 80 }, (_, i) => `line number ${i + 1}`), '-- done']);
+  const written: string[] = [], release = captureStdout(written);
+  const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+  const mouse = (...e: [number, number, number, 'M' | 'm'][]) => { for (const [b, x, y, end] of e) process.stdin.emit('data', Buffer.from(`\u001b[<${b};${x};${y}${end}`)); };
+  const copied = () => { const all = [...written.join('').matchAll(/\u001b\]52;c;([^\u0007]*)\u0007/g)].at(-1); written.length = 0; return all ? Buffer.from(all[1]!, 'base64').toString('utf8') : ''; };
+  const rowOf = (text: string) => Number([...written.join('').matchAll(/\u001b\[(\d+);1H([^\n]*?)(?=\u001b\[\d+;1H|$)/g)].findLast((m) => new RegExp(`${text}(?!\\d)`).test(m[2]!))?.[1]);
+  try {
+    const done = runDash({ root, call: async () => status, onEvent: () => () => undefined } as never, { run: async () => undefined, agents: [{ id: 'claude', provider: 'claude' }] });
+    await wait();
+    written.length = 0;
+    for (const c of 'tab agents') process.stdin.emit('keypress', c, { name: c });
+    process.stdin.emit('keypress', '\r', { name: 'return' });
+    await wait();
+    const from = rowOf('line number 78'), to = rowOf('line number 80');
+    assert.ok(from > 0 && to === from + 2, `rows ${from} to ${to}`);
+    written.length = 0;
+    mouse([0, 70, from, 'M'], [32, 60, from + 1, 'M'], [32, 90, to, 'M']);
+    await wait(100);
+    assert.match(written.join(''), /\u001b\[7m/, 'what is selected is marked');
+    mouse([0, 90, to, 'm']);
+    await wait(100);
+    assert.equal(copied().split('\n').at(-1), 'line number 80');
+    mouse([0, 90, to, 'M'], [32, 2, from, 'M'], [0, 2, from, 'm']);
+    await wait(100);
+    assert.equal(copied(), 'line number 78\nline number 79\nline number 80', 'the list at the left is not part of it');
+    // Held above the edge it goes on by itself; how fast depends on the computer, so it is held until enough went by.
+    mouse([0, 90, to, 'M'], [32, 60, 3, 'M']);
+    for (let i = 0; i < 100 && !(rowOf('line number 30') > 0); i++) await wait(100);
+    mouse([0, 60, 3, 'm']);
+    await wait(100);
+    const long = copied().split('\n');
+    assert.ok(long.length > 40, `${long.length} lines`);
+    assert.deepEqual([long.at(-1), long.at(-2)], ['line number 80', 'line number 79']);
+    assert.equal(new Set(long).size, long.length, 'no line twice, none left out');
+    process.stdin.emit('keypress', undefined, { name: 'escape' });
+    process.stdin.emit('keypress', undefined, { name: 'escape' });
+    process.stdin.emit('keypress', undefined, { name: 'escape' });
+    await done;
+  } finally { release(); process.stdin.pause(); }
+});
+
 test('every session, on any provider or account, is told the same context, and can carry on any other', async () => {
   const pane = new AgentPane(root, new PaneStore(root));
   pane.store.note('the release is on Friday');

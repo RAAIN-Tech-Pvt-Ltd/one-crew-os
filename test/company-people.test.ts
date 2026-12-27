@@ -64,7 +64,7 @@ test('the CLI adds, shows and validates people', () => {
   assert.equal(run(['add', 'sam', '--github-id', '7', '--login', 'sam', '--email', 'sam@acme.test', '--department', 'ops', '--position', 'Ops', '--authority', 'department_lead']), 0);
   out.length = 0;
   assert.equal(run(['show', 'sam']), 0);
-  assert.match(out.join('\n'), /sam: Ops, ops, department_lead/);
+  assert.match(out.join('\n'), /sam: Ops, Ops, department_lead/);
   assert.equal(run(['add', 'sam2', '--github-id', '7', '--login', 'x', '--email', 'a@b.co', '--department', 'o', '--position', 'p', '--authority', 'employee']), 1);
 });
 

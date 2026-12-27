@@ -23,7 +23,7 @@ import { fixture } from './ui-shots.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PAGES = ['inbox', 'people', 'pipeline', 'server', 'decisions', 'briefings', 'roles', 'runs', 'posts', 'projects', 'work', 'jobs', 'agent-runs', 'agents', 'models', 'git', 'pulls', 'quality', 'qa', 'connections', 'setup', 'settings', 'access', 'documents'];
 /** Views of a page that look nothing like the page itself, by the name of their pictures. */
-export const VIEWS = ['qa-pulls', 'qa-run', 'qa-findings', 'qa-drafts'];
+export const VIEWS = ['qa-pulls', 'qa-run', 'qa-findings', 'qa-drafts', 'jobs-templates'];
 export const SIZES = { laptop: [1440, 900], phone: [390, 844] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -132,7 +132,7 @@ async function main(argv) {
     await b.send('Page.navigate', { url: web.login });
     await sleep(1500);
     const origin = new URL(web.login).origin;
-    const paths = { 'qa-pulls': 'qa?view=pulls', 'qa-run': `qa?run=${new QaRuns(ws.root, ws.home).list()[0]?.id}`, 'qa-findings': 'qa?view=findings', 'qa-drafts': 'qa?view=drafts' };
+    const paths = { 'qa-pulls': 'qa?view=pulls', 'qa-run': `qa?run=${new QaRuns(ws.root, ws.home).list()[0]?.id}`, 'qa-findings': 'qa?view=findings', 'qa-drafts': 'qa?view=drafts', 'jobs-templates': 'jobs?tab=templates' };
     for (const page of [...PAGES, ...VIEWS].filter((p) => !only?.length || only.includes(p))) {
       for (const size of sizes) {
         const [width, height] = SIZES[size];

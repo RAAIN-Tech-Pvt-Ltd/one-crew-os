@@ -19,13 +19,14 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 export const SCOPE = 'https://www.googleapis.com/auth/drive';
 const FIELDS = 'id,name,mimeType,parents,modifiedTime,webViewLink,owners(emailAddress)';
 const ALL = 'supportsAllDrives=true';
+const AT_ONCE = 8, TRIES = 4, WAIT_MS = 300;
 
 export interface ServiceKey { client_email: string; private_key: string; token_uri?: string }
 /** Lasting access of the account that signed in on Google's page. */
 export interface OAuthKey { type: 'oauth'; client_id: string; client_secret: string; refresh_token: string; account: string; /** The employee who signed in as that account. */ by?: string }
 const signedIn = (k: ServiceKey | OAuthKey): k is OAuthKey => 'refresh_token' in k;
 const TOKEN = 'https://oauth2.googleapis.com/token';
-type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
+type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
 const b64 = (s: string | Buffer): string => Buffer.from(s).toString('base64url');
 
@@ -60,10 +61,40 @@ export class GoogleDrive implements DriveApi {
 
   get by(): string | undefined { return signedIn(this.key) ? this.key.by : undefined; }
 
-  private async bearer(): Promise<string> {
-    if (this.token && this.token.until > Date.now() + 60_000) return this.token.value;
+  private going = 0;
+  private readonly waiting: (() => void)[] = [];
+  /**
+   * One request to Google. A look at the whole Drive asks about every folder, so only a few go at once, and one that was
+   * dropped or turned away for being too fast is asked again. A change is asked again only when Google said it did nothing.
+   */
+  private async send(url: string, init: Parameters<Fetch>[1] = {}, again = (init.method ?? 'GET') === 'GET'): ReturnType<Fetch> {
+    if (this.going >= AT_ONCE) await new Promise<void>((ok) => { this.waiting.push(ok); }); else this.going++;
+    try {
+      for (let n = 1; ; n++) {
+        try {
+          const r = await this.fetcher(url, { ...init, signal: AbortSignal.timeout(60_000) });
+          const slow = r.status === 429 || (again && r.status >= 500);
+          if (!slow || n >= TRIES) return r;
+        } catch (e) {
+          if (!again || n >= TRIES) {
+            const c = (e as { cause?: { code?: string; message?: string } }).cause, why = c?.code ?? c?.message ?? (e as Error).message;
+            throw new Error(`Google could not be reached from here (${why}). Try again in a minute. If it stays so, see that this machine may open https://www.googleapis.com and https://oauth2.googleapis.com`);
+          }
+        }
+        await new Promise((ok) => setTimeout(ok, WAIT_MS * 2 ** (n - 1)));
+      }
+    } finally { const next = this.waiting.shift(); if (next) next(); else this.going--; }
+  }
+
+  private signingIn: Promise<string> | undefined;
+  /** Asked for once, however many requests wait for it. */
+  private bearer(): Promise<string> {
+    if (this.token && this.token.until > Date.now() + 60_000) return Promise.resolve(this.token.value);
+    return (this.signingIn ??= this.signIn().finally(() => { this.signingIn = undefined; }));
+  }
+  private async signIn(): Promise<string> {
     const k = this.key, ask: Record<string, string> = signedIn(k) ? { grant_type: 'refresh_token', client_id: k.client_id, client_secret: k.client_secret, refresh_token: k.refresh_token } : { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(k) };
-    const r = await this.fetcher(signedIn(k) ? TOKEN : k.token_uri ?? TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(ask).toString() });
+    const r = await this.send(signedIn(k) ? TOKEN : k.token_uri ?? TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(ask).toString() }, true);
     const body = JSON.parse(await r.text()) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
     if (signedIn(k) && body.error === 'invalid_grant') throw new Error('Google ended the Drive sign-in: an owner connects Google Drive again on the Connections page');
     if (!r.ok || !body.access_token) throw new Error(`Google refused the Drive sign-in: ${body.error_description ?? r.status}`);
@@ -72,7 +103,7 @@ export class GoogleDrive implements DriveApi {
   }
 
   private async call(url: string, init: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; headers?: Record<string, string>; body?: string } = {}): Promise<string> {
-    const r = await this.fetcher(url, { ...init, headers: { authorization: `Bearer ${await this.bearer()}`, ...(init.headers ?? {}) } });
+    const authorization = `Bearer ${await this.bearer()}`, r = await this.send(url, { ...init, headers: { authorization, ...(init.headers ?? {}) } });
     const text = await r.text();
     if (r.status === 404) throw Object.assign(new Error('not found'), { status: 404 });
     if (!r.ok) throw new Error(`Google Drive answered ${r.status}: ${text.slice(0, 200)}`);
@@ -89,7 +120,14 @@ export class GoogleDrive implements DriveApi {
   }
 
   async grant(fileId: string, permission: Omit<DrivePermission, 'id'>): Promise<void> {
-    await this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false&${ALL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(permission) });
+    const share = (tell: boolean): Promise<string> => this.call(`${API}/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=${tell}&${ALL}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(permission) });
+    try { await share(false); } catch (e) {
+      const said = (e as Error).message;
+      // Google shares with an address that has no Google account only by writing to it: the person confirms it with a code.
+      if (permission.type === 'user' && /no Google account|notify people|invalidSharingRequest/i.test(said)) { await share(true); return; }
+      if (/outside|OutOfDomain|cannotShare|publishOut|domainPolicy/i.test(said)) throw new Error(`Google Workspace does not let this Drive be shared with ${permission.emailAddress ?? permission.domain ?? 'them'}. A Workspace administrator allows it in the Admin console under Apps, Google Workspace, Drive and Docs, Sharing settings; for a shared drive, also in its own settings. Then try again`);
+      throw e;
+    }
   }
   async place(fileId: string, to: { name?: string; folder?: string }): Promise<DriveFile> {
     const from = to.folder ? (await this.file(fileId))?.parents ?? [] : [];
@@ -135,7 +173,7 @@ export class GoogleDrive implements DriveApi {
 
   async bytes(file: Pick<DriveFile, 'id' | 'mimeType'>): Promise<Buffer> {
     const as = EXPORTS[file.mimeType], id = encodeURIComponent(file.id);
-    const r = await this.fetcher(`${API}/files/${id}${as ? `/export?mimeType=${encodeURIComponent(as)}` : `?alt=media&${ALL}`}`, { headers: { authorization: `Bearer ${await this.bearer()}` } });
+    const authorization = `Bearer ${await this.bearer()}`, r = await this.send(`${API}/files/${id}${as ? `/export?mimeType=${encodeURIComponent(as)}` : `?alt=media&${ALL}`}`, { headers: { authorization } });
     if (!r.ok) throw new Error(r.status === 403 && as ? 'it is too large for Google to export' : `Google Drive answered ${r.status}`);
     return Buffer.from(await r.arrayBuffer!());
   }

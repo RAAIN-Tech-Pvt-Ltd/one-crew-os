@@ -46,6 +46,8 @@ export interface RunDeps {
 }
 
 const MAX_TAIL = 30;
+/** A report is its text, so all of it is kept. */
+const REPORT_LINES = 400;
 
 /** Runs a job's check command to its end, or to its time limit, and says how it went. Never throws for the check's own
  * failure. Agent jobs go through runJob in run.ts. */
@@ -71,7 +73,7 @@ export function runCheck(job: Job, d: RunDeps): Promise<RunRecord> {
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, limitMs);
     const done = (code: number | null, error?: Error) => {
       clearTimeout(timer);
-      const tail = (error ? `${text}\n${error.message}` : text).trimEnd().split(/\r?\n/).slice(-MAX_TAIL);
+      const tail = (error ? `${text}\n${error.message}` : text).trimEnd().split(/\r?\n/).slice(-(job.check === 'briefing' ? REPORT_LINES : MAX_TAIL));
       // onecrew's commands exit 1 for a finding and 2 when they could not run; for your own command any failure is a finding.
       const found = 'onecrew' in cmd ? code === 1 : code !== 0;
       const outcome: RunRecord['outcome'] = timedOut ? 'timeout' : error ? 'failed' : code === 0 ? 'passed' : found ? 'found' : 'failed';

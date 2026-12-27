@@ -326,7 +326,8 @@ sign-ins stay in the server's encrypted file. [Company posts](social-posts.md) e
 
 ## What stays on your computer
 
-Live coding sessions, files and running projects are on your computer. [Connect your computer](connect-your-computer.md), then `onecrew ui start` opens them.
+Files, running projects and agent sign-ins are on your computer. Your agent conversations are there too, with a copy on
+the server for you alone unless you turn that off. [Connect your computer](connect-your-computer.md), then `onecrew ui start` opens them.
 
 ## If something goes wrong
 

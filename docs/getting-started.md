@@ -32,8 +32,10 @@ git --version
 
 You install onecrew once, and it then works in every project. There are two ways; both end in the same place.
 
-**The easy way.** Paste one line into a terminal. It checks your computer, installs the `onecrew` command, asks for your project
-folder, and carries on with the setup. Where it had to bring its own Node.js, it stops after installing: carry on with step 2.
+**The easy way.** Paste one line into a terminal. It checks your computer, and installs the `onecrew` command
+for every folder. Then you choose: press Enter to finish and carry on with step 2, paste the address of your company's
+OneCrew server to connect to it, or type a project's folder to set it up at once. Where it had to bring its own Node.js,
+it finishes without asking; connect with `onecrew host connect https://<address>`.
 
 On Windows, in PowerShell:
 
@@ -57,7 +59,7 @@ npm link
 onecrew --version
 ```
 
-You should see `onecrew 0.1.4` (or a later version). If `onecrew` is not found, open a new terminal and try again;
+You should see `onecrew 0.1.5` (or a later version). If `onecrew` is not found, open a new terminal and try again;
 `npm link` changes your PATH for terminals opened after it. Keep this folder: onecrew runs from it, and
 [Updating](updating.md) pulls new versions into it.
 

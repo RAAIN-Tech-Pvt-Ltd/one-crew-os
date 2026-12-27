@@ -28,6 +28,6 @@ test('each account is listed with its window, its variable-selected folder and t
 });
 
 test('a saved order never moves Context and History from beside Overview', () => {
-  const ids = accountStrip([{ id: 'a', provider: 'claude' }, { id: 'b', provider: 'codex' }], OVERVIEW, 200, false, ['b', CONTEXT, 'a']).hits.map((h) => h.id);
+  const ids = accountStrip([{ id: 'a', provider: 'claude' }, { id: 'b', provider: 'codex' }], OVERVIEW, 200, undefined, ['b', CONTEXT, 'a']).hits.map((h) => h.id);
   assert.deepEqual(ids, [OVERVIEW, CONTEXT, HISTORY, 'b', 'a', '+add']);
 });

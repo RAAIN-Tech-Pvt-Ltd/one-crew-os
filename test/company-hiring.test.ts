@@ -59,7 +59,7 @@ test('company people add refuses a hire without a decision and records the one i
   const add = (id: string, n: number, ...more: string[]): number => run('people', 'add', id, '--github-id', String(n), '--login', id, '--email', `${id}@a.test`, '--department', 'eng', '--position', 'Eng', '--authority', n === 1 ? 'company_owner' : 'employee', ...more);
   assert.equal(add('dana', 1), 0);
   assert.equal(add('ana', 3, '--as', 'dana'), 0, 'the only approver adds without a decision');
-  assert.match(lines.at(-1)!, /ana added as employee in eng under D-0001/);
+  assert.match(lines.at(-1)!, /ana added as employee in Eng under D-0001/);
   assert.equal(run('people', 'add', 'bo', '--github-id', '4', '--login', 'bo', '--email', 'bo@a.test', '--department', 'eng', '--position', 'Eng', '--authority', 'company_owner', '--as', 'dana'), 0, 'another owner');
   assert.equal(run('hiring', 'two', '--as', 'dana'), 0);
   assert.equal(add('lee', 2, '--as', 'dana'), 1, 'when a hire needs two people a decision is needed');
@@ -67,7 +67,7 @@ test('company people add refuses a hire without a decision and records the one i
   assert.equal(run('decision', 'propose', 'Hire Lee', '--action', 'hiring', '--as', 'planner', '--agent'), 0);
   assert.equal(run('decision', 'approve', 'D-0003', '--reason', 'agreed', '--as', 'dana'), 0);
   assert.equal(add('lee', 2, '--as', 'dana', '--decision', 'D-0003'), 0);
-  assert.match(lines.at(-1)!, /lee added as employee in eng under D-0003/);
+  assert.match(lines.at(-1)!, /lee added as employee in Eng under D-0003/);
 });
 
 test('the only person who may approve hiring adds people, and another owner, without a second approver', () => {

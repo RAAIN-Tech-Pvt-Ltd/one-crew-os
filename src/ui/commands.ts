@@ -64,9 +64,7 @@ import { everydayHelp, keepsCompany } from './everyday.ts';
 import { projectsCommand } from '../core/projects.ts';
 import { devicesCommand } from '../core/devices.ts';
 import { indexCommand, searchCommand } from '../core/knowledge/cli.ts';
-import { timeCommand } from '../core/company/time-cli.ts';
-import { hrCommand } from '../core/company/leave-cli.ts';
-import { meCommand } from '../core/company/me-cli.ts';
+import { runDay } from '../core/company/day.ts';
 import { boardCommand } from '../core/board/cli.ts';
 import { ghCli } from '../core/git/github.ts';
 
@@ -192,9 +190,9 @@ export async function execute(typed: string, ctx: Ctx): Promise<void> {
       // Quoted words (a reason) stay one argument, as in a shell.
       const args = tokenize(line.trim()).slice(1);
       const a = ctx.json && !args.includes('--json') ? [...args, '--json'] : args;
-      const r = verb === 'hr' ? hrCommand(a, c.root) : verb === 'me' ? meCommand(a, c.root) : timeCommand(verb, a, c.root);
+      const r = await runDay(verb, a, c.root);
       for (const l of r.lines) say(l);
-      if (r.code !== 0 && !ctx.interactive) throw new Error(`${verb} reported a problem (exit ${r.code}). Its output above says what. Try: ${verb === 'timesheet' || verb === 'hr' || verb === 'me' ? `${verb} --help` : `${verb} --as <your id>`}`);
+      if (r.code !== 0 && !ctx.interactive) throw new Error(`${verb} reported a problem (exit ${r.code}). Its output above says what. Try: ${verb} --help`);
       return;
     }
     case 'board': {
@@ -1155,6 +1153,12 @@ Keys
   Alt+1 to Alt+7               open a place
   Ctrl+Left, Ctrl+Right        previous and next place
   Alt+Left, Alt+Right          previous and next part of the open place
+  Alt+Up, Alt+Down             previous and next in the list down the left: projects, services, template groups, sessions
+  F9                           clock in, or out; the button in the top row does the same
+  Alt+N                        in an agent account: a new session; with several accounts, choose which
+  Alt+Enter                    in an agent account: a new line in the message; a \\ at the end of the line does the same
+  Shift+Tab                    in an agent account: let the session edit files, or stop that
+  Esc                          in an agent account: stop the reply, or clear what is typed; Ctrl+Y brings it back
   PageUp, PageDown             scroll; End or follow returns to the newest line
   Shift+Left, Shift+Right      with wrap off, move a project's output sideways
   Tab                          on a project with nothing typed, choose from the commands its toolchain offers
@@ -1275,6 +1279,8 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   /model [name|auto|default]  stay on one model, or use the one your list names for each kind of work
   /kind [kind]  the kind of work the next request is: plan, fix, review and so on
   /mode [ask|auto|pinned]  whether a task that suits another agent may go there
+  /copy  put the agent's last reply on the clipboard, as it wrote it
+  /switch <account>  carry this conversation on with another connected account; also in the details (Alt+I)
   /handover <agent|account> [task]  give a task to another agent; its result comes back here
   /thinking low|medium|high|default  how hard it thinks
   /usage  the account's usage
@@ -1286,7 +1292,7 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   /staged <request>  plan, implement and review one request, each stage on its own route; plan and review only read
   /login  sign the account in
   /logout  sign it out
-  session new|<n>|delete <n>  start, open or delete a session
+  session new [account]|<n>|delete <n>|delete older <days>d  start one, with the account you name; open or delete one, or delete every one not used for so long. In the list, + New session (Alt+N) asks which account and × deletes
   sessions show|hide  the list beside the conversation (Alt+S)
   details  what the open session changed, ran and used, beside it (Alt+I)
   steps  open or fold every run of steps (Alt+T)
@@ -1307,7 +1313,7 @@ Agents (your coding agent accounts, their sessions and the shared context; Agent
   social accounts [connect <account>|check|disconnect]  the company's social accounts, signed in through its own apps; tokens stay in this computer's secret store
   site check|scaffold|sitemap|leads|ai-visits  a website's visibility to search and AI readers, form attribution and AI visits, all local: onecrew site for the details
   hub report|signin|view|serve|audit  workspace summaries for the company hub, with no code or secrets, what each person may see of them, and the hub's TLS listener: onecrew hub for the details
-  host serve|init|status|restore|connect|show|do|runs|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
+  host serve|init|status|restore|connect|show|do|runs|sync|conversations|disconnect  one onecrew for the whole company on a server of yours, and this computer's connection to it, with everything it holds: onecrew host for the details
   chat <question>  ask about the company: its records, documents, code, and GitHub issues, pull requests and boards; answered from what you may read, with links to the places used. --new begins a new conversation; chat history, chat clear, chat agent
   chat <question> --as <assistant>  the same, answered by one of your assistants with its own instructions
   chat instructions ["<words>"|none] [--assistant <name>|--jobs]  how the chat, an assistant or the agents of your jobs work with you, in your own words
@@ -1335,6 +1341,11 @@ ${QUALITY_HELP}
   schedule add --template <name> --task "<your task>" --at "once 2026-12-24 09:00"  a template says how, your task says what; once <date> <time> runs one time, the other forms recur
   schedule add|edit --model heavy|standard|light  a tier any provider answers to, or a model name; set per stage with --plan-with, --implement-with, --review-with (provider:model@account)
   schedule add|edit --repo <owner/name|url|path> --also <repo>,<repo>  work on a fresh GitHub clone or a local clone, and also change other repositories (each gets its own branch or draft pull request)
+  schedule add <id> --briefing --prompt "<what it is about>" --at "<when>"  a report from what you may read; it changes nothing
+  schedule copy <id> <new id>|undo <id>|changes [<id>]  the same job again, paused; put a job back as it was before its last change; the changes made
+  schedule add|edit --title "<name>" --missed once|skip  what a job is called, and whether a run whose time passed is made up for
+  schedule template use <name> [--answer <question>=<answer>] [--at "<when>"]  start a ready-made job; template list --for <department> shows those for one department
+  schedule template share <name> [--with everyone|<department>]|hide|unhide <name>  share a ready-made job of your own, or hide a built-in one from others
   schedule template list|show|save|delete  ready-made job settings; schedule history --show <n> reads one run
   schedule serve [--runner <name>] [--every <seconds>] [--relay <folder>]  keep running what is due on a computer you control; --relay writes its role results to a shared folder
   schedule default-runner <name|off>  the one runner that runs jobs naming no runner; without it, every runner that serves the schedule runs them
@@ -1418,10 +1429,14 @@ Roles and the Inbox (roles that work in the background; nothing is written until
   inbox approve <id> [--yes] [--to issue|document|drive|chat]  shows what it creates or sends and where; with --yes does it once
   inbox reject <id> [--reason "<why>"]  not useful: remove it; it comes back only if it gets worse
   inbox return <id> --reason "<what to change>"  send it back to the assistant that wrote it
+  inbox pause <id> [--for 3d|1w|2m|always] [--only same|target|kind|place]  not now: keep it, or everything like it, out of the Inbox
+  inbox paused  what is paused, and until when
+  inbox resume <pause>  end a pause; what it held is back
   inbox done <id>  mark it as done: nothing is created or sent, and it leaves the open items
   inbox send <id> <place>,...  send a report on: github:<owner/name>, drive:<folder> or a chat app
   role [list]  every role, when it runs, whether it is on and what it still needs
   role show <name>  what it reads, may produce and spend
+  role schedule <name> ["weekdays 09:00"|"weekly mon 09:00"|"every 6h"|manual|usual]  when an assistant runs; manual is only when somebody asks, usual is its own time
   role customize <name> [--instructions "<words>"] [--account <id>] [--model <name>] [--effort low|medium|high]  what your company asks of an assistant and what it works with
   role results <name> [<place>,...|none]  where the results of an assistant also go
   role on|off <name>  switch a role on or off: on schedules it, off removes its job and keeps its findings
@@ -1455,7 +1470,9 @@ Company OS (people, access, decisions, repositories, Drive; start with company s
   company people contact <id> --slack|--telegram|--teams|--whatsapp <their id>|none --as <id>  who they are in a chat service, so an answer given there is theirs
   company people list|show <login|id>|import <org-snapshot.json>  who they are and what the imported teams give them
   company people import --org <org>  read the teams, members and repositories from GitHub with your gh sign-in
-  company people sync --org <org> --department <d> --position <p> --as <id>  read the organization, add the members who are not here yet and onboard those whose teams are known
+  company people sync --org <org> --department <d> [--by-team] --position <p> --as <id>  read the organization, add the members who are not here yet and onboard those whose teams are known
+  company department standard [<id>...] [--yes --as <id>]  the usual departments and which you have; --yes adds those that are missing
+  company department place [<person>...] [--yes --as <id>]  people whose position or GitHub team points to another department; --yes moves them
   company people invite <email> --org <org> --department <d> --position <p> [--team <slug>]... --as <id>  GitHub emails the invitation with those teams; sync adds them once they accept
   company people whoami  the employee your GitHub sign-in belongs to; --as me acts as them
   company people onboard <id> --team <slug>... --repo owner/name=<permission>... --as <id>  give a hire their GitHub access on their approved decision, and read each grant back
@@ -1475,6 +1492,12 @@ Company OS (people, access, decisions, repositories, Drive; start with company s
   company access [show]  who may open which company documents, and by whose rule
   company access give <folder|all> <who> <view|edit|manage> [--until <date>]  open a folder or file to everyone, a role:, a department:, a team: or a person:
   company access end <rule>|apart <folder> on|off  end a rule, or keep a folder closed to the rules above it
+  company access for <person>  everything one person can open, and why
+  company access suggestions [<person>]|accept <id>...|all|hide <id>  what to give and what to close for each person's role, and doing it
+  company access requests|ask repo|drive <name> <level> --why "<reason>"|withdraw <id>|answer <id> yes|no  ask a company owner for access, and answer those who ask
+  company access google <email> [--for <person>]  the Google account someone opens the Drive with, when it is not their work email
+  company access drive [give <folder|address> <who> <view|edit> [--until <date>]|end <id>]  what was given in the company Drive beside the structure
+  company access github [read|give <repo> <person> <level> [--until <date>]]  who reaches each repository of the organization, and one person's own access
   company authority  who approves each kind of decision here
   company objective add "<title>" --rank <n>|list|rank|owner|due|done|drop  what the company works toward
   company drive status|layout [--as <id>]  which Drive is connected, its folders and who may open each
@@ -1509,17 +1532,17 @@ Search (the passages in this repository that answer a question)
   search "<question>" [--as <id>] [--limit n] [--json]  the passages that best answer a question, one per file, with path, commit and date; --as limits it to what that person's teams may read
   index status|build [--full]  the last indexed commit and the files changed since; build brings the index up to date
 
-Time and leave (clocking in, weekly timesheets and leave, for employees in the registry)
-  me --as <id>  your hours and leave, what waits for your decision, and the repositories and people you can reach
-  clockin [--project <name>] --as <id>  start a session now, on this computer's clock
-  clockout --as <id>  end the open session now
-  timesheet [--week YYYY-MM-DD] [--for <id>] --as <id>  a week's sessions, hours and approval status
-  timesheet submit|pending|status --as <id>  send your week for approval, see weeks waiting for you, or whether you are clocked in
-  timesheet approve|reject <id> [--week ...] [--reason "..."] --as <id>  decide a submitted week, as their manager or a lead
-  timesheet correct <session> [--in HH:MM] [--out HH:MM] --reason "..." --as <id>  change a session; the old time is kept
-  hr leave request --from YYYY-MM-DD --to YYYY-MM-DD [--kind <word>] [--reason "..."] --as <id>  ask for leave
-  hr leave list|pending [--for <id>] --as <id>  your requests, or the ones waiting for your decision
-  hr leave approve|reject|cancel <request> [--reason "..."] --as <id>  decide a request as their manager or a lead, or withdraw your own
+Time and leave (clocking in, weekly timesheets and leave; you are who you signed in as, and --as <id> names somebody by hand)
+  me  your hours and leave, what waits for your decision, and the repositories and people you can reach
+  clockin [--project <name>]  start your working day now
+  clockout  end it
+  timesheet [--week YYYY-MM-DD] [--for <id>]  a week's sessions, hours and approval status
+  timesheet submit|pending|status  send your week for approval, see weeks waiting for you, or whether you are clocked in
+  timesheet approve|reject <id> [--week ...] [--reason "..."]  decide a submitted week, as their manager or a lead
+  timesheet correct <session> [--in HH:MM] [--out HH:MM] --reason "..."  change a session; the old time is kept
+  hr leave request --from YYYY-MM-DD --to YYYY-MM-DD [--kind <word>] [--reason "..."]  ask for leave
+  hr leave list|pending [--for <id>]  your requests, or the ones waiting for your decision
+  hr leave approve|reject|cancel <request> [--reason "..."]  decide a request as their manager or a lead, or withdraw your own
 
 Docs (capability records)
   docs feature new <name> [--page]  create a capability record, and with --page a public stub

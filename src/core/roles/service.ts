@@ -10,12 +10,14 @@ import { BUILT_IN } from './builtin.ts';
 import { ghApi, type GitHubApi } from './github.ts';
 import { draftOf, findingOf, isDraft, make, OUTPUT_OF, promise, settled, type Draft, type Hands } from './make.ts';
 import { behindNote, LOCAL_SOURCES, loadPacks, OUTPUTS, readSettings, writeSettings, SOURCES, unconnected, type Loaded, type RoleSettings } from './pack.ts';
-import { approve, inbox, limitsView, markRead, reject, RoleStore, sendBack, type Answerer, type Finding, type Item, type RunLog } from './store.ts';
+import { approve, inbox, limitsView, markRead, reject, RoleStore, sendBack, type Answerer, type Finding, type Item, type RunLog, pause, resume } from './store.ts';
+import { PAUSE_SCOPES, pauseChoices, pauseLength, pauseWords, type PauseScope } from './pause.ts';
 import { authorities } from '../company/decisions.ts';
 import { AUDITOR, employees, hasRegistry, deciding } from '../company/people.ts';
 import { signedInEmployee } from '../company/github-org.ts';
 import { words } from '../company/preferences.ts';
 import { withhold } from '../knowledge/index.ts';
+import { parseCadence } from '../schedule/schedule.ts';
 import { proveActor } from '../company/signin-rule.ts';
 import { answerMessage, messageLines } from '../messages/messages.ts';
 import { companyHands } from '../results/places.ts';
@@ -27,7 +29,28 @@ import { spendByRole, syncSchedule, type RoleSpend } from './triggers.ts';
 /** Where the roles live. `builtIn` replaces the shipped assistants, for tests of a newer built-in. */
 export interface Where { root: string; home?: string; builtIn?: readonly string[] }
 
-export const packsAt = (w: Where): Loaded => loadPacks(w.root, w.home ?? dataHome(), w.builtIn ?? BUILT_IN);
+export const MANUAL = 'manual';
+/** Every assistant, with the time the company chose for it in place of its own, so whatever starts them reads one time. */
+export function packsAt(w: Where): Loaded {
+  const loaded = loadPacks(w.root, w.home ?? dataHome(), w.builtIn ?? BUILT_IN), at = readSettings(w.root).schedules ?? {};
+  return { ...loaded, packs: loaded.packs.map((p) => {
+    const mine = at[p.name];
+    if (!mine) return p;
+    const { cadence, ...rest } = p;
+    return { ...rest, usual: cadence ?? MANUAL, ...(mine === MANUAL ? {} : { cadence: mine }) };
+  }) };
+}
+/** Chooses when an assistant runs; `usual` goes back to its own time. */
+export function scheduleRole(w: Where, name: string, at: string): string {
+  const pack = packsAt(w).packs.find((p) => p.name === name), when = at.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!pack) throw new Error(`no role '${name}'; onecrew role list shows them`);
+  if (!['usual', MANUAL].includes(when) && parseCadence(when).kind === 'once') throw new Error('an assistant runs again and again: choose hours, days, weeks or months');
+  const s = readSettings(w.root), rest = Object.fromEntries(Object.entries(s.schedules ?? {}).filter(([k]) => k !== name)), own = pack.usual ?? pack.cadence ?? MANUAL;
+  writeSettings(w.root, { ...s, schedules: { ...rest, ...(when === 'usual' || when === own ? {} : { [name]: when }) } });
+  const next = packsAt(w), now = next.packs.find((p) => p.name === name)!;
+  syncSchedule(w.root, next.packs, readSettings(w.root));
+  return `${pack.title} runs ${now.cadence ?? 'only when somebody asks it to'}${now.usual ? '' : ', its usual time'}.`;
+}
 export const storeAt = (w: Where): RoleStore => new RoleStore(w.root, w.home);
 
 /** What GitHub reaches through the person's own sign-in, named when it is connected. */
@@ -42,6 +65,8 @@ export interface RoleRow {
   origin: string;
   runner: 'agent' | 'reader';
   cadence: string;
+  /** Its own time, where the company chose another. */
+  usual?: string;
   events: string[];
   state: 'on' | 'off' | 'needs';
   needs: string[];
@@ -60,7 +85,7 @@ export function roleRows(w: Where): { roles: RoleRow[]; refused: Loaded['refused
     roles: loaded.packs.map((p) => {
       const needs = unconnected(p, settings);
       const behind = behindNote(p), setup = setupOf(p, settings);
-      return { name: p.name, title: p.title, description: p.description, origin: p.origin, runner: p.runner === 'agent' ? 'agent' : 'reader', cadence: p.cadence ?? 'on demand', events: p.events, state: needs.length ? 'needs' : settings.enabled.includes(p.name) ? 'on' : 'off', needs, ...(p.runner === 'agent' ? { custom: { ...(settings.instructions?.[p.name] ? { instructions: settings.instructions[p.name] } : {}), ...settings.agents?.[p.name] } } : {}), ...(behind ? { behind } : {}), ...(setup.connect.length || setup.unbuilt.length || setup.ask.length ? { setup } : {}) };
+      return { name: p.name, title: p.title, description: p.description, origin: p.origin, runner: p.runner === 'agent' ? 'agent' : 'reader', cadence: p.cadence ?? 'on demand', ...(p.usual ? { usual: p.usual } : {}), events: p.events, state: needs.length ? 'needs' : settings.enabled.includes(p.name) ? 'on' : 'off', needs, ...(p.runner === 'agent' ? { custom: { ...(settings.instructions?.[p.name] ? { instructions: settings.instructions[p.name] } : {}), ...settings.agents?.[p.name] } } : {}), ...(behind ? { behind } : {}), ...(setup.connect.length || setup.unbuilt.length || setup.ask.length ? { setup } : {}) };
     }),
     refused: loaded.refused,
     // The limits in force for every role, and the ones the company changed.
@@ -217,6 +242,8 @@ export interface InboxEntry extends Item {
   proposed?: boolean;
   /** The issue or document made of it before, which gets a comment or an update instead of a second one. */
   again?: string;
+  /** What of it can be paused, narrowest first. */
+  pause?: { scope: PauseScope; words: string }[];
   /** What approving does and writes; empty when there is nothing to approve. */
   wouldWrite: string[];
   /** The authority profiles that answer it, when its role has owners. */
@@ -237,7 +264,8 @@ export function inboxEntries(w: Where, all = false, role?: string): InboxEntry[]
     const f = findings.find((x) => x.id === it.findingId);
     // A post is answered by whoever may speak for the company, whichever role's item it is.
     const own = it.to ? undefined : it.post ? (hasRegistry(w.root) ? table[ACTION] : undefined) : table[`role-${it.role}`];
-    return { ...it, ...(own ? { owners: own } : {}), ...(f ? { finding: { id: f.id, detail: f.detail, evidence: f.evidence, confidence: f.confidence, seen: f.seen, status: f.status }, ...(f.output && isDraft(f.output.kind) ? { again: f.output.ref } : {}) } : {}), ...(it.post || it.message || it.to ? {} : { draft: draftOf(it, f, settings), ...(it.kind === 'review' && isDraft(f?.proposal?.output) ? { proposed: true } : {}) }), wouldWrite: it.post ? postLines(it.post) : it.message ? messageLines(w, it.message) : it.kind === 'review' ? preview(settings, f) : [] };
+    const pauses = pauseChoices(it, f);
+    return { ...it, ...(pauses.length ? { pause: pauses } : {}), ...(own ? { owners: own } : {}), ...(f ? { finding: { id: f.id, detail: f.detail, evidence: f.evidence, confidence: f.confidence, seen: f.seen, status: f.status }, ...(f.output && isDraft(f.output.kind) ? { again: f.output.ref } : {}) } : {}), ...(it.post || it.message || it.to ? {} : { draft: draftOf(it, f, settings), ...(it.kind === 'review' && isDraft(f?.proposal?.output) ? { proposed: true } : {}) }), wouldWrite: it.post ? postLines(it.post) : it.message ? messageLines(w, it.message) : it.kind === 'review' ? preview(settings, f) : [] };
   });
   } finally { posts?.close(); }
 }
@@ -252,6 +280,27 @@ export function roleSpend(w: Where, now = Date.now()): RoleSpend[] { return spen
 
 /** The role runs, newest first. */
 export function roleRuns(w: Where, most = 100): RunLog[] { return storeAt(w).runs().slice(-most).reverse(); }
+
+export interface PauseView { id: string; words: string; at: number; held: number; by?: string; until?: number }
+/** What is paused, the newest first. */
+export const pausesView = (w: Where): PauseView[] => storeAt(w).pauses().map((p) => ({ id: p.id, words: pauseWords(p), at: p.at, held: p.held, ...(p.by ? { by: p.by } : {}), ...(p.until !== undefined ? { until: p.until } : {}) })).reverse();
+
+const until = (at?: number): string => (at === undefined ? 'until you resume it' : `until ${new Date(at).toISOString().slice(0, 10)}`);
+
+/** Pauses an item, or everything like it, for the person who may answer it. `length` is 3d, 1w, 2m or always. */
+export function pauseItem(w: Where, id: string, o: { scope?: string; length?: string; now?: number; as?: Answering; api?: GitHubApi } = {}): string {
+  const st = storeAt(w), it = st.items().find((i) => i.id === id), scope = o.scope ?? 'same';
+  if (!it) throw new Error(`no Inbox item ${id}`);
+  if (!(PAUSE_SCOPES as readonly string[]).includes(scope)) throw new Error(`choose what to pause: ${PAUSE_SCOPES.join(', ')}`);
+  const who = answerer(w.root, it, o.as ? { ...o.as, id: proveActor(w.root, o.as.id, o.api ?? ghApi)! } : undefined);
+  const r = pause(st, id, { scope: scope as PauseScope, ms: pauseLength(o.length ?? '1w'), who, ...(o.now !== undefined ? { now: o.now } : {}) });
+  return `Paused ${pauseWords(r.pause)} ${until(r.pause.until)}${r.held > 1 ? `; ${r.held} items left your Inbox` : ''}. It still comes through if it gets worse.`;
+}
+
+export function resumePause(w: Where, id: string): string {
+  const r = resume(storeAt(w), id);
+  return `Resumed ${pauseWords(r.pause)}${r.back ? `; ${r.back} item${r.back === 1 ? ' is' : 's are'} back in your Inbox` : ''}.`;
+}
 
 export type InboxAnswer = 'approve' | 'reject' | 'return' | 'done';
 

@@ -56,23 +56,27 @@ describe('access and documents on a company server', () => {
     cleanup();
     reads.access = accessData();
     await open('/access?tab=documents');
+    const folder = async (name: string) => { const tree = await screen.findByRole('list', { name: 'Company documents' }); fireEvent.click(within(tree).getByRole('button', { name })); };
+    await folder('policies');
     fireEvent.click(await screen.findByRole('button', { name: 'Give access' }));
     const box = await screen.findByRole('dialog');
-    fireEvent.change(within(box).getByLabelText('Folder or file'), { target: { value: 'policies' } });
     fireEvent.change(within(box).getByLabelText('Who'), { target: { value: 'person:lee' } });
     await flush(async () => { fireEvent.click(within(box).getByRole('button', { name: 'Give access' })); });
     expect(writes.at(-1)).toMatchObject({ name: 'access-give', body: { path: 'policies', to: 'person:lee', level: 'view', confirm: true } });
-    const end = await screen.findByRole('button', { name: /End\s*the Finance department on finance/ });
-    await flush(async () => { fireEvent.click(end); });
+    await folder('finance');
+    const end = await screen.findByRole('button', { name: /End\s*the Finance department on finance/i });
+    fireEvent.click(end);
+    await flush(async () => { fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'End it' })); });
     expect(writes.at(-1)).toMatchObject({ name: 'access-end', body: { id: 'r1', confirm: true } });
-    reads['document-move'] = { from: 'policies', to: 'company/policies', files: [{ from: 'policies/a.md', to: 'company/policies/a.md' }], links: ['README.md'], settings: [], clash: [], hash: 'h1' };
-    fireEvent.click(screen.getByRole('button', { name: 'Move or rename a folder' }));
-    fireEvent.change(screen.getByLabelText('Its new place and name'), { target: { value: 'company/policies' } });
+    reads['document-move'] = { from: 'policies', to: 'rules', files: [{ from: 'policies/a.md', to: 'rules/a.md' }], links: ['README.md'], settings: [], clash: [], hash: 'h1' };
+    await folder('policies');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move or rename' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'rules' } });
     expect(screen.queryByRole('button', { name: 'Approve and move' })).toBeNull();
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show what moves' })); });
     expect(await screen.findByText(/1 file move, 1 document has its links put right|1 file/)).toBeTruthy();
     await flush(async () => { fireEvent.click(screen.getByRole('button', { name: 'Approve and move' })); });
-    expect(writes.at(-1)).toMatchObject({ name: 'document-move', body: { from: 'policies', to: 'company/policies', hash: 'h1', confirm: true } });
+    expect(writes.at(-1)).toMatchObject({ name: 'document-move', body: { from: 'policies', to: 'rules', hash: 'h1', confirm: true } });
   });
 
   it('shows every Drive change before it is made, and sends the plan that was looked at', async () => {
@@ -102,7 +106,7 @@ describe('access and documents on a company server', () => {
   it('opens a document, and lets only someone who may edit it change it', async () => {
     reads.documents = { changes: true, documents: [{ path: 'policies/leave.md', bytes: 10, level: 'edit' }, { path: 'finance/budget.md', bytes: 10, level: 'view' }] };
     await open('/documents');
-    expect((await screen.findByRole('link', { name: 'policies/leave.md' })).getAttribute('href')).toBe('/app/documents?path=policies%2Fleave.md');
+    expect((await screen.findByRole('link', { name: /^leave\.md/ })).getAttribute('href')).toBe('/app/documents?path=policies%2Fleave.md');
     cleanup();
     reads.document = { path: 'policies/leave.md', bytes: 10, level: 'edit', text: '# Leave', whole: true, hash: 'd1' };
     await open('/documents?path=policies%2Fleave.md');

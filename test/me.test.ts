@@ -43,7 +43,7 @@ test('two employees with different resolved access see different contents', () =
   assert.equal(lee.people, undefined);
   assert.deepEqual(kim.approvals, { timesheets: [], leave: [] });
   assert.deepEqual(kim.decisions, []);
-  assert.deepEqual(kim.people, { scope: 'department', byDepartment: { engineering: 4 }, names: ['ivy', 'lee', 'max', 'pat'] });
+  assert.deepEqual(kim.people, { scope: 'department', byDepartment: { Engineering: 4 }, names: ['ivy', 'lee', 'max', 'pat'] });
   assert.notDeepEqual(JSON.stringify(lee), JSON.stringify({ ...kim, who: lee.who }));
 });
 
@@ -55,10 +55,10 @@ test('a job title grants nothing; a manager sees their reports, an owner and an 
   assert.equal(max.decisions, undefined);
   assert.equal(max.people, undefined);
   const ivy = me('ivy');
-  assert.deepEqual(ivy.people, { scope: 'reports', byDepartment: { engineering: 1 }, names: ['pat'] });
+  assert.deepEqual(ivy.people, { scope: 'reports', byDepartment: { Engineering: 1 }, names: ['pat'] });
   assert.ok(ivy.approvals, 'a manager may approve their report, so the part is shown');
   assert.equal(ivy.decisions, undefined);
-  assert.deepEqual(me('dana').people?.byDepartment, { engineering: 5, finance: 1 });
+  assert.deepEqual(me('dana').people?.byDepartment, { Engineering: 5, Finance: 1 });
   const aud = me('aud');
   assert.equal(aud.people?.scope, 'company');
   assert.equal(aud.decisions, undefined, 'an auditor approves no decision');
@@ -91,13 +91,13 @@ test('the text view names each part and the command to act on it; records that c
   const lee = meCommand(['--as', 'lee'], root, io);
   assert.equal(lee.code, 0, lee.lines.join('\n'));
   const text = lee.lines.join('\n');
-  assert.match(text, /^lee, Engineer in engineering \(employee\), reports to dana/);
+  assert.match(text, /^lee, Engineer in Engineering \(employee\), reports to dana/);
   assert.match(text, /clocked in since 08:45/);
   assert.match(text, /Repositories you may reach \(1\)\n {2}acme\/app {2}write\n {2}from the org snapshot of 2026-12-14/);
   assert.doesNotMatch(text, /Waiting for your decision|Decisions you may approve|People in/);
   const kim = meCommand(['--as', 'kim'], root, io).lines.join('\n');
   assert.match(kim, /Waiting for your decision: nothing/);
-  assert.match(kim, /People in engineering \(4\)\n {2}ivy, lee, max, pat/);
+  assert.match(kim, /People in Engineering \(4\)\n {2}ivy, lee, max, pat/);
   assert.match(meCommand([], root, io).lines.join(), /needs --as/);
   assert.match(meCommand(['--as', 'nobody'], root, io).lines.join(), /nobody is not an active employee/);
   mkdirSync(join(root, '.onecrew'), { recursive: true });
@@ -105,7 +105,7 @@ test('the text view names each part and the command to act on it; records that c
   const stuck = meCommand(['--as', 'kim'], root, io);
   assert.equal(stuck.code, 0);
   assert.match(stuck.lines.join('\n'), /hours and leave cannot be read: the storage plan keeps attendance in PostgreSQL, but ONECREW_RECORDS_URL is not set/);
-  assert.match(stuck.lines.join('\n'), /People in engineering/);
+  assert.match(stuck.lines.join('\n'), /People in Engineering/);
 });
 
 test('onecrew me runs the same from the console and the browser terminal', async () => {
@@ -116,7 +116,7 @@ test('onecrew me runs the same from the console and the browser terminal', async
     const lines: string[] = [];
     const ctx = { client: { root, call: async () => { throw new Error('no daemon in this test'); } } as never, out: (t: string) => lines.push(t), interactive: true, json: false, ask: null };
     await execute('me --as kim', ctx);
-    assert.match(lines.join('\n'), /kim, Lead in engineering \(department_lead\)[\s\S]*People in engineering/);
+    assert.match(lines.join('\n'), /kim, Lead in Engineering \(department_lead\)[\s\S]*People in Engineering/);
   } finally {
     if (previous === undefined) delete process.env.ONECREW_HOME; else process.env.ONECREW_HOME = previous;
   }

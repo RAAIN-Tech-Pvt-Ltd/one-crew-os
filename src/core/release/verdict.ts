@@ -4,7 +4,7 @@
  */
 import { originRepo } from '../hub/report.ts';
 import { QA_ROLE, record as recordFinding } from '../qa/propose.ts';
-import { RoleStore } from '../roles/store.ts';
+import { RoleStore, unanswered } from '../roles/store.ts';
 import * as f from './flow.ts';
 
 export interface Reason { what: string; ok: boolean; detail: string; /** Stands against a go; the rest is only said. */ blocks: boolean }
@@ -42,7 +42,7 @@ export function keepStep(workspace: string, r: f.Release, o: { step: string; ok:
     for (const x of gone) {
       x.status = 'done';
       x.history.push({ at: o.now, change: `passed for ${r.version}` });
-      for (const i of s.items) if (i.findingId === x.id && (i.status === 'open' || i.status === 'failed')) Object.assign(i, { status: 'read', result: `passed for ${r.version}`, updatedAt: o.now });
+      for (const i of s.items) if (i.findingId === x.id && unanswered(i)) Object.assign(i, { status: 'read', result: `passed for ${r.version}`, updatedAt: o.now });
     }
     store.save(s);
     return;

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { turnCommand } from '../src/core/agentpane/adapters.ts';
 import { AgentPane } from '../src/core/agentpane/pane.ts';
-import { pendingAsk, reply } from '../src/core/agentpane/permit.ts';
+import { pendingAsk, refusal, reply } from '../src/core/agentpane/permit.ts';
 import { PaneStore } from '../src/core/agentpane/sessions.ts';
 import { assessRequest } from '../src/core/agentpane/tier.ts';
 import { RunStore } from '../src/core/runs/store.ts';
@@ -131,4 +131,17 @@ test('a question left unanswered refuses the tool and returns the run to its wor
   const fresh = runs.create({ session: s.id, provider: 'claude', account: 'claude', request: 'y' });
   assert.equal(decision(await reply(store, s.id, tool(2, 'Edit', { file_path: 'src/b.ts' }), 40, 10)).behavior, 'deny');
   assert.equal(runs.get(fresh.id)!.state, 'CREATED', 'a run that never entered a working state is not put on hold');
+});
+
+test('a reply that was refused a tool says whether the person said no or nobody answered', async () => {
+  const store = new PaneStore(temp(), temp());
+  store.say('s1', ['you> build it']);
+  await reply(store, 's1', call(1), 40, 10);
+  const lines = store.transcript('s1');
+  assert.match(lines.at(-1)!, /^ {2}answered: nobody, in 1 min$/);
+  assert.match(refusal(lines, 'Bash')!, /^! Bash was not allowed\. Its question was not answered in time\. To allow it: allow Bash/);
+  const no = ['you> before', '? Bash x', '  answered: nobody, in 10 min', 'you> build it', '? Bash npm ci', '  answered: yes', '? Bash npm run build', '> Read a', '  answered: no'];
+  assert.equal(refusal(no, 'Bash'), '-- refused: you answered no to Bash');
+  assert.equal(refusal(no, 'Write'), undefined, 'a tool refused without a question keeps the plain message');
+  assert.equal(refusal(no.slice(0, 6), 'Bash'), undefined);
 });

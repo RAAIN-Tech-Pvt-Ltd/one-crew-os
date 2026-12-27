@@ -2,6 +2,32 @@
 
 Every release of OneCrew OS, newest first. Install a given version with the commands in the README.
 
+## v0.1.5 (2026-12-27)
+
+### Added
+
+- Access for each person, on GitHub and in the Drive
+- The agent screen in the terminal
+- Company pages that show their data and say what they are for
+- What an agent says and does reads as it should
+- Pausing what keeps coming back in the Inbox
+- Ready-made jobs for every role, and jobs that can be changed
+- Clocking in without an id, and one press away
+- The company server follows a connected computer
+- The usual departments, with their folders and people
+
+### Changed
+
+- The Inbox uses the whole page, ten items at a time
+- Installing asks for no project, and onecrew opens in any folder
+- Nested tabs are a list at the left
+
+### Fixed
+
+- The terminal is left as it was, however the workspace ends
+- Refused tools, the session list and project tabs in the terminal
+- Selecting text stays in the part of the screen it began in
+
 ## v0.1.4 (2026-12-26)
 
 ### Security

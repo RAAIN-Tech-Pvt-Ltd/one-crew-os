@@ -15,13 +15,18 @@ import { aboutPerson } from '../company/about.ts';
 import { resolve } from '../company/people.ts';
 import { preferences } from '../company/preferences.ts';
 import { WHOSE_FILE } from '../company/whose-work.ts';
+import { editArgs, type JobPlan } from '../schedule/book.ts';
+import type { Change } from '../schedule/change.ts';
 import type { RunRecord } from '../schedule/check-run.ts';
+import type { Job } from '../schedule/schedule.ts';
+import type { Made } from '../schedule/shared.ts';
 import { onecrewEntry } from '../entry.ts';
 import { TAKE_TOKEN } from './github-app.ts';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 
 export interface Member { id: string; uid: number; by: string; at: string }
 const FIRST_UID = 20_000;
+const JOB_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const MEMBER_AGENTS = ['claude', 'codex'] as const;
 export type MemberAgent = (typeof MEMBER_AGENTS)[number];
 
@@ -160,34 +165,55 @@ export class Members {
     };
   }
 
-  /** Adds a job: their agent, on a repository their own teams grant, delivered as a report or a draft pull request. */
-  addJob(id: string, j: { id: string; at: string; repo: string; agent: string; prompt: string; budget: string; mode: string; model?: string }): string {
-    const m = this.member(id), access = resolve(this.o.root, id)!.access;
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(j.id)) throw new Error('a job name is lowercase letters, digits and hyphens');
-    if (!(MEMBER_AGENTS as readonly string[]).includes(j.agent)) throw new Error(`the agent is ${MEMBER_AGENTS.join(' or ')}`);
-    if (!this.connected(m, j.agent as MemberAgent)) throw new Error(`connect your own ${j.agent} account first`);
-    if (!Object.keys(access).some((r) => r.toLowerCase() === j.repo.toLowerCase())) throw new Error(`${j.repo} is not a repository your teams give you`);
-    if (j.mode !== 'report' && j.mode !== 'propose') throw new Error('a job here reports, or opens a draft pull request');
-    if (!(Number(j.budget) > 0)) throw new Error('give a budget in US dollars for each run');
+  /** Their jobs as the schedule holds them, and when each last ran. */
+  jobs(id: string): { jobs: Job[]; lastRun: Record<string, number> } { return JSON.parse(this.crew(this.member(id), ['schedule', 'list', '--json'])) as { jobs: Job[]; lastRun: Record<string, number> }; }
+  changes(id: string): Change[] { return JSON.parse(this.crew(this.member(id), ['schedule', 'changes', '--json'])) as Change[]; }
+
+  /** What a job of theirs may be: their own agent, on a repository their teams grant, leaving a report or a draft pull request. */
+  private check(m: Member, j: Partial<JobPlan>): void {
+    const access = resolve(this.o.root, m.id)!.access;
+    if (j.agent !== undefined && !(MEMBER_AGENTS as readonly string[]).includes(j.agent)) throw new Error(`the agent is ${MEMBER_AGENTS.join(' or ')}`);
+    if (j.agent !== undefined && !this.connected(m, j.agent as MemberAgent)) throw new Error(`connect your own ${j.agent} account first`);
+    if (j.repo !== undefined && !Object.keys(access).some((r) => r.toLowerCase() === j.repo!.toLowerCase())) throw new Error(`${j.repo} is not a repository your teams give you`);
+    if (j.mode !== undefined && j.mode !== 'report' && j.mode !== 'propose') throw new Error('a job here reports, or opens a draft pull request');
+    if (j.budget !== undefined && !(j.budget > 0)) throw new Error('give a budget in US dollars for each run');
     if (j.model && !/^[\w][\w.:/@[\]-]{0,99}$/.test(j.model)) throw new Error(`'${j.model}' is not a model name`);
-    if (!j.prompt.trim() || j.prompt.startsWith('--') || j.at.startsWith('--')) throw new Error('say what the job does and when');
+    if ((j.task !== undefined && (!j.task.trim() || j.task.startsWith('--'))) || j.at?.startsWith('--') || j.title?.startsWith('--')) throw new Error('say what the job does and when');
+  }
+  /** Changes a job of theirs. One that is running ends as it was. */
+  editJob(id: string, job: string, p: Partial<JobPlan>, seen?: string): void {
+    const m = this.member(id);
+    if (!JOB_ID.test(job)) throw new Error('not a job name');
+    this.check(m, p);
+    if (p.agent) this.crew(m, ['account', 'add', p.agent, '--here']);
+    this.crew(m, ['schedule', 'edit', job, ...editArgs({ ...p, ...(p.agent ? { account: p.agent } : {}) }, seen)]);
+  }
+  copyJob(id: string, job: string, to: string): void { if (!JOB_ID.test(job) || !JOB_ID.test(to)) throw new Error('not a job name'); this.crew(this.member(id), ['schedule', 'copy', job, to]); }
+  undoJob(id: string, job: string): string { if (!JOB_ID.test(job)) throw new Error('not a job name'); return this.crew(this.member(id), ['schedule', 'undo', job]); }
+
+  /** Adds a job: their agent, on a repository their own teams grant, delivered as a report or a draft pull request. */
+  addJob(id: string, j: { id: string; at: string; repo: string; agent: string; prompt: string; budget: string; mode: string; model?: string; title?: string; missed?: string; made?: Made }): string {
+    const m = this.member(id);
+    if (!JOB_ID.test(j.id)) throw new Error('a job name is lowercase letters, digits and hyphens');
+    this.check(m, { agent: j.agent, repo: j.repo, mode: j.mode, budget: Number(j.budget), ...(j.model ? { model: j.model } : {}), task: j.prompt, at: j.at, ...(j.title ? { title: j.title } : {}) });
     // The account is recorded for the scheduler: the sign-in in this member's own home, used as it is.
     this.crew(m, ['account', 'add', j.agent, '--here']);
-    this.crew(m, ['schedule', 'add', j.id, '--agent', j.agent, '--account', j.agent, ...(j.model ? ['--model', j.model] : []), '--prompt', j.prompt, '--repo', j.repo, '--budget', String(Number(j.budget)), '--mode', j.mode, '--at', j.at]);
+    this.crew(m, ['schedule', 'add', j.id, '--agent', j.agent, '--account', j.agent, ...(j.model ? ['--model', j.model] : []), '--prompt', j.prompt, '--repo', j.repo, '--budget', String(Number(j.budget)), '--mode', j.mode, '--at', j.at, ...(j.title ? ['--title', j.title] : []), ...(j.missed ? ['--missed', j.missed] : []), ...(j.made ? ['--made-from', JSON.stringify(j.made)] : [])]);
     this.tend();
     return `${j.id} runs ${j.at} with your own ${j.agent} account${j.model ? ` and ${j.model}` : ''}.`;
   }
 
-  changeJob(id: string, job: string, what: string): string {
+  changeJob(id: string, job: string, what: string, until?: string): string {
     const m = this.member(id);
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(job)) throw new Error('not a job name');
+    if (!JOB_ID.test(job)) throw new Error('not a job name');
     if (what === 'run') {
       const l = this.launch(m, process.execPath, [onecrewEntry(), 'schedule', 'run', job]);
       spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: 'ignore', detached: true }).on('error', (e) => this.o.log?.(`${id}: ${e.message}`)).unref();
       return `${job} is started.`;
     }
     if (what !== 'pause' && what !== 'resume' && what !== 'remove') throw new Error('a job is run, paused, resumed or removed');
-    return this.crew(m, ['schedule', what, job]);
+    if (until !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new Error('choose a day');
+    return this.crew(m, ['schedule', what, job, ...(until && what === 'pause' ? ['--until', until] : [])]);
   }
 
   /** The runs of this person's jobs, as the scheduler keeps them. */

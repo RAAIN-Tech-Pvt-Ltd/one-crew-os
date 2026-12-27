@@ -28,15 +28,23 @@ function Row({ name, value, onSaved }: { name: string; value: string; onSaved: (
   );
 }
 
-interface Company { key: string; group: string; label: string; about: string; kind: 'text' | 'choice' | 'lines' | 'amount'; options?: { value: string; label: string }[]; value: string; placeholder?: string }
+interface Company { key: string; group: string; label: string; about: string; kind: 'text' | 'choice' | 'lines' | 'amount'; options?: { value: string; label: string }[]; value: string; placeholder?: string; unit?: string; /** Names to tick instead of typing. */ known?: string[]; /** One line for each thing the setting is about, with the value it has when nobody changed it. */ rows?: { key: string; label: string; about: string; value: string; usual: string; options?: { value: string; label: string }[] }[] }
 
 function CompanyRow({ s, mayChange, by, onSaved }: { s: Company; mayChange: boolean; /** Who changes it, where the company asks for a name. */ by?: string; onSaved: () => void }) {
   const [v, setV] = useState(s.value), [busy, setBusy] = useState(false), id = `company-${s.key}`, changed = v !== s.value;
+  // A list of names with a value each is kept as one `name value` to a line; an empty one takes the usual value.
+  const lines = Object.fromEntries(v.split('\n').filter(Boolean).map((l) => { const i = l.indexOf(' '); return [l.slice(0, i), l.slice(i + 1)]; })) as Record<string, string>, picked = v.split('\n').filter(Boolean);
+  const put = (k: string, value: string): void => setV(Object.entries({ ...lines, [k]: value }).filter(([, x]) => x !== '').map(([n, x]) => `${n} ${x}`).join('\n'));
   const save = async () => { setBusy(true); await perform(() => act('company-setting', { key: s.key, value: v, confirm: true, ...(by ? { by } : {}) }), onSaved); setBusy(false); };
   return (
     <div className="grid items-start gap-2 border-b py-4 last:border-0 sm:grid-cols-[260px_1fr_auto]">
       <div><Label htmlFor={id}>{s.label}</Label><p className="mt-1 text-xs text-muted-foreground">{s.about}</p></div>
-      {s.kind === 'choice' ? <NativeSelect id={id} value={v} disabled={!mayChange} onChange={(e) => setV(e.target.value)}>{s.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</NativeSelect>
+      {s.rows ? <div className="divide-y rounded-lg border" role="group" aria-label={s.label}>{s.rows.map((r) => { const now = lines[r.key] ?? '', rid = `${id}-${r.key}`; return (
+        <div key={r.key} className="flex flex-wrap items-center gap-3 px-3 py-2.5"><div className="min-w-40 flex-1"><Label htmlFor={rid}>{r.label}</Label><p className="text-xs text-muted-foreground">{r.about}</p></div>
+          {r.options ? <NativeSelect id={rid} className="w-48" value={now} disabled={!mayChange} onChange={(e) => put(r.key, e.target.value)}><option value="">Usual: {r.usual}</option>{r.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</NativeSelect>
+            : <div className="flex w-48 items-center gap-2"><span className="text-sm text-muted-foreground" aria-hidden>{s.unit}</span><Input id={rid} type="number" min={0} step="any" value={now} disabled={!mayChange} placeholder={`Usual: ${r.usual}`} onChange={(e) => put(r.key, e.target.value)} /></div>}</div>); })}</div>
+        : s.known?.length ? <div className="grid gap-2"><div role="group" aria-label={s.label} className="grid max-h-64 gap-1.5 overflow-y-auto rounded-lg border p-3 text-sm">{[...new Set([...picked, ...s.known])].map((k) => <label key={k} className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-primary" disabled={!mayChange} checked={picked.includes(k)} onChange={(e) => setV((e.target.checked ? [...picked, k] : picked.filter((x) => x !== k)).join('\n'))} />{k}{picked[0] === k ? <span className="text-xs text-muted-foreground">new issues go here</span> : null}</label>)}</div></div>
+        : s.kind === 'choice' ? <NativeSelect id={id} value={v} disabled={!mayChange} onChange={(e) => setV(e.target.value)}>{s.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</NativeSelect>
         : s.kind === 'lines' ? <Textarea id={id} value={v} disabled={!mayChange} rows={3} placeholder={s.placeholder} onChange={(e) => setV(e.target.value)} />
           : <Input id={id} value={v} disabled={!mayChange} autoComplete="off" placeholder={s.placeholder ?? 'Not set'} onChange={(e) => setV(e.target.value)} />}
       {mayChange ? <Button variant={changed ? 'default' : 'outline'} size="sm" disabled={!changed || busy} aria-label={`Save: ${s.label}`} onClick={() => void save()}><Save />Save</Button> : null}

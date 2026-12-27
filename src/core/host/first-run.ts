@@ -8,6 +8,7 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hire } from '../company/hiring.ts';
+import { addStandard, USUAL } from '../company/departments.ts';
 import { employees } from '../company/people.ts';
 import { setSignInRequired, signInRequired } from '../company/signin-rule.ts';
 import type { GitHubApi } from '../roles/github.ts';
@@ -79,6 +80,7 @@ export async function firstRun(root: string, home: string, i: FirstRun, http: Ht
     mkdirSync(dirname(nameFile(root)), { recursive: true });
     if (!existsSync(join(root, '.git'))) git(root, ['init', '-q', '-b', 'main']);
     first = hire(root, { id: (i.id?.trim() || who.login).toLowerCase(), githubId: who.id, login: who.login, email, department: i.department?.trim() || 'leadership', position: i.position?.trim() || 'Owner', authority: 'company_owner' });
+    addStandard(root, USUAL, first.id);
     writeJsonAtomic(nameFile(root), { version: 1, name: company });
   }
   setClientId(root, clientId, first.id);

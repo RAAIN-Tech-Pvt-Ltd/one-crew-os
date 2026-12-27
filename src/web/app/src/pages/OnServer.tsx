@@ -5,29 +5,42 @@ import { navigate } from '../router.ts';
 import { Badge, type Tone } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card.tsx';
-import { EmptyState, Loader, Notice, PageHeader } from '../components/app.tsx';
+import { EmptyState, Loader, Notice, PageHeader, StatCard, Stats } from '../components/app.tsx';
+import { sentence } from '../words.ts';
 import { Listed } from '../components/list.tsx';
 import { Frame, type Repo } from './GitHub.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
-import { JobsOff, MyJobs, type Hosted } from './Server.tsx';
+import { JobBook } from '../components/JobBook.tsx';
+import { JobsOff, type Hosted } from './Server.tsx';
 
 interface Project { name: string; kind: string; repos: { repo: string; url: string; pulls: number; issues: number; pushed: string; run?: { state: string; url: string; at: string }; release?: { tag: string; url: string; at: string }; problem?: string }[] }
 const BAD = ['failure', 'timed_out', 'startup_failure', 'action_required'];
 const runTone = (s: string): { text: string; tone: Tone } => (s === 'success' ? { text: 'Passed', tone: 'success' } : BAD.includes(s) ? { text: 'Failed', tone: 'destructive' } : ['queued', 'in_progress', 'pending', 'waiting', 'requested'].includes(s) ? { text: 'Running', tone: 'info' } : { text: s.replaceAll('_', ' ') || 'No runs', tone: 'secondary' });
 
+type ProjectRepo = Project['repos'][number];
+const stands = (r: ProjectRepo): string => (r.problem ? 'Cannot be read' : !r.run ? 'No tests yet' : BAD.includes(r.run.state) ? 'Tests fail' : r.run.state === 'success' ? 'Healthy' : 'Tests running');
+const TONES: Record<string, Tone> = { 'Cannot be read': 'warning', 'No tests yet': 'secondary', 'Tests fail': 'destructive', Healthy: 'success', 'Tests running': 'info' };
 export function HostedProjectsPage() {
-  const data = useApi<{ projects: Project[] }>('github-projects');
+  const data = useApi<{ projects: Project[] }>('github-projects'), to = (page: string, r: string) => navigate(`/${page}?repo=${encodeURIComponent(r)}`);
   return (
     <>
-      <PageHeader icon={FolderGit2} title="Projects" description="Your products and projects with their repositories, as GitHub has them now. Running one on a screen happens on your own computer." />
-      <Loader loaded={data}>{({ projects }) => projects.length ? <Listed items={projects} text={(p) => `${p.name} ${p.repos.map((r) => r.repo).join(' ')}`} label="projects" loose>{(shown) => <div className="grid gap-4 @3xl:grid-cols-2">{shown.map((p) => (
-        <Card key={p.kind + p.name}><CardHeader><CardTitle>{p.name}</CardTitle><CardDescription>{p.kind}</CardDescription></CardHeader>
-          <CardContent className="pt-3">{p.repos.length ? <ul className="divide-y rounded-lg border">{p.repos.map((r) => (
-            <li key={r.repo} className="grid gap-2 px-4 py-3 text-sm"><div className="flex flex-wrap items-center gap-2"><a href={r.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words font-medium hover:underline">{r.repo}<span className="sr-only"> (opens GitHub)</span></a>{r.run ? <a href={r.run.url} target="_blank" rel="noreferrer"><Badge variant={runTone(r.run.state).tone}>{runTone(r.run.state).text}</Badge></a> : null}</div>
-              {r.problem ? <Notice>{r.problem}</Notice> : <><p className="text-xs text-muted-foreground">{r.release ? `Released ${r.release.tag} ${when(r.release.at)}` : 'Nothing released yet'} · last change {when(r.pushed)}</p>
-                <div className="flex flex-wrap gap-1.5"><Button size="sm" variant="outline" onClick={() => navigate(`/pulls?repo=${encodeURIComponent(r.repo)}`)}>{r.pulls} pull requests, {r.issues} issues</Button><Button size="sm" variant="outline" onClick={() => navigate(`/qa?repo=${encodeURIComponent(r.repo)}`)}>Tests</Button><Button size="sm" variant="outline" onClick={() => navigate(`/pipeline?repo=${encodeURIComponent(r.repo)}`)}>Releases</Button></div></>}
-            </li>))}</ul> : <p className="text-sm text-muted-foreground">No repository is connected to it yet. An owner connects one in Setup.</p>}</CardContent></Card>))}</div>}</Listed>
-        : <Card><EmptyState icon={FolderGit2} title="No repository is open to you yet">Your repositories come from your GitHub teams. A company owner reads them with Sync with GitHub on the People page.</EmptyState></Card>}</Loader>
+      <PageHeader icon={FolderGit2} title="Projects" description="Your products and projects with their repositories: what is open, whether the tests pass, and what was released last." />
+      <Loader loaded={data}>{(d) => {
+        const all = d.projects.flatMap((p) => p.repos), sum = (f: (r: ProjectRepo) => number) => all.reduce((n, r) => n + (r.problem ? 0 : f(r)), 0), failing = all.filter((r) => stands(r) === 'Tests fail').length;
+        const worst = (p: Project): string => ['Tests fail', 'Cannot be read', 'Tests running', 'Healthy', 'No tests yet'].find((s) => p.repos.some((r) => stands(r) === s)) ?? 'No repository';
+        if (!d.projects.length) return <Card><EmptyState icon={FolderGit2} title="No repository is open to you yet">Your repositories come from your GitHub teams. A company owner reads them with Sync with GitHub on the People page.</EmptyState></Card>;
+        return <>
+          <Stats><StatCard label="Repositories" value={all.length} icon={FolderGit2} /><StatCard label="Open pull requests" value={sum((r) => r.pulls)} /><StatCard label="Open issues" value={sum((r) => r.issues)} /><StatCard label="Tests fail" value={failing} tone={failing ? 'destructive' : 'success'} hint={failing ? 'Look at these first' : 'None'} /></Stats>
+          <Listed items={d.projects} text={(p) => `${p.name} ${p.kind} ${p.repos.map((r) => r.repo).join(' ')}`} label="projects" size={12} loose filter={{ label: 'State', of: worst }}>{(shown) => <div className="grid gap-4 @4xl:grid-cols-2">{shown.map((p) => (
+            <Card key={p.kind + p.name} className="self-start"><CardHeader><div className="flex items-start gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary"><FolderGit2 className="size-5" aria-hidden /></span><div className="min-w-0 flex-1"><CardTitle>{p.name}</CardTitle><CardDescription>{sentence(p.kind)}, {p.repos.length} {p.repos.length === 1 ? 'repository' : 'repositories'}</CardDescription></div></div></CardHeader>
+              <CardContent className="grid gap-3 pt-3">{p.repos.length ? p.repos.map((r) => { const s = stands(r); return (
+                <section key={r.repo} aria-label={r.repo} className="grid gap-3 rounded-lg border p-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2"><a href={r.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words font-medium hover:underline">{r.repo.split('/')[1]}<span className="sr-only"> (opens GitHub)</span></a>{r.run ? <a href={r.run.url} target="_blank" rel="noreferrer"><Badge variant={TONES[s] ?? 'secondary'}>{s}</Badge></a> : <Badge variant={TONES[s] ?? 'secondary'}>{s}</Badge>}</div>
+                  {r.problem ? <Notice>{r.problem}</Notice> : <><dl className="grid grid-cols-2 gap-x-4 gap-y-2 @xl:grid-cols-4">{[['Pull requests', String(r.pulls)], ['Issues', String(r.issues)], ['Last release', r.release ? `${r.release.tag}, ${when(r.release.at)}` : 'None yet'], ['Last change', when(r.pushed)]].map(([k, v]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="break-words">{v}</dd></div>)}</dl>
+                    <div className="flex flex-wrap gap-1.5"><Button size="sm" variant="outline" onClick={() => to('pulls', r.repo)}>Work</Button><Button size="sm" variant="outline" onClick={() => to('qa', r.repo)}>Tests</Button><Button size="sm" variant="outline" onClick={() => to('pipeline', r.repo)}>Releases</Button></div></>}
+                </section>); }) : <p className="text-sm text-muted-foreground">No repository is connected to it yet. An owner connects one in Setup.</p>}</CardContent></Card>))}</div>}</Listed>
+        </>;
+      }}</Loader>
     </>
   );
 }
@@ -60,13 +73,12 @@ export function HostedJobsPage() {
   const on = roles.data?.roles.filter((r) => r.state === 'on' && !r.elsewhere) ?? [];
   return (
     <>
-      <PageHeader icon={CalendarClock} title="Scheduled jobs" description="What runs by itself on this server: your own jobs, and the company's assistants." />
-      <Loader loaded={data}>{(d) => <PageTabs label="Whose jobs" tabs={[
-        { id: 'yours', label: 'Your jobs', content: () => <MyJobs d={d} reload={data.reload} /> },
+      <PageHeader icon={CalendarClock} title="Scheduled jobs" description="What runs for you by itself, also while your computer is off. Start from a ready-made job or write your own, and change it whenever you like." />
+      <JobBook top={data.data && !data.data.mine.allowed ? <JobsOff why={`You can schedule reports now. For a coding agent's jobs: ${data.data.mine.why ?? 'it is switched off'}`} manages={manages} /> : null} more={[
         { id: 'assistants', label: 'Assistants', show: manages, content: () => <Card className="overflow-hidden"><CardHeader><CardTitle>Assistants</CardTitle><CardDescription>Switched on for the company. Change them on the Assistants page.</CardDescription></CardHeader>
           {on.length ? <ul className="divide-y border-t">{on.map((r) => <li key={r.name} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm"><span className="min-w-0 flex-1 font-medium">{r.title}</span><span className="text-xs text-muted-foreground">{r.next ? `Next ${new Date(r.next).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : r.cadence}</span></li>)}</ul>
             : <EmptyState icon={CalendarClock} title="No assistant is on" action={<Button onClick={() => navigate('/roles')}>Choose assistants</Button>}>Turn one on and it works at its set times.</EmptyState>}</Card> },
-      ]} />}</Loader>
+      ]} />
     </>
   );
 }

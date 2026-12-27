@@ -8,7 +8,9 @@
  */
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import type { Employee, Profile } from '../company/people.ts';
-import { companyFile } from '../company/home.ts';
+import { findDepartment, properName, STANDARD, standardOf, type Named } from '../company/department-list.ts';
+import { companyFile, companyRecord } from '../company/home.ts';
+import type { DriveGrant } from './grants.ts';
 
 /** Who passes a rule: anyone matching one of its clauses. An empty rule lets no one in. */
 export interface Rule {
@@ -20,6 +22,8 @@ export interface Rule {
   leadsOf?: string[];
   /** The person a per-person folder belongs to (employees/<id>). */
   self?: boolean;
+  /** These people by their id: given beyond the structure (grants.ts). */
+  people?: string[];
 }
 
 export type Sensitivity = 'open' | 'internal' | 'department' | 'restricted' | 'personal';
@@ -40,7 +44,6 @@ export interface Entry {
   files?: { name: string; type: 'sheet' | 'doc'; what: string }[];
 }
 
-export const DEFAULT_DEPARTMENTS = ['Engineering', 'Product', 'Design', 'Marketing', 'Sales', 'Operations', 'Finance', 'HR'];
 const OWNER: Profile[] = ['company_owner'];
 
 /** The standard layout. Departments and people are filled in by `expand`. */
@@ -73,12 +76,13 @@ export const LAYOUT: Entry[] = [
 
 export interface Expanded extends Entry { template: string }
 
-/** The layout for this company: per-department and per-person entries filled in from the registry. */
-export function expand(people: Pick<Employee, 'id' | 'department' | 'status'>[], departments: string[] = []): Expanded[] {
-  const depts = [...new Set([...DEFAULT_DEPARTMENTS, ...departments, ...people.map((p) => p.department).filter(Boolean)])];
+/** The layout for these departments and people. Without departments, the usual ones; one that only a person's entry names counts too. */
+export function expand(people: Pick<Employee, 'id' | 'department' | 'status'>[], departments: readonly Named[] = STANDARD.filter((s) => s.usual)): Expanded[] {
+  const depts = departments.map((d) => ({ id: d.id, name: d.name }));
+  for (const p of people) if (p.department && p.status !== 'offboarded' && !findDepartment(depts, p.department)) depts.push({ id: standardOf(p.department)?.id ?? slug(p.department), name: properName(p.department) });
   const fill = (r: Rule, d: string): Rule => ({ ...r, ...(r.departments ? { departments: r.departments.map((x) => x.replace('{department}', d)) } : {}), ...(r.leadsOf ? { leadsOf: r.leadsOf.map((x) => x.replace('{department}', d)) } : {}) });
   return LAYOUT.flatMap((e): Expanded[] => {
-    if (e.key.includes('{department}')) return depts.map((d) => ({ ...e, template: e.key, key: e.key.replace('{department}', slug(d)), name: e.name.replace('{department}', d), read: fill(e.read, d), write: fill(e.write, d) }));
+    if (e.key.includes('{department}')) return depts.map((d) => ({ ...e, template: e.key, key: e.key.replace('{department}', slug(d.id)), name: e.name.replace('{department}', d.name), read: fill(e.read, d.id), write: fill(e.write, d.id) }));
     if (e.key.includes('{employee}')) return people.filter((p) => p.status !== 'offboarded').map((p) => ({ ...e, template: e.key, key: e.key.replace('{employee}', p.id), name: e.name.replace('{employee}', p.id) }));
     return [{ ...e, template: e.key }];
   });
@@ -103,8 +107,22 @@ export interface DriveConfig {
   /** A Google group the Drive shares with, and the employee ids in it, so a share to the group counts for them. */
   groups?: Record<string, string[]>;
   departments?: string[];
+  /** What a company owner gave beyond the structure. */
+  grants?: DriveGrant[];
+  /** Files and folders given one by one: their name, and whom OneCrew shared them with, so only that is ended. */
+  files?: Record<string, { name: string; given: string[] }>;
 }
 
 export const configFile = (root: string): string => companyFile(root, '.onecrew', 'drive.json');
-export const readConfig = (root: string): DriveConfig => readRecord<DriveConfig>(configFile(root), { version: 1, backend: 'stand-in', folders: {} });
-export const writeConfig = (root: string, c: DriveConfig): void => writeJsonAtomic(configFile(root), c);
+/** What was given beyond the structure names people and their addresses, so it is kept with the staff records. */
+const givenFile = (root: string): string => companyRecord(root, 'drive-access.json');
+type Given = Pick<DriveConfig, 'grants' | 'files'>;
+export const readConfig = (root: string): DriveConfig => {
+  const { grants, files } = readRecord<Given>(givenFile(root), {});
+  return { ...readRecord<DriveConfig>(configFile(root), { version: 1, backend: 'stand-in', folders: {} }), ...(grants ? { grants } : {}), ...(files ? { files } : {}) };
+};
+export const writeConfig = (root: string, c: DriveConfig): void => {
+  const { grants, files, ...rest } = c;
+  writeJsonAtomic(configFile(root), rest);
+  if (grants || files) writeJsonAtomic(givenFile(root), { version: 1, ...(grants ? { grants } : {}), ...(files ? { files } : {}) });
+};

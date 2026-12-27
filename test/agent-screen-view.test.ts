@@ -11,7 +11,7 @@ import { PaneStore } from '../src/core/agentpane/sessions.ts';
 
 test('markdown is shown as headings, lists, tables and code, not as its punctuation', () => {
   const rows = showTranscript(['## Plan', '- **one** uses `npm test`', '| a | b |', '|---|---|', '| 1 | two |', '```js', 'const x = **1**;', '```', '> Read a.ts', '-- done'], 60);
-  assert.deepEqual(rows.map((r) => r.text), ['Plan', '• one uses npm test', 'a │ b  ', '──┼────', '1 │ two', '  js', '  const x = **1**;', '', '● Read(a.ts)', '']);
+  assert.deepEqual(rows.map((r) => r.text), ['Plan', '• one uses npm test', 'a │ b  ', '──┼────', '1 │ two', '┌ js', '│ const x = **1**;', '└', '', '● Read(a.ts)', '']);
   assert.ok(rows[1]!.spans.some((s) => s.t === 'one' && s.bold));
   for (const r of showTranscript(['- ' + 'word '.repeat(30), 'x'.repeat(70)], 24)) assert.ok(r.text.length <= 24, r.text);
 });
@@ -46,7 +46,7 @@ test('an account is called by what it is signed in as', async () => {
   assert.doesNotMatch(tabs.under, /━/);
   assert.match(strip.slice(tabs.active.from - 1, tabs.active.to), /● Claude · a /);
   assert.doesNotMatch(strip, /example\.test|this computer| pro /, 'who and what plan are in the details, not the tab');
-  assert.match(strip, /● Claude · a [\s\S]*○ Claude · default · not signed in/);
+  assert.match(strip, /● Claude · a [\s\S]*○ Claude · default · signed out/);
 });
 
 test('a session is headed by its title, apart from what was said in it', () => {

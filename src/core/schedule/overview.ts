@@ -11,7 +11,7 @@ import { onPlatform, platformCap } from './caps.ts';
 import { history, readSchedule, stateDir, type RunRecord } from './run.ts';
 import { unread } from './notify.ts';
 import { open, readDryRun } from './dryrun.ts';
-import { CHECKS, nextSlot, parseCadence, type Job } from './schedule.ts';
+import { CHECKS, resting, nextSlot, parseCadence, type Job } from './schedule.ts';
 import { describeSources } from './sources.ts';
 import { listTemplates, type Found } from './templates.ts';
 
@@ -19,7 +19,9 @@ export type JobState = 'running' | 'waiting' | 'held' | 'paused' | 'failed' | 'o
 
 export interface JobLine {
   id: string;
-  kind: 'agent' | 'check' | 'command';
+  /** What people call it. */
+  title: string;
+  kind: 'agent' | 'check' | 'command' | 'briefing';
   /** What it does, in a few words a person reads. */
   what: string;
   /** Where it runs: this computer, a named runner, or our platform. */
@@ -96,7 +98,7 @@ export function overview(root: string, home: string | undefined, now: number, li
     const hold = heldBack(j, schedule.jobs, lastOutcome, Object.keys(waiting));
     let st: JobState = 'new';
     let status = 'has not run yet';
-    if (j.paused) { st = 'paused'; status = 'paused'; }
+    if (resting(j, new Date(now))) { st = 'paused'; status = j.until ? `paused until ${j.until}` : 'paused'; }
     else if (w?.running) { st = 'running'; status = 'working now'; }
     else if (w) { st = 'waiting'; status = `waiting for a limit to reset, continues ${at(w.until)} UTC`; }
     else if (j.quiet && inQuiet(j.quiet, new Date(now))) { st = 'held'; status = `quiet hours ${j.quiet}: starts again at ${clockText(quietEnds(j.quiet, new Date(now))!)}`; }
@@ -105,16 +107,16 @@ export function overview(root: string, home: string | undefined, now: number, li
     else if (l) { st = l.outcome === 'failed' || l.outcome === 'timeout' ? 'failed' : 'ok'; status = `${l.outcome === 'passed' ? 'nothing to do' : l.outcome} ${ago(now - l.startedAt)}`; }
     const nextAt = nextSlot(parseCadence(j.at), new Date(now)).getTime();
     return {
-      id: j.id,
-      kind: j.check === 'agent' ? 'agent' : j.check === 'command' ? 'command' : 'check',
-      what: j.check === 'agent' ? `agent ${j.agent === 'any' ? '(any provider)' : j.agent}: ${describeSources(j)}` : j.check === 'command' ? `runs ${j.run}` : j.check === 'role' ? `the ${roleName(j.role ?? '')} assistant looks at what it reads` : j.check === 'role-events' ? 'starts the assistants that listen for GitHub events, and passes on notes nobody answered' : j.check === 'qa' ? (j.fixes ? 'runs the QA cases of issues that new commits refer to' : `runs the QA cases ${j.cases}`) : j.check === 'social' ? 'drafts, sends for approval and publishes company posts' : CHECKS[j.check].what,
+      id: j.id, title: j.title ?? j.id,
+      kind: j.check === 'briefing' ? 'briefing' : j.check === 'agent' ? 'agent' : j.check === 'command' ? 'command' : 'check',
+      what: j.check === 'agent' ? `agent ${j.agent === 'any' ? '(any provider)' : j.agent}: ${describeSources(j)}` : j.check === 'briefing' ? 'writes a report from what you may read' : j.check === 'command' ? `runs ${j.run}` : j.check === 'role' ? `the ${roleName(j.role ?? '')} assistant looks at what it reads` : j.check === 'role-events' ? 'starts the assistants that listen for GitHub events, and passes on notes nobody answered' : j.check === 'qa' ? (j.fixes ? 'runs the QA cases of issues that new commits refer to' : `runs the QA cases ${j.cases}`) : j.check === 'social' ? 'drafts, sends for approval and publishes company posts' : CHECKS[j.check].what,
       where: j.runner ?? 'this computer',
-      delivers: j.check === 'agent' ? (DELIVERS[j.mode ?? 'report'] ?? '') : j.check === 'qa' ? 'results in the Inbox' : j.check === 'role' || j.check === 'role-events' ? 'findings in the Inbox' : j.check === 'social' ? 'each post waits for your approval' : j.workItem === false ? 'findings in its history' : 'findings in the work map',
-      at: j.at, ...(j.paused || w ? {} : { nextAt }),
+      delivers: j.check === 'agent' ? (DELIVERS[j.mode ?? 'report'] ?? '') : j.check === 'briefing' ? 'a report, no changes' : j.check === 'qa' ? 'results in the Inbox' : j.check === 'role' || j.check === 'role-events' ? 'findings in the Inbox' : j.check === 'social' ? 'each post waits for your approval' : j.workItem === false ? 'findings in its history' : 'findings in the work map',
+      at: j.at, ...(resting(j, new Date(now)) || w ? {} : { nextAt }),
       state: st,
       status,
-      next: j.paused ? 'not scheduled' : w ? 'when the limit resets' : at(nextAt),
-      paused: j.paused === true,
+      next: resting(j, new Date(now)) ? (j.until ? `starts again ${j.until}` : 'not scheduled') : w ? 'when the limit resets' : at(nextAt),
+      paused: resting(j, new Date(now)),
     };
   };
 

@@ -13,7 +13,7 @@ import { onboard, onboardingOf, parseRepoGrant } from './onboard.ts';
 import { proveActor } from './signin-rule.ts';
 import { actingEmployee, CHANNELS, employees, importSnapshot, resolve, PROFILES, setContact, deciding, type Contact, type Profile } from './people.ts';
 import { hire } from './hiring.ts';
-import { addDepartment, changeDepartment, departments, movePerson, removeDepartment } from './departments.ts';
+import { addDepartment, addStandard, changeDepartment, departmentName, departments, misplaced, movePerson, removeDepartment, standardDepartments, USUAL } from './departments.ts';
 import { inviteByEmail, syncLine, syncOrg } from './github-sync.ts';
 import { fetchSnapshot, signedInEmployee } from './github-org.ts';
 import { connectorCommand, CONNECTOR_HELP } from '../connectors/cli.ts';
@@ -37,6 +37,8 @@ const HIRING_HELP = `onecrew company hiring status|one --as <id>|two --as <id>  
 
 const DEPARTMENT_HELP = `onecrew company department list|show <id>   each department with its lead, people and products
 onecrew company department add "<name>" [--lead <id>] [--person <id>]... --as <id>   a new department, with the people who move into it
+onecrew company department standard [<id>...] [--yes --as <id>]   the usual departments and which you have; with --yes it adds those named, or all the usual ones
+onecrew company department place [<person>...] [--yes --as <id>]   people whose position or GitHub team points to another department; with --yes it moves them
 onecrew company department rename <id> "<name>" --as <id>   the id stays, so what is filed under it stays
 onecrew company department lead <id> <person|none> --as <id>   who leads it
 onecrew company department remove <id> [--move-to <id>] --as <id>   its people and products go to another department first`;
@@ -59,7 +61,7 @@ onecrew company people move <id> [--department <id>] [--position <title>] [--man
 ${DEPARTMENT_HELP}
 ${DOCUMENTS_HELP}
 ${ACCESS_HELP}
-onecrew company people sync --org <org> --department <d> --position <p> [--authority <profile>] --as <id>   read the organization, add each member who is not here yet and onboard those whose teams are known
+onecrew company people sync --org <org> --department <d> [--by-team] --position <p> [--authority <profile>] --as <id>   read the organization, add each member who is not here yet and onboard those whose teams are known; --by-team puts each in the department their team points to, and the rest in --department
 onecrew company people invite <email> --org <org> --department <d> --position <p> [--authority <profile>] [--team <slug>]... [--repo owner/name=<permission>]... --as <id>   GitHub emails the invitation with those teams; sync adds them once they accept
 onecrew company people import --org <org> [--as <id>]   read the teams, their members and repositories from GitHub with your gh sign-in
 onecrew company people whoami   the employee your GitHub sign-in belongs to
@@ -264,6 +266,20 @@ function departmentCommand(rest: string[], root: string, out: (t: string) => voi
       if (!all.length) out('no departments yet: onecrew company department add "<name>"');
       return 0;
     }
+    if (sub === 'standard') {
+      const named = strip(rest).slice(1), std = standardDepartments(root);
+      if (rest.includes('--yes')) { const added = addStandard(root, named.length ? named : USUAL, as); out(added.length ? `Added: ${added.join(', ')}.` : 'They are all there already.'); return 0; }
+      for (const s of std) out(`${s.there ? 'yes' : 'no '}  ${s.id.padEnd(18)} ${s.name.padEnd(18)} ${s.about}${s.usual ? '' : ' (if you need it)'}`);
+      if (std.some((s) => s.usual && !s.there)) out('Add the usual ones that are missing: onecrew company department standard --yes --as <your id>');
+      return 0;
+    }
+    if (sub === 'place') {
+      const named = strip(rest).slice(1), all = misplaced(root).filter((m) => !named.length || named.includes(m.id));
+      if (!all.length) { out('Everyone is where their position and GitHub teams point to.'); return 0; }
+      for (const m of all) { if (rest.includes('--yes')) movePerson(root, m.id, { department: m.to }, as); out(`${m.id}: ${m.now} -> ${m.name}, because ${m.why}`); }
+      out(rest.includes('--yes') ? `${all.length} moved.` : 'Move them: onecrew company department place --yes --as <your id>');
+      return 0;
+    }
     if (!first) { out(DEPARTMENT_HELP); return 2; }
     if (sub === 'show') {
       const d = all.find((x) => x.id === first);
@@ -285,11 +301,11 @@ function departmentCommand(rest: string[], root: string, out: (t: string) => voi
 function peopleCommand(rest: string[], root: string, out: (t: string) => void, api: GitHubApi = ghApi): number {
   const [sub = 'list', first] = strip(rest);
   try {
-    if (sub === 'list') { const all = employees(root); for (const e of all) out(`${e.id.padEnd(12)} ${e.status.padEnd(10)} ${e.authority.padEnd(20)} ${e.department.padEnd(14)} ${e.login} (github ${e.githubId})`); if (!all.length) out('no employees; add one: onecrew company people add'); return 0; }
+    if (sub === 'list') { const all = employees(root); for (const e of all) out(`${e.id.padEnd(12)} ${e.status.padEnd(10)} ${e.authority.padEnd(20)} ${departmentName(root, e.department).padEnd(18)} ${e.login} (github ${e.githubId})`); if (!all.length) out('no employees; add one: onecrew company people add'); return 0; }
     if (sub === 'show') {
       const r = first ? resolve(root, first) : undefined;
       if (!r) { out(`${first ?? ''} is not an active employee`); return 1; }
-      out(`${r.employee.id}: ${r.employee.position}, ${r.department}, ${r.authority}${r.employee.manager ? `, reports to ${r.employee.manager}` : ''}`);
+      out(`${r.employee.id}: ${r.employee.position}, ${departmentName(root, r.department)}, ${r.authority}${r.employee.manager ? `, reports to ${r.employee.manager}` : ''}`);
       out(`teams: ${r.teams.join(', ') || 'none imported'}`);
       for (const [repo, p] of Object.entries(r.access)) out(`  ${repo}  ${p}`);
       for (const c of r.capped) out(`  held below GitHub: ${cappedLine(c)}`);
@@ -301,7 +317,7 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       const department = flag(rest, 'department'), position = flag(rest, 'position'), manager = flag(rest, 'manager');
       if (!first || (department === undefined && position === undefined && manager === undefined)) { out('onecrew company people move <id> [--department <id>] [--position <title>] [--manager <id|none>] --as <your id>'); return 2; }
       const e = movePerson(root, first, { ...(department !== undefined ? { department } : {}), ...(position !== undefined ? { position } : {}), ...(manager !== undefined ? { manager: manager === 'none' ? '' : manager } : {}) }, flag(rest, 'as'));
-      out(`${e.id}: ${e.position}, ${e.department}${e.manager ? `, reports to ${e.manager}` : ''}`);
+      out(`${e.id}: ${e.position}, ${departmentName(root, e.department)}${e.manager ? `, reports to ${e.manager}` : ''}`);
       return 0;
     }
     if (sub === 'contact') {
@@ -342,7 +358,7 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       }
       out('run it as onecrew company people offboard: it asks the company Drive too, so it answers later'); return 2;
     }
-    if (sub === 'whoami') { const r = signedInEmployee(root, api); out(`${r.employee.id} (GitHub ${r.employee.login}, id ${r.employee.githubId}): ${r.employee.position}, ${r.department}, ${r.authority}`); return 0; }
+    if (sub === 'whoami') { const r = signedInEmployee(root, api); out(`${r.employee.id} (GitHub ${r.employee.login}, id ${r.employee.githubId}): ${r.employee.position}, ${departmentName(root, r.department)}, ${r.authority}`); return 0; }
     if (sub === 'import') {
       const org = flag(rest, 'org');
       if (!first && !org) { out(COMPANY_HELP); return 2; }
@@ -355,7 +371,7 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
     if (sub === 'sync' || sub === 'invite') {
       const need = (n: string): string => { const v = flag(rest, n); if (!v) throw new Error(`--${n} is required`); return v; };
       const many = (n: string): string[] => rest.flatMap((x, i) => (x === `--${n}` ? [rest[i + 1]!] : []));
-      const as = need('as'), details = { department: need('department'), position: need('position'), authority: (flag(rest, 'authority') ?? 'employee') as Profile };
+      const as = need('as'), details = { department: need('department'), position: need('position'), authority: (flag(rest, 'authority') ?? 'employee') as Profile, ...(rest.includes('--by-team') ? { byTeam: true } : {}) };
       if (sub === 'sync') { out(syncLine(syncOrg(root, need('org'), as, details, api))); return 0; }
       if (!first) { out(COMPANY_HELP); return 2; }
       out(inviteByEmail(root, need('org'), first, as, details, { teams: many('team'), repos: many('repo') }, api));
@@ -367,7 +383,7 @@ function peopleCommand(rest: string[], root: string, out: (t: string) => void, a
       const manager = flag(rest, 'manager');
       const as = flag(rest, 'as'); const decision = flag(rest, 'decision');
       const e = hire(root, { id: first, githubId: Number(need('github-id')), login: need('login'), email: need('email'), department: need('department'), position: need('position'), authority: need('authority') as Profile, ...(manager ? { manager } : {}) }, { ...(as ? { as } : {}), ...(decision ? { decision } : {}) });
-      out(`${e.id} added as ${e.authority} in ${e.department}${e.decision ? ` under ${e.decision}` : ''}.`);
+      out(`${e.id} added as ${e.authority} in ${departmentName(root, e.department)}${e.decision ? ` under ${e.decision}` : ''}.`);
       return 0;
     }
   } catch (e) { out((e as Error).message); return 1; }

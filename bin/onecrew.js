@@ -13,4 +13,8 @@ if (major < 24) {
 // Node strips the types on every run; its cache of the result takes about 0.6s off each start.
 enableCompileCache();
 const here = dirname(fileURLToPath(import.meta.url));
-await import(pathToFileURL(join(here, '..', 'src', 'core', 'cli.ts')).href);
+const load = (file) => import(pathToFileURL(join(here, '..', 'src', ...file)).href);
+// The workspace screen runs under a small process that puts the terminal back if the screen is killed.
+const { opensScreen, runGuarded } = process.stdin.isTTY && process.stdout.isTTY && !process.env.ONECREW_GUARDED ? await load(['ui', 'guard.ts']) : {};
+if (opensScreen?.(process.argv.slice(2))) process.exitCode = await runGuarded(fileURLToPath(import.meta.url), process.argv.slice(2));
+else await load(['core', 'cli.ts']);

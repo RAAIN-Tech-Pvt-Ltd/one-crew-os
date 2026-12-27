@@ -14,11 +14,11 @@ const OPEN = 'attendance-open';
 const WEEKS = 'timesheets';
 
 export interface Correction { at: string; by: string; field: 'in' | 'out'; from: string | null; to: string; reason: string }
-export interface Session { id: string; employee: string; in: string; out?: string; project?: string; tz: string; clock: 'this computer'; corrections: Correction[] }
+export interface Session { id: string; employee: string; in: string; out?: string; project?: string; tz: string; clock: 'this computer' | 'their computer, sent later'; corrections: Correction[] }
 export type WeekStatus = 'open' | 'submitted' | 'approved' | 'rejected';
 export interface WeekEvent { at: string; by: string; action: 'submitted' | 'approved' | 'rejected' | 'reopened'; minutes: number; reason?: string }
 export interface Week { employee: string; week: string; status: WeekStatus; history: WeekEvent[] }
-export interface Clock { now: Date; tz: string }
+export interface Clock { now: Date; tz: string; /** The time came from a computer that was offline then. */ later?: boolean }
 
 const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const stamp = (d: Date) => iso(d).replace(/[-:]/g, '');
@@ -106,7 +106,7 @@ export function clockIn(store: Storage, employee: string, clock: Clock, project?
     refuseClosedWeek(tx, employee, mondayOf(localDate(now, clock.tz)), 'clocking in');
     const id = `${employee}.${stamp(now)}`;
     if (tx.get(ATTENDANCE, id)) throw new Error(`refused: a session ${id} already exists; clock in again in a second`);
-    const s: Session = { id, employee, in: iso(now), tz: clock.tz, clock: 'this computer', corrections: [], ...(project ? { project } : {}) };
+    const s: Session = { id, employee, in: iso(now), tz: clock.tz, clock: clock.later ? 'their computer, sent later' : 'this computer', corrections: [], ...(project ? { project } : {}) };
     tx.put(ATTENDANCE, id, asJson(s));
     tx.put(OPEN, employee, { session: id });
     return s;
@@ -121,7 +121,7 @@ export function clockOut(store: Storage, employee: string, clock: Clock): Sessio
     const ms = clock.now.getTime() - Date.parse(s.in);
     if (ms <= 0) throw new Error(`refused: this computer's clock (${iso(clock.now)}) is before the session started (${s.in}); check the clock, or correct it: onecrew timesheet correct ${s.id} --out HH:MM --reason "..."`);
     if (ms > MAX_SESSION_MS) throw new Error(`refused: session ${s.id} started more than 24 hours ago, so it was not one stretch of work. Correct it with the time you stopped: onecrew timesheet correct ${s.id} --out HH:MM --reason "forgot to clock out"`);
-    const done: Session = { ...s, out: iso(clock.now) };
+    const done: Session = { ...s, out: iso(clock.now), ...(clock.later ? { clock: 'their computer, sent later' as const } : {}) };
     tx.put(ATTENDANCE, s.id, asJson(done));
     tx.delete(OPEN, employee);
     return done;

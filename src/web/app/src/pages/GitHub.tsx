@@ -8,7 +8,7 @@ import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Card } from '../components/ui/card.tsx';
 import { NativeSelect } from '../components/ui/input.tsx';
-import { EmptyState, Loader, Notice, PageHeader } from '../components/app.tsx';
+import { EmptyState, Loader, Notice, PageHeader, StatCard, Stats } from '../components/app.tsx';
 import { FormAction, type FormField } from '../components/forms.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
 import { Listed, type Filter } from '../components/list.tsx';
@@ -150,7 +150,7 @@ function ChecksOf({ repo }: { repo: Repo }) {
   );
 }
 
-interface Releases { branch: string; releases: { id: number; tag: string; name: string; draft: boolean; prerelease: boolean; by: string; at: string; notes: string; url: string }[] }
+interface Releases { branch: string; /** Commits on the branch since the newest release, and the first of them. */ ahead?: number; changes?: string[]; releases: { id: number; tag: string; name: string; draft: boolean; prerelease: boolean; by: string; at: string; notes: string; url: string }[] }
 
 function Publish({ repo, latest, branch, onDone }: { repo: Repo; latest?: string; branch: string; onDone: () => void }) {
   if (!repo.write || !can('github-release')) return null;
@@ -158,9 +158,9 @@ function Publish({ repo, latest, branch, onDone }: { repo: Repo; latest?: string
     description="GitHub tags the branch and writes the list of changes. If a workflow of the repository runs on a release, it starts."
     fields={[{ name: 'tag', label: 'Version', required: true, placeholder: 'v1.2.0', ...(latest ? { hint: `The latest is ${latest}` } : {}) }, { name: 'branch', label: 'From branch', required: true, value: branch }, { name: 'notes', label: 'Notes', kind: 'area', hint: 'Put above the list of changes' }, { name: 'prerelease', label: 'Pre-release', kind: 'check', hint: 'Marked as not ready for everyone', value: false }]} />;
 }
-const kindOf = (x: Releases['releases'][number]) => (x.draft ? <Badge variant="secondary">Draft</Badge> : x.prerelease ? <Badge variant="warning">Pre-release</Badge> : <Badge variant="success">Released</Badge>);
+const kindOf = (x: { draft: boolean; prerelease: boolean }) => (x.draft ? <Badge variant="secondary">Draft</Badge> : x.prerelease ? <Badge variant="warning">Pre-release</Badge> : <Badge variant="success">Released</Badge>);
 
-interface Deployments { environments: { name: string; approval: boolean; last?: { ref: string; state: string; at: string; by: string; url?: string }; test?: { state: string; said: string; at: string; url: string } }[] }
+interface Deployments { problem?: string; environments: { name: string; approval: boolean; last?: { ref: string; state: string; at: string; by: string; url?: string }; test?: { state: string; said: string; at: string; url: string } }[] }
 interface Arranged { branch: string; testing: boolean; deploying: boolean; environments: { name: string; urls: Record<string, string>; tests: string; only?: string; approval: boolean; deploys: boolean }[] }
 const DEPLOYED: Record<string, { text: string; tone: 'success' | 'destructive' | 'warning' | 'secondary' }> = {
   success: { text: 'Live', tone: 'success' }, failure: { text: 'Failed', tone: 'destructive' }, error: { text: 'Failed', tone: 'destructive' }, inactive: { text: 'Replaced', tone: 'secondary' },
@@ -179,9 +179,10 @@ const placeForm = (e?: Arranged['environments'][number]): FormField[] => [
 /** Where the app runs, what was deployed there, how its test went, and doing either again. */
 function Environments({ repo }: { repo: Repo }) {
   const q = encodeURIComponent(repo.repo), places = useApi<Deployments>(`github-deployments?repo=${q}`), set = useApi<Arranged>(`github-places?repo=${q}`), again = () => { places.reload(); set.reload(); };
-  return <Loader loaded={places}>{({ environments }) => <Loader loaded={set}>{(a) => {
+  return <Loader loaded={places}>{({ environments, problem }) => <Loader loaded={set}>{(a) => {
     const names = [...new Set([...a.environments.map((e) => e.name), ...environments.map((e) => e.name.toLowerCase())])];
     return <>
+      {problem ? <Notice>{problem}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2"><p className="min-w-48 flex-1 text-sm text-muted-foreground">Each place your app runs, from dev to production. Tests run there on GitHub Actions, after a deployment or when you ask.</p>
         {repo.write && can('github-place') ? <FormAction action="github-place" extra={{ repo: repo.repo }} confirm label="Add an environment" icon={Plus} title={`Add an environment of ${repo.repo}`} submit="Open the pull request" onDone={again} description="It is kept in the repository, so this opens a pull request. It counts when that is merged." fields={placeForm()} /> : null}</div>
       <List title="Environments" icon={Server} none="No environment is known yet. Add dev, staging or production, and it can be tested and deployed from here." items={names} text={(n) => n}>{(n) => {
@@ -200,8 +201,28 @@ function Environments({ repo }: { repo: Repo }) {
   }}</Loader>}</Loader>;
 }
 
+interface AllReleased { repos: { repo: string; url?: string; archived?: boolean; count?: number; tag?: string; tags?: number; problem?: string; releases: { tag: string; name: string; url: string; at: string; by: string; draft: boolean; prerelease: boolean }[] }[] }
+/** Every repository's releases together, so nothing has to be chosen before there is something to see. */
+function EveryRelease() {
+  const data = useApi<AllReleased>('github-released'), open = (r: string, tab = 'releases') => navigate(`/pipeline?repo=${encodeURIComponent(r)}&tab=${tab}`);
+  return <><PageHeader icon={Rocket} title="Releases" description="What was released, across every repository you have. Choose one for its environments, its notes and publishing the next one." />
+    <Loader loaded={data}>{({ repos }) => {
+      const latest = repos.flatMap((r) => r.releases.map((x) => ({ ...x, repo: r.repo }))).sort((a, b) => b.at.localeCompare(a.at)), month = Date.now() - 30 * 86_400_000, never = repos.filter((r) => !r.problem && !r.archived && !r.releases.length);
+      if (!repos.length) return <Card><EmptyState icon={Rocket} title="No repository is open to you yet">Your repositories come from your GitHub teams. A company owner reads them with Sync with GitHub on the People page.</EmptyState></Card>;
+      return <>
+        <Stats><StatCard label="Repositories" value={repos.length} icon={GitBranch} /><StatCard label="Released in 30 days" value={latest.filter((x) => !x.draft && Date.parse(x.at) > month).length} tone="success" /><StatCard label="Drafts to publish" value={latest.filter((x) => x.draft).length} /><StatCard label="Never released" value={never.length} /></Stats>
+        <PageTabs label="Releases" param="show" tabs={[
+          { id: 'repositories', label: 'Repositories', content: () => <List title="Repositories" icon={GitBranch} none="None." items={repos} text={(r) => `${r.repo} ${r.releases[0]?.tag ?? ''}`} filter={{ label: 'State', of: (r) => (r.problem ? 'Cannot be read' : r.archived ? 'Archived' : r.releases.length ? 'Released' : 'Never released') }}>{(r) => { const x = r.releases[0]; return <Line key={r.repo}
+            main={<button type="button" className="cursor-pointer text-left font-medium hover:underline" onClick={() => open(r.repo)}>{r.repo}</button>}
+            note={r.problem ?? (x ? `${x.name === x.tag ? x.tag : `${x.name} (${x.tag})`}, ${when(x.at)}${x.by ? ` by ${x.by}` : ''}${r.count && r.count > 1 ? ` · ${r.count} releases` : ''}` : r.tag ? `No release on GitHub yet. ${r.tags} tag${r.tags === 1 ? '' : 's'}, the newest ${r.tag}` : 'Nothing released yet')}
+            side={<>{r.problem ? <Badge variant="warning">Cannot be read</Badge> : r.archived ? <Badge variant="secondary">Archived</Badge> : null}<Button size="sm" variant="outline" onClick={() => open(r.repo)}>Releases</Button><Button size="sm" variant="ghost" onClick={() => open(r.repo, 'environments')}>Environments</Button></>} />; }}</List> },
+          { id: 'latest', label: 'Newest first', content: () => <List title="Newest releases" icon={Tag} none="Nothing has been released yet. Choose a repository to publish the first one." items={latest} text={(x) => `${x.repo} ${x.tag} ${x.name} ${x.by}`} filter={{ label: 'Repository', of: (x) => x.repo }}>{(x) => <Line key={x.repo + x.tag + x.at} main={<Out href={x.url}>{x.repo.split('/')[1]} {x.tag}</Out>} note={`${x.name === x.tag ? '' : `${x.name} · `}${when(x.at)}${x.by ? ` by ${x.by}` : ''}`} side={kindOf(x)} />}</List> },
+        ]} /></>;
+    }}</Loader></>;
+}
 export function GitHubPipelinePage() {
-  return <Frame icon={Rocket} title="Releases" description="What each environment runs, what was released, and publishing the next one.">{(repo) => <PipelineOf key={repo.repo} repo={repo} />}</Frame>;
+  if (!useLocation().query.get('repo')) return <EveryRelease />;
+  return <Frame icon={Rocket} title="Releases" description="What each environment runs, what was released, and publishing the next one." actions={() => <Button variant="outline" onClick={() => navigate('/pipeline')}>All repositories</Button>}>{(repo) => <PipelineOf key={repo.repo} repo={repo} />}</Frame>;
 }
 function PipelineOf({ repo }: { repo: Repo }) {
   const q = encodeURIComponent(repo.repo);
@@ -215,8 +236,8 @@ function PipelineOf({ repo }: { repo: Repo }) {
     </div>
     <PageTabs label="Parts of a release" tabs={[
       { id: 'environments', label: 'Environments', content: () => <Environments repo={repo} /> },
-      { id: 'releases', label: 'Releases', content: () => <Loader loaded={releases}>{(d) => <List title="Releases" icon={Tag} none="Nothing has been released yet." items={d.releases} text={(x) => `${x.name} ${x.tag} ${x.by} ${x.notes}`}>{(x) => <Line key={x.id} main={<Out href={x.url}>{x.name}</Out>}
-      note={<>{x.tag} · {x.by} · {when(x.at)}{x.notes ? <details className="mt-1"><summary className="cursor-pointer">Notes</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-sans">{x.notes}</pre></details> : null}</>} side={kindOf(x)} />}</List>}</Loader> },
+      { id: 'releases', label: 'Releases', content: () => <Loader loaded={releases}>{(d) => <>{d.ahead ? <Card className="mb-6"><details className="px-5 py-3 text-sm"><summary className="cursor-pointer font-medium">{d.ahead} change{d.ahead === 1 ? '' : 's'} on {d.branch} not released yet</summary><ul className="mt-2 grid gap-1 text-muted-foreground">{(d.changes ?? []).map((c, i) => <li key={i} className="break-words">{c}</li>)}</ul></details></Card> : null}<List title="Releases" icon={Tag} none="Nothing has been released yet." items={d.releases} text={(x) => `${x.name} ${x.tag} ${x.by} ${x.notes}`}>{(x) => <Line key={x.id} main={<Out href={x.url}>{x.name}</Out>}
+      note={<>{x.tag} · {x.by} · {when(x.at)}{x.notes ? <details className="mt-1"><summary className="cursor-pointer">Notes</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap font-sans">{x.notes}</pre></details> : null}</>} side={kindOf(x)} />}</List></>}</Loader> },
     ]} />
   </>;
 }

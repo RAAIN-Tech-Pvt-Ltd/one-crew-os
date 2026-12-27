@@ -66,9 +66,9 @@ test('after an add-account question on the agents tab, a click on a template gro
     process.stdin.emit('keypress', undefined, { ctrl: true, name: 'left' });
     await wait();
     const screen = rows(await type('tab templates fixes'));
-    const [chipRow, chips] = [...screen].find(([, t]) => /\[ Fixes \]│ +Upkeep/.test(t))!;
+    const [chipRow, chips] = [...screen].find(([, t]) => /^  Research/.test(t))!;
     const groupClick = rows(await click(chipRow, chips.indexOf('Research') + 2));
-    assert.ok([...groupClick.values()].some((t) => /\[ Research \]/.test(t)), 'the Research group opened');
+    assert.ok([...groupClick.values()].some((t) => /^▌ Research/.test(t)), 'the Research group opened');
     assert.ok(![...groupClick.values()].some((t) => /│ > tab templates/.test(t)), 'the command did not go into the input');
     const [showRow, buttons] = [...groupClick].find(([, t]) => /\[ Show everything \]/.test(t))!;
     ran.length = 0;

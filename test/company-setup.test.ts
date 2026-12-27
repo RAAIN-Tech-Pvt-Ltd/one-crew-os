@@ -11,7 +11,8 @@ import { runSetup } from '../src/core/setup.ts';
 import { employees, snapshot } from '../src/core/company/people.ts';
 import { inventory, links, type RepoInfo, type RepoSource } from '../src/core/company/repos.ts';
 import { tree } from '../src/core/company/scopes.ts';
-import { readConfig, expand } from '../src/core/drive/layout.ts';
+import { structureOf } from '../src/core/drive/grants.ts';
+import { readConfig } from '../src/core/drive/layout.ts';
 import { readPlan } from '../src/core/storage/plan.ts';
 import { signInSetting } from '../src/core/company/signin-rule.ts';
 import { StandInDrive } from '../src/core/drive/standin.ts';
@@ -83,7 +84,7 @@ test('a first run sets up every part in order, through the same records the comp
   assert.deepEqual(links(root).map((l) => [l.repoId, l.unit, l.role, l.confirmedBy]), [[12, 'department:leadership', 'documentation', 'dana']], 'only the repository that reads as documents is offered as company knowledge');
   assert.ok(tree(root).departments.some((d) => d.id === 'leadership'), 'a department for the people in it');
   const config = readConfig(root);
-  assert.equal(Object.keys(config.folders).length, expand(employees(root), config.departments).length, 'every Drive folder of the layout is made');
+  assert.equal(Object.keys(config.folders).length, structureOf(root, config).length, 'every Drive folder of the layout is made');
   assert.equal(readPlan(root)?.mode, 'team');
   assert.equal(signInSetting(root).required, false, 'the sign-in rule is only turned on by a yes');
   assert.deepEqual(results.map((r) => r.state), ['set', 'set', 'set', 'set', 'skipped', 'set', 'set']);
@@ -199,7 +200,7 @@ test('product code is filed under products, the company OS and documents are not
     const { saveCompany } = await import('../src/core/company/identity.ts');
     saveCompany({ owner: 'acme', name: 'Acme', slug: 'acme', os: join(root, '..', 'acme-os'), products: [{ name: 'acme-guard', dir: root }], renamed: [] }, home, null);
     const { drive, top } = google();
-    const r = await run(root, { 'company:owner-email': 'dana@acme.test', 'company:drive-root': top, 'company:drive-confirm': 'y', 'company:storage-plan': '2' }, { drive: () => drive, repos: rich, api: richGithub() });
+    const r = await run(root, { 'company:usual-departments': 'n', 'company:owner-email': 'dana@acme.test', 'company:drive-root': top, 'company:drive-confirm': 'y', 'company:storage-plan': '2' }, { drive: () => drive, repos: rich, api: richGithub() });
     assert.match(r.said, /Not products, so not asked here.*acme\/acme-os \(your company OS\)/);
     assert.match(r.said, /acme\/acme-guard-web\s+product: acme-guard/, 'a repository named after a known product joins it');
     assert.match(r.said, /acme\/acme-erp\s+product: acme-erp/);
@@ -214,6 +215,15 @@ test('product code is filed under products, the company OS and documents are not
     assert.match(r.said, /filed under department:leadership, the only department so far/);
     assert.deepEqual(links(root).map((l) => l.repoId).sort(), [24, 25]);
   } finally { if (previous === undefined) delete process.env.ONECREW_HOME; else process.env.ONECREW_HOME = previous; }
+});
+
+test('a new company is offered the usual departments with proper names, and its products then go under Engineering', async () => {
+  const root = workspace(), { drive, top } = google();
+  const r = await run(root, { 'company:owner-email': 'dana@acme.test', 'company:drive-root': top, 'company:drive-confirm': 'y', 'company:storage-plan': '2' }, { drive: () => drive, repos: rich, api: richGithub() });
+  assert.match(r.said, /The usual departments: Leadership, Engineering, Product, .*Human Resources/);
+  const t = tree(root);
+  assert.deepEqual(t.departments.map((d) => d.name).sort(), ['Customer Success', 'Design', 'Engineering', 'Finance', 'Human Resources', 'Leadership', 'Marketing', 'Operations', 'Product', 'Sales']);
+  assert.ok(t.products.length && t.products.every((p) => p.parent === 'engineering'), JSON.stringify(t.products));
 });
 
 test('filing can be changed per repository or skipped, and what is skipped is named with the command', async () => {

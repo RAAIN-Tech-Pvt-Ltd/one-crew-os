@@ -13,7 +13,8 @@ import type { DriveApi } from '../drive/api.ts';
 import { FOLDER } from '../drive/api.ts';
 import { setUp } from '../drive/company-drive.ts';
 import { GoogleDrive, SCOPE, type OAuthKey } from '../drive/google.ts';
-import { expand, readConfig, writeConfig } from '../drive/layout.ts';
+import { structureOf } from '../drive/grants.ts';
+import { readConfig, writeConfig } from '../drive/layout.ts';
 import { httpFetch, type Http } from '../hub/signin.ts';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import { SECRETS_KEY, secretStore } from '../storage/vault.ts';
@@ -59,7 +60,7 @@ export async function takeGoogle(root: string, home: string, origin: string, cod
   if (!String(b.scope ?? '').split(' ').includes(SCOPE)) throw new Error('Google Drive was not ticked on Google\'s page: connect again and allow it');
   const key: OAuthKey = { type: 'oauth', client_id: a.clientId, client_secret: a.clientSecret, refresh_token: b.refresh_token, account: '' }, api = make(key);
   key.account = (await api.email?.()) ?? '';
-  const c = readConfig(root), layout = expand(employees(root), c.departments);
+  const c = readConfig(root), layout = structureOf(root, c);
   const top = folder ? folderId(folder) : c.root && (await api.file(c.root)) ? c.root : (await api.create('root', 'OneCrew OS', FOLDER)).id;
   if (!(await api.file(top))) throw new Error(`${key.account} cannot open that folder: share it with them as an editor, or leave the address empty and a folder is made`);
   const r = await setUp(api, layout, { ...c, backend: 'google' }, top);

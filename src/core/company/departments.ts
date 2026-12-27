@@ -4,7 +4,9 @@
  * closed, and a person is moved, by a company owner or a system administrator. Moving someone changes no authority: what
  * they may reach still comes from their GitHub teams and the scope policy.
  */
-import { setPlace, employees, deciding, type Employee } from './people.ts';
+import { setPlace, employees, deciding, snapshot, type Employee } from './people.ts';
+import { departmentId, findDepartment, properName, sameDepartment, STANDARD, standardOf, suggestDepartment } from './department-list.ts';
+import { readConfig } from '../drive/layout.ts';
 import { editable, save, tree, type Unit } from './scopes.ts';
 
 export interface DepartmentPerson { id: string; login: string; position: string; status: Employee['status'] }
@@ -18,16 +20,19 @@ export interface Department {
   products: string[];
 }
 
-export const departmentId = (name: string): string => name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+|-+$/g, '').slice(0, 63);
+export { departmentId };
+/** The name people read for a department, however it is held. */
+export const departmentName = (root: string, text: string): string => findDepartment(tree(root).departments, text)?.name ?? properName(text);
 
 /** Every department, by name, with its people: those who left are not in one. */
 export function departments(root: string): Department[] {
   const t = tree(root), all = employees(root).filter((e) => e.status !== 'offboarded');
   const units: Unit[] = [...t.departments];
-  for (const e of all) if (!units.some((u) => u.id === departmentId(e.department))) units.push({ id: departmentId(e.department), name: e.department });
+  for (const e of all) if (e.department && !findDepartment(units, e.department)) units.push({ id: departmentId(e.department), name: properName(e.department) });
+  const home = new Map(all.map((e) => [e.id, findDepartment(units, e.department)?.id]));
   return units.map((u) => ({
     id: u.id, name: u.name, ...(u.lead ? { lead: u.lead } : {}), recorded: t.departments.some((d) => d.id === u.id),
-    people: all.filter((e) => departmentId(e.department) === u.id).map((e) => ({ id: e.id, login: e.login, position: e.position, status: e.status })),
+    people: all.filter((e) => home.get(e.id) === u.id).map((e) => ({ id: e.id, login: e.login, position: e.position, status: e.status })),
     products: t.products.filter((p) => p.parent === u.id).map((p) => p.name),
   })).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -55,7 +60,7 @@ const named = (t: { departments: Unit[] }, name: string, except?: string): void 
 /** Adds a department, and moves the people named into it. */
 export function addDepartment(root: string, o: { name: string; id?: string; lead?: string; people?: string[] }, as?: string): Department {
   manager(root, as);
-  const name = o.name.trim(), id = o.id?.trim() || departmentId(name);
+  const name = properName(o.name), id = o.id?.trim() || standardOf(name)?.id || departmentId(name);
   if (!name || !id) throw new Error('a department needs a name');
   if (o.lead) active(root, o.lead);
   for (const p of o.people ?? []) active(root, p);
@@ -77,7 +82,7 @@ export function changeDepartment(root: string, id: string, o: { name?: string; l
   let u = t.departments.find((d) => d.id === id);
   if (!u) t.departments.push((u = { id, name: known.name }));
   if (o.name !== undefined) {
-    const name = o.name.trim();
+    const name = properName(o.name);
     if (!name) throw new Error('a department needs a name');
     named(t, name, id);
     u.name = name;
@@ -112,7 +117,11 @@ export function removeDepartment(root: string, id: string, moveTo: string | unde
 export function movePerson(root: string, id: string, o: { department?: string; position?: string; manager?: string }, as?: string): Employee {
   manager(root, as);
   active(root, id);
-  if (o.department !== undefined && !departments(root).some((d) => d.id === o.department)) throw new Error(`no department ${o.department}; add it first`);
+  if (o.department !== undefined) {
+    const to = findDepartment(departments(root), o.department);
+    if (!to) throw new Error(`no department ${o.department}; add it first`);
+    o = { ...o, department: to.id };
+  }
   if (o.position !== undefined && !o.position.trim()) throw new Error('a position is required');
   if (o.manager) {
     // A chain of managers that comes back to the person would have nobody at the top.
@@ -123,4 +132,37 @@ export function movePerson(root: string, id: string, o: { department?: string; p
     }
   }
   return setPlace(root, id, o);
+}
+
+/** The standard departments and whether this company has each, with those its Drive already has a folder for. */
+export function standardDepartments(root: string): { id: string; name: string; about: string; usual: boolean; there: boolean; folder: boolean }[] {
+  const have = departments(root).filter((d) => d.recorded), folders = readConfig(root).folders;
+  return STANDARD.map((s) => ({ id: s.id, name: s.name, about: s.about, usual: s.usual, there: have.some((d) => sameDepartment(d.id, s.id)), folder: Object.keys(folders).some((k) => k.startsWith('departments/') && sameDepartment(k.split('/')[1]!, s.id)) }));
+}
+
+/** Adds several standard departments at once, and records the ones only people's entries named. */
+export function addStandard(root: string, ids: readonly string[], as?: string): string[] {
+  manager(root, as);
+  const t = editable(root), added: string[] = [];
+  for (const d of departments(root)) if (!d.recorded && ids.some((i) => sameDepartment(i, d.id))) { t.departments.push({ id: d.id, name: d.name }); added.push(d.name); }
+  for (const id of ids) {
+    const s = standardOf(id);
+    if (!s) throw new Error(`${id} is not a standard department: ${STANDARD.map((x) => x.id).join(', ')}`);
+    if (findDepartment(t.departments, s.id)) continue;
+    t.departments.push({ id: s.id, name: s.name });
+    added.push(s.name);
+  }
+  if (added.length) save(root, t);
+  return added;
+}
+export const USUAL = STANDARD.filter((s) => s.usual).map((s) => s.id);
+
+/** People whose position or GitHub teams say they belong in another department than the one they are in. */
+export function misplaced(root: string): { id: string; now: string; to: string; name: string; why: string }[] {
+  const units = departments(root), teams = snapshot(root)?.teams ?? [];
+  return employees(root).filter((e) => e.status === 'active').flatMap((e) => {
+    const now = findDepartment(units, e.department), s = suggestDepartment(units, { position: e.position, teams: teams.filter((t) => t.members.includes(e.githubId)).map((t) => t.slug) });
+    // Who leads a department belongs to it, whatever their title says.
+    return !s || s.id === now?.id || now?.lead === e.id ? [] : [{ id: e.id, now: now?.name ?? 'none', to: s.id, name: s.name, why: s.why }];
+  });
 }

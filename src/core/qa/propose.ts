@@ -1,6 +1,6 @@
 /** What a QA run puts in the Inbox, as findings of `qa-runs` beside those of the role assistants. */
 import { createHash } from 'node:crypto';
-import { recordRun, RoleStore, type RawFinding } from '../roles/store.ts';
+import { recordRun, RoleStore, type RawFinding, unanswered } from '../roles/store.ts';
 
 export const QA_ROLE = { name: 'qa-runs', outputs: ['qa-script' as const, 'github-issue' as const, 'agent-rework' as const], autonomy: { 'qa-script': 'propose' as const, 'agent-rework': 'propose' as const, 'github-issue': 'propose' as const } };
 
@@ -8,7 +8,7 @@ export function record(store: RoleStore, f: RawFinding, now: number, trigger = '
   const { log } = recordRun(store, QA_ROLE, { findings: [f] }, { now, trigger });
   if (log.outcome !== 'ok') throw new Error(`the Inbox did not take it: ${log.reason}`);
   const s = store.load(), found = s.findings.find((x) => x.role === QA_ROLE.name && x.subject === f.subject && x.kind === f.kind)!;
-  const item = s.items.find((i) => i.findingId === found.id && (i.status === 'open' || i.status === 'failed'));
+  const item = s.items.find((i) => i.findingId === found.id && unanswered(i));
   return { id: found.id, ...(item ? { item: item.id } : {}) };
 }
 
@@ -21,7 +21,7 @@ export function proposeScript(root: string, id: string, file: string, text: stri
   for (const f of s.findings) if (f.role === QA_ROLE.name && f.subject === subject && f.kind.startsWith('script ') && f.kind !== kind && f.status !== 'done' && f.status !== 'dismissed') {
     Object.assign(f, { status: 'done' });
     f.history.push({ at: o.now, change: 'a newer change replaced it' });
-    for (const i of s.items) if (i.findingId === f.id && i.status === 'open') Object.assign(i, { status: 'read', updatedAt: o.now });
+    for (const i of s.items) if (i.findingId === f.id && unanswered(i)) Object.assign(i, { status: 'read', updatedAt: o.now });
     changed = true;
   }
   if (changed) store.save(s);

@@ -286,7 +286,7 @@ test('what each authority may read and do on the server is exactly this', async 
   try {
     addEmployee(s.root, { id: 'lead', githubId: 7, login: 'lead', email: 'l@acme.test', department: 'eng', position: 'Lead', authority: 'department_lead' });
     addEmployee(s.root, { id: 'po', githubId: 8, login: 'po', email: 'p@acme.test', department: 'eng', position: 'PO', authority: 'project_owner' });
-    const EVERYONE = ['access', 'documents', 'briefings', 'chat', 'chat-follow', 'chat-links', 'chat-source', 'company-settings', 'decisions', 'github-checks', 'github-deployments', 'github-places', 'github-projects', 'github-qa', 'github-qa-found', 'github-quality', 'github-releases', 'github-repos', 'github-work', 'inbox', 'my-runs', 'my-settings', 'people', 'pipeline', 'server', 'work'];
+    const EVERYONE = ['access', 'documents', 'briefings', 'chat', 'chat-follow', 'chat-links', 'chat-source', 'company-settings', 'decisions', 'github-checks', 'github-deployments', 'github-places', 'github-projects', 'github-qa', 'github-qa-found', 'github-quality', 'github-releases', 'github-repos', 'github-work', 'inbox', 'my-conversation', 'my-conversations', 'my-day', 'my-runs', 'my-settings', 'people', 'pipeline', 'server', 'work'];
     const RECORDS = ['connections', 'roleruns', 'roles'], POSTS = ['social-accounts', 'social-post', 'social-posts'];
     const RUNS = ['chat-apps', 'models', 'models-explain', 'setup', 'setup-parts', 'team-work', 'update'], SEES = ['access-person'], OWNS = ['access-drive', 'access-backup'];
     const reads = async (id: string): Promise<string[]> => { const p = await s.as(id), out: string[] = []; for (const n of [...EVERYONE, ...RECORDS, ...POSTS, ...RUNS, ...SEES, ...OWNS]) if ((await p.get(`/api/${n}`)).status !== 404) out.push(n); return out.sort(); };
@@ -299,15 +299,15 @@ test('what each authority may read and do on the server is exactly this', async 
     assert.deepEqual(await reads('boss'), all(EVERYONE, RECORDS, POSTS, RUNS, SEES, OWNS), 'the owner');
     // Nobody but those who run the company has an action that no one else has here; what is new shows up as a difference.
     const does = async (id: string): Promise<Set<string>> => new Set(((await (await s.as(id)).get('/api/session')).json().actions as { name: string }[]).map((a) => a.name));
-    const own = ['chat-ask', 'chat-clear', 'chat-stop', 'chat-link', 'connect-mine', 'job-add', 'job-change', 'job-history', 'my-results', 'my-words', 'report-read', 'report-send'];
+    const own = ['chat-ask', 'chat-clear', 'chat-stop', 'chat-link', 'connect-mine', 'conversation-delete', 'job-copy', 'job-edit', 'job-new', 'job-new-words', 'job-set', 'job-template-hide', 'job-template-remove', 'job-template-save', 'job-template-share', 'job-try', 'job-undo', 'job-use', 'job-use-set', 'my-results', 'my-time', 'my-words', 'report-read', 'report-send'];
     const dev = await does('dev'), aud = await does('aud'), lead = await does('lead'), boss = await does('boss'), sys = await does('sys');
-    const answers = ['access-apart', 'access-end', 'access-give', 'decision-approve', 'decision-propose', 'decision-reject', 'document-move', 'document-save', 'github-deploy', 'github-issue', 'github-place', 'github-place-test', 'github-qa-setup', 'github-qa-test', 'github-release', 'github-rerun', 'github-workflow', 'inbox-done', 'inbox-reject', 'inbox-return'];
+    const answers = ['access-apart', 'access-end', 'access-give', 'decision-approve', 'decision-propose', 'decision-reject', 'document-move', 'document-save', 'github-deploy', 'github-issue', 'github-place', 'github-place-test', 'github-qa-setup', 'github-qa-test', 'github-release', 'github-rerun', 'github-workflow', 'inbox-done', 'inbox-pause', 'inbox-reject', 'inbox-resume', 'inbox-return'];
     const more = (a: Set<string>, b: Set<string>): string[] => [...a].filter((x) => !b.has(x)).sort();
     for (const n of own) assert.ok(aud.has(n), n);
     assert.deepEqual(more(dev, aud), answers, 'an auditor answers and changes nothing');
-    assert.deepEqual(more(aud, dev), []);
+    assert.deepEqual(more(aud, dev), ['access-read'], 'who sees everyone\'s access may have it read again, which changes nothing');
     assert.ok(more(lead, dev).every((n) => n.startsWith('social-')) && !lead.has('social-connect') && !lead.has('social-app'), more(lead, dev).join());
-    assert.deepEqual(more(boss, sys), ['access-check', 'backup-now', 'backup-start', 'backup-test', 'drive-apply', 'drive-undo', 'offboard-finish', 'offboard-start', 'repo-access-change', 'server-held-accept', 'server-held-refuse', 'staff-move'], 'only the owner decides on access');
+    assert.deepEqual(more(boss, sys), ['access-accept', 'access-answer', 'access-check', 'access-hide', 'backup-now', 'backup-start', 'backup-test', 'drive-apply', 'drive-end', 'drive-give', 'drive-undo', 'offboard-finish', 'offboard-start', 'repo-access-change', 'repo-give', 'server-held-accept', 'server-held-refuse', 'staff-move'], 'only the owner decides on access');
     assert.deepEqual(more(sys, boss), []);
     for (const n of ['people-add', 'people-move', 'people-contact', 'hiring-rule', 'company-setting', 'connect-start', 'connect-remove', 'chat-app-connect', 'chat-app-remove', 'chat-app-test', 'server-drive', 'server-member', 'role', 'role-custom', 'setup-start']) for (const who of [dev, aud, lead]) assert.ok(boss.has(n) && !who.has(n), n);
   } finally { await s.close(); }
@@ -441,7 +441,7 @@ test('a question on the server is answered by the asker\'s own computer when the
     assert.equal((await dev.get('/api/chat')).json().answers, 'computer');
     let prompt = '';
     await answerOnce(s.root, home, { http, answerer: async (p) => { prompt = p; return 'boss is the owner [2].'; } });
-    assert.match(prompt, /boss: Owner, leadership/);
+    assert.match(prompt, /boss: Owner, Leadership/);
     assert.equal((await dev.get('/api/chat')).json().messages[0].answer, 'boss is the owner [2].');
     assert.deepEqual((await (await s.as('boss')).get('/api/chat')).json().messages, []);
   } finally { await s.close(); }

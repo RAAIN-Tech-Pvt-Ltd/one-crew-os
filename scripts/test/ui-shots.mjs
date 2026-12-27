@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PaneStore } from '../../src/core/agentpane/sessions.ts';
 import { readCases } from '../../src/core/qa/cases.ts';
 import { keepFindings } from '../../src/core/qa/findings.ts';
 import { propose } from '../../src/core/qa/plan.ts';
@@ -46,6 +47,12 @@ export const SCENES = [
   { id: 'roles', title: 'Roles tab', workspace: 'busy', steps: [alt(2)] },
   { id: 'work', title: 'Work tab: projects', workspace: 'busy', steps: [alt(3)] },
   { id: 'settings', title: 'Settings tab', workspace: 'busy', steps: [alt(4)] },
+  { id: 'agent', title: 'A conversation with a coding agent', workspace: 'busy', agent: true, size: [150, 42], steps: [line('tab agents', 2500)] },
+  { id: 'agent-narrow', title: 'A conversation in an 80x24 window', workspace: 'busy', agent: true, size: [80, 24], steps: [line('tab agents', 2500)] },
+  { id: 'agent-menu', title: 'The / menu in a conversation', workspace: 'busy', agent: true, size: [150, 42], steps: [line('tab agents', 2500), key('/m')] },
+  { id: 'agent-new', title: 'Choosing the account of a new session', workspace: 'busy', agent: true, size: [150, 42], steps: [line('tab agents', 2500), alt('n')] },
+  { id: 'agent-typing', title: 'Several lines typed to an agent', workspace: 'busy', agent: true, size: [120, 36], steps: [line('tab agents', 2500), key(`${ESC}[200~Fix these:\r- the coupon\r- the total${ESC}[201~`), key(`${ESC}[A`), key(' code')] },
+  { id: 'agent-away', title: 'Back on a conversation after another place', workspace: 'busy', agent: true, size: [150, 42], steps: [line('tab agents', 2500), alt(1), alt(2, 2000)] },
   { id: 'help', title: 'help', workspace: 'busy', steps: [line('help')] },
   { id: 'help-keys', title: 'help keys', workspace: 'busy', steps: [line('help keys')] },
   { id: 'status', title: 'status', workspace: 'busy', steps: [line('status')] },
@@ -120,6 +127,22 @@ function qaSample(root, home) {
   keepFindings(root, r, cases, { home, now: r.startedAt, repo: 'acme/shop' });
   runs.write(Object.assign(r, { state: 'done', endedAt: r.startedAt + 60_000 }));
   propose(root, 'docs/checkout.md', [{ ...cases[0], id: 'empty-cart', name: 'An empty cart cannot be paid', steps: ['Open the cart', 'Press Pay'], expect: ['A message says the cart is empty'], checks: [], source: 'docs/checkout.md' }], Date.now(), home);
+}
+
+/** A connected account and three sessions, one with an answer that has code, a list, a table and steps in it. */
+export function agentSample(root, home) {
+  mkdirSync(join(home, 'agentops'), { recursive: true });
+  writeFileSync(join(home, 'agentops', 'accounts.json'), JSON.stringify(['claude', 'codex'].map((id) => ({ id, provider: id, label: id, enabled: true, auth: 'cli-login', configDir: join(home, `${id}-profile`) }))));
+  const store = new PaneStore(root, home), at = Date.now();
+  const make = (title, ago, lines, more = {}) => { const s = store.create('claude', 'claude'); store.save({ ...s, title, at: at - ago, ...more }); store.say(s.id, lines); };
+  make('Why is the checkout test failing', 86_400_000 * 3, ['', 'you> Why is the checkout test failing', '-- failed: the program ended with code 1']);
+  make('Describe the orders\nendpoint \u6ce8\u6587', 3_600_000 * 5, ['', 'you> Describe the orders endpoint', 'It returns the open orders, newest first.', '-- done']);
+  make('Apply the coupon before tax', 60_000 * 4, ['', 'you> Apply the coupon before tax and add a test', 'I will look at how the total is worked out first.', '\u2234 The coupon may be taken off after tax', '\u2234 so check the order in total.ts', '\u2630x Find where the coupon is applied', '\u2630~ Take it off before tax', '\u2630- Add a test',
+    '> Read apps/web/src/cart/total.ts', '\u23bf1 ok 40', '\u23bf 64 lines', '> Grep applyCoupon', '\u23bf1 ok 90', '\u23bf 3 lines found', '> Edit apps/web/src/cart/total.ts', '±- const net = subtotal + tax - coupon.amount;', '±+ const net = subtotal - coupon.amount;', '\u23bf1 ok 30', '> Bash npm test -- cart', '\u23bf1 ok 8200', '\u23bf 12 passed', '-- tests passed: npm test -- cart',
+    '\u2630x Find where the coupon is applied', '\u2630x Take it off before tax', '\u2630x Add a test',
+    '## What was wrong', 'The coupon was taken off **after** tax, so `SAVE5` was worth less than $5.', '', '```ts', 'const net = subtotal - coupon.amount;', 'return net + net * TAX_RATE;', '```', '',
+    '- The discount now comes off the subtotal.', '- A test covers a coupon *larger* than the subtotal.', '', '\u2063> **Note:** gift cards are ~~free~~ untouched.', '', '| Case | Before | After |', '| --- | --- | --- |', '| $20, SAVE5 | $16.50 | $16.20 |', '| $4, SAVE5 | -$0.60 | $0.00 |', '-- took 48s · 52.1k tokens · $0.21', '-- done'],
+  { edits: true, activeModel: 'claude-sonnet', context: { used: 48_000, window: 200_000 } });
 }
 
 function run(cwd, home, args) {
@@ -224,7 +247,7 @@ export function problems(screen) {
     const at = (row[cols - 1]?.ch ?? ' ').trim() ? cols - 1 : cols - 2;
     const end = row[at]?.ch ?? ' ';
     const wraps = /^\s*↪/.test(screen[y + 1]?.map((c) => c.ch).join('') ?? '');
-    if (end.trim() && !BOX[end] && end !== '…' && !wraps) {
+    if (end.trim() && !BOX[end] && end !== '…' && end !== '▔' && !wraps) {
       const tail = t.slice(0, at + 1).trimEnd().split(/\s{2,}|\s·\s|\s\|\s/).pop() ?? '';
       if (tail.length > 12) found.push(`line ${y + 1}: text runs past the right edge: …${tail.slice(-40)}`);
     }
@@ -317,8 +340,11 @@ async function main(argv) {
     for (const scene of scenes) {
       // Each scene gets a fresh data folder, so what one typed does not change the next.
       const ws = fixture(scene.workspace, mkdtempSync(join(base, `${scene.id}-`)));
+      if (scene.agent) agentSample(ws.root, ws.home);
       workspaces[scene.id] = ws;
       const { screen, cols, rows, images } = await shoot(p, scene, ws);
+      // The scene's own service would go on, and hold its folder.
+      run(ws.root, ws.home, ['down']);
       const found = problems(screen);
       writeFileSync(join(out, 'terminal', `${scene.id}.svg`), svg(screen, `onecrew: ${scene.title}`, images));
       writeFileSync(join(out, 'terminal', `${scene.id}.txt`), `${text(screen)}\n`);

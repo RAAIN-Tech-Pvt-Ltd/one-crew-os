@@ -18,7 +18,7 @@ import { flush, opened, waiting } from '../delivery/router.ts';
 import { ghApi } from '../roles/github.ts';
 import { deliverHere, jobResult } from '../results/here.ts';
 import { clockText, inQuiet, quietEnds } from './quiet.ts';
-import { isDue, ownerOf, parseCadence } from './schedule.ts';
+import { dueNow, ownerOf, resting } from './schedule.ts';
 import type { Job } from './schedule.ts';
 import { readSchedule } from './file.ts';
 
@@ -124,14 +124,14 @@ export async function tick(d: RunDeps, only?: string[]): Promise<TickResult> {
       const waits = job.check === 'agent' ? readWaiting(d)[job.id] : undefined;
       // Order and shared files: a job waits for the jobs it comes after and for the jobs that hold its files.
       const hold = waits ? undefined : heldBack(job, schedule.jobs, lastOutcomes(dir), Object.keys(readWaiting(d)));
-      if (hold && (forced || isDue(parseCadence(job.at), new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now))) { d.out?.(`${job.id}: held back, ${hold}`); continue; }
+      if (hold && (forced || dueNow(job, new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now))) { d.out?.(`${job.id}: held back, ${hold}`); continue; }
       // Quiet hours are the person's own: nothing starts, retries or continues in them, except a run the person asks for by name.
       if (job.quiet && !(forced && !waits) && inQuiet(job.quiet, new Date(now))) {
-        if (waits || forced || isDue(parseCadence(job.at), new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now)) d.out?.(`${job.id}: quiet hours ${job.quiet}, waits until ${clockText(quietEnds(job.quiet, new Date(now))!)}`);
+        if (waits || forced || dueNow(job, new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now)) d.out?.(`${job.id}: quiet hours ${job.quiet}, waits until ${clockText(quietEnds(job.quiet, new Date(now))!)}`);
         continue;
       }
-      if (waits && !forced && (job.paused || now < waits.until)) continue;
-      if (!waits && !forced && (job.paused || !isDue(parseCadence(job.at), new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now))) continue;
+      if (waits && !forced && (resting(job, new Date(now)) || now < waits.until)) continue;
+      if (!waits && !forced && (resting(job, new Date(now)) || !dueNow(job, new Date(now), state.lastRun[job.id], state.firstSeen[job.id] ?? now))) continue;
       d.out?.(`running ${job.id}...`);
       const r = waits ? await runAgentJob(job, d, undefined, waits) : await runJob(job, d);
       if (d.store) {

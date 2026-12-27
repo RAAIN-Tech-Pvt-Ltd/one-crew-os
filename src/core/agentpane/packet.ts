@@ -10,6 +10,7 @@ import { buildPacket, withoutSecrets, type WorkFacts } from '../capacity/continu
 import { RunStore } from '../runs/store.ts';
 import { pendingAsk } from './permit.ts';
 import type { PaneSession, PaneStore } from './sessions.ts';
+import { RESULT, THOUGHT, unsaid } from './transcript.ts';
 
 /** The part of a conversation a summary is written from, and the part that goes along when there is none. */
 const READ = 24_000;
@@ -46,7 +47,8 @@ export async function sessionFacts(store: PaneStore, s: PaneSession, o: Pick<Pac
   const asked = requests(lines);
   const cwd = s.dir ?? store.root;
   const checks = new RunStore(store.root, store.home).list().filter((r) => r.session === s.id).reverse().flatMap((r) => r.tests.map((t) => ({ command: t.command, exitCode: t.ok ? 0 : 1, at: r.updatedAt })));
-  const said = lines.join('\n').trim();
+  // What a tool gave back and what was thought on the way are long, and the answer already says what came of them.
+  const said = lines.filter((l) => !l.startsWith(RESULT) && !l.startsWith(THOUGHT)).map(unsaid).join('\n').trim();
   const summary = said && o.deps ? await askSmall(o.deps, `${SUMMARY}\n<conversation>\n${said.slice(-READ)}\n</conversation>`, cwd, 'summary').catch(() => null) : null;
   const waits = pendingAsk(store, s.id);
   const goal = o.task?.goal ?? asked[0] ?? s.title;

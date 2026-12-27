@@ -90,6 +90,11 @@ export async function sendInbox(url: string, summary: InboxSummary, home: string
   return { kept: String(r.body.kept), items: Number(r.body.items) || 0 };
 }
 
+/** Keeps one of this person's agent conversations on the server, or takes one back. */
+export async function sendTalk(url: string, home: string, body: object, http: Http = httpFetch): Promise<void> {
+  await signedCall(url, home, '/api/conversations', { method: 'POST', body }, http).catch((e: Error) => { throw e.message === 'not found' ? new Error(`${new URL(url).host} runs a version that cannot keep conversations yet`) : e; });
+}
+
 /** Calls the hub as the signed-in person; a 401 drops the dead session. */
 async function signedCall(url: string, home: string, path: string, init: { method: 'GET' | 'POST'; body?: unknown }, http: Http): Promise<Record<string, unknown>> {
   const origin = hubOrigin(url);

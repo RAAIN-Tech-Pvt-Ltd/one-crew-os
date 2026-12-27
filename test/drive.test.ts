@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { addEmployee, setStatus } from '../src/core/company/people.ts';
-import { FORBIDDEN, SHEET } from '../src/core/drive/api.ts';
+import { FOLDER, FORBIDDEN, SHEET } from '../src/core/drive/api.ts';
 import { index, mayOpen, passes, type Person } from '../src/core/drive/access.ts';
 import { csv, setUp, writeSheet } from '../src/core/drive/company-drive.ts';
 import { driveCommand } from '../src/core/drive/cli.ts';
@@ -128,6 +128,27 @@ test('no Drive connection can delete, move, trash or re-parent a file', async ()
   assert.ok(sent.some((s) => decodeURIComponent(s.url).includes("'o\\'neil@acme.test' in readers")), 'an address is quoted in the search');
   assert.ok(sent.every((s) => !/addParents|removeParents|trashed\s*=\s*true|"trashed"\s*:\s*true/i.test(decodeURIComponent(s.url) + (s.body ?? ''))));
   assert.ok(sent.filter((s) => s.method === 'PATCH').every((s) => s.url.includes('/upload/drive/v3/files/') && s.url.includes('uploadType=media')), 'a PATCH only replaces content');
+});
+
+test('Google is asked a few things at once, once for a sign-in, and again only when that is safe', async () => {
+  const key = { client_id: 'c', client_secret: 's', refresh_token: 'r' } as never;
+  let now = 0, most = 0, signIns = 0, dropped = 0;
+  const g = new GoogleDrive(key, async (url) => {
+    if (url.includes('oauth2')) { signIns++; return { ok: true, status: 200, text: async () => JSON.stringify({ access_token: 't', expires_in: 3600 }) }; }
+    most = Math.max(most, ++now);
+    await new Promise((r) => setTimeout(r, 5));
+    now--;
+    if (dropped++ === 0) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ files: [] }) };
+  });
+  await Promise.all(Array.from({ length: 40 }, (_, i) => g.children(`f${i}`)));
+  assert.equal(signIns, 1);
+  assert.ok(most > 1 && most <= 8, `${most} at once`);
+  assert.equal(dropped, 41, 'the one that was dropped was asked again');
+  let posts = 0;
+  const cut = new GoogleDrive(key, async (url, init) => { if (url.includes('oauth2')) return { ok: true, status: 200, text: async () => JSON.stringify({ access_token: 't', expires_in: 3600 }) }; if (init?.method === 'POST') posts++; throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } }); });
+  await assert.rejects(cut.create('p', 'New', FOLDER), /Google could not be reached from here \(ECONNRESET\)/);
+  assert.equal(posts, 1, 'a change that may have been made is not made twice');
 });
 
 test('the service account signs its own token request; no person’s Drive is connected', () => {

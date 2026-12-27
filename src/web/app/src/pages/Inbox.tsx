@@ -1,8 +1,9 @@
-// The Inbox: what the role assistants found, as a list beside the open item, with the answers a person can give.
+// The Inbox: what the role assistants found, a page of it at a time, and the open item with the answers a person can
+// give. The list and the item each have the whole width; the address says which item is open.
 import { roleName } from '../words.ts';
 import { Picks } from '../components/Picks.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, CheckCheck, CircleCheck, CornerUpLeft, ExternalLink, FileText, Inbox as InboxIcon, Plus, ThumbsDown, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, CornerUpLeft, ExternalLink, FileText, Inbox as InboxIcon, Pause, Play, Plus, ThumbsDown, type LucideIcon } from 'lucide-react';
 import { act, can, onHost, useApi, when } from '../api.ts';
 import { navigate, setQuery, useLocation } from '../router.ts';
 import { Link } from '../components/Link.tsx';
@@ -17,6 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input, NativeSelect, Textarea } from '../components/ui/input.tsx';
 
 import { ListBar, Listed, Pager, useList } from '../components/list.tsx';
+import { DayCard } from '../components/Day.tsx';
 import { PostById } from './PostDetail.tsx';
 import { EmptyState, ErrorState, LoadingState, PageHeader, Section, perform } from '../components/app.tsx';
 
@@ -24,18 +26,23 @@ export interface InboxItem {
   id: string; title: string; severity: string; kind: string; role: string; to?: string; by?: string; status: string; updatedAt: number;
   /** The company post, or the message to somebody, it asks about; a post is answered with its own preview. */
   post?: string; message?: string;
+  /** What of it can be paused, narrowest first. */
+  pause?: { scope: string; words: string }[];
   text?: string[]; finding?: { detail?: string; evidence: { source: string; ref: string }[] };
   /** What can be made of it, whether its assistant proposed that, and what was made of it before. */
   draft?: Draft; proposed?: boolean; again?: string;
   wouldWrite: string[]; result?: string; url?: string; reason?: string; owners?: string[];
 }
 interface HubItem { title: string; severity: string; kind: string; role: string; workspace: string; status: string }
-interface InboxData { items: InboxItem[]; hub?: { from: string; items: HubItem[] }; note?: string }
+interface Paused { id: string; words: string; at: number; held: number; by?: string; until?: number }
+interface InboxData { items: InboxItem[]; paused?: Paused[]; hub?: { from: string; items: HubItem[] }; note?: string }
 
+/** Items on a page: what fits a window without scrolling. */
+const PAGE = 10;
 const ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const KIND: Record<string, string> = { review: 'Needs your approval', question: 'Asks you a question', notify: 'For your information' };
 /** What became of an item, as a person would say it. */
-const STATUS: Record<string, string> = { read: 'Done', done: 'Approved', rejected: 'Not useful', failed: 'Did not work', approving: 'Working on it' };
+const STATUS: Record<string, string> = { read: 'Done', paused: 'Paused', done: 'Approved', rejected: 'Not useful', failed: 'Did not work', approving: 'Working on it' };
 const statusOf = (it: InboxItem) => (it.status === 'read' && it.reason?.startsWith('sent back') ? 'Sent back' : STATUS[it.status] ?? it.status);
 const reasonOf = (it: InboxItem) => { const r = it.reason?.replace(/^(sent back|ignored): /, ''); return r && !it.reason?.startsWith('ignored') ? r : undefined; };
 const answerable = (it: InboxItem) => it.status === 'open' || it.status === 'failed';
@@ -91,6 +98,41 @@ function AnswerDialog({ item, answer, onClose, onDone }: { item: InboxItem; answ
 /** What the person is told; approving says what was made and where instead. */
 const SAID: Record<Answer, { said?: string }> = { approve: {}, reject: { said: 'Removed from your Inbox' }, return: { said: 'Sent' }, done: { said: 'Done. Nothing was created or sent' } };
 
+const LENGTHS = [['1w', 'A week'], ['2w', 'Two weeks'], ['1m', 'A month'], ['3m', 'Three months'], ['always', 'Until I resume it']] as const;
+
+/** Keeps an item, or everything like it, out of the Inbox for a while. */
+function PauseDialog({ item, onClose, onDone }: { item: InboxItem; onClose: () => void; onDone: () => void }) {
+  const choices = item.pause ?? [], [scope, setScope] = useState(choices[0]?.scope ?? 'same'), [length, setLength] = useState('1w'), [by, setBy] = useState(''), [authority, setAuthority] = useState(item.owners?.[0] ?? ''), [busy, setBusy] = useState(false);
+  const asks = Boolean(item.owners) && !onHost;
+  const go = async () => { setBusy(true); if (await perform(() => act('inbox-pause', { id: item.id, scope, length, ...(asks ? { by, authority } : {}) }), onDone)) onClose(); setBusy(false); };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Pause this?</DialogTitle><DialogDescription>Your assistants keep looking, and what they find is kept out of the Inbox and the chat apps. It comes through if it gets worse.</DialogDescription></DialogHeader>
+        <fieldset className="grid gap-1.5"><legend className="mb-1.5 text-sm font-medium">What to pause</legend>{choices.map((c) => <label key={c.scope} className="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm has-[:checked]:border-primary"><input type="radio" name="pause-scope" className="mt-0.5 size-4 accent-primary" checked={scope === c.scope} onChange={() => setScope(c.scope)} /><span className="min-w-0 break-words first-letter:uppercase">{c.words}</span></label>)}</fieldset>
+        <Field label="For how long" htmlFor="pause-length"><NativeSelect id="pause-length" value={length} onChange={(e) => setLength(e.target.value)}>{LENGTHS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</NativeSelect></Field>
+        {asks && item.owners ? <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Your employee id" htmlFor="pause-by"><Input id="pause-by" value={by} onChange={(e) => setBy(e.target.value)} autoComplete="off" /></Field>
+          <Field label="Answering as" htmlFor="pause-as"><NativeSelect id="pause-as" value={authority} onChange={(e) => setAuthority(e.target.value)}>{item.owners.map((o) => <option key={o}>{o}</option>)}</NativeSelect></Field>
+        </div> : null}
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={busy || (asks && !by.trim())} onClick={() => void go()}>{busy ? 'Working' : 'Pause'}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** What is paused, with a way to end each. */
+function PausedList({ paused, onChanged }: { paused: Paused[]; onChanged: () => void }) {
+  return (
+    <Card className="overflow-hidden">
+      {paused.length ? <Listed items={paused} text={(p) => p.words} label="what is paused" size={PAGE}>{(shown) => <ul className="divide-y" aria-label="Paused">{shown.map((p) => <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+        <div className="min-w-0 flex-1"><p className="break-words font-medium first-letter:uppercase">{p.words}</p><p className="text-xs text-muted-foreground">{p.until ? `Until ${new Date(p.until).toLocaleDateString()}` : 'Until you resume it'} · kept out {p.held} {p.held === 1 ? 'time' : 'times'}{p.by ? ` · paused by ${p.by}` : ''}</p></div>
+        {can('inbox-resume') ? <Button size="sm" variant="outline" onClick={() => void perform(() => act('inbox-resume', { id: p.id }), onChanged)}><Play />Resume</Button> : null}</li>)}</ul>}</Listed>
+        : <EmptyState icon={Pause} title="Nothing is paused">Open an item and choose Pause to keep it, and what is like it, out of your Inbox for a while.</EmptyState>}
+    </Card>
+  );
+}
+
 /** One thing a person can do with an item, and what it does. */
 function Choice({ icon: Icon, label, does, main, onClick }: { icon: LucideIcon; label: string; does: string; main?: boolean; onClick: () => void }) {
   return (
@@ -102,7 +144,7 @@ function Choice({ icon: Icon, label, does, main, onClick }: { icon: LucideIcon; 
 }
 
 function Detail({ item, settings, onChanged }: { item: InboxItem; settings: MySettings | undefined; onChanged: () => void }) {
-  const [answer, setAnswer] = useState<Answer | null>(null), [making, setMaking] = useState(false);
+  const [answer, setAnswer] = useState<Answer | null>(null), [making, setMaking] = useState(false), [pausing, setPausing] = useState(false);
   // Done in one click; the window opens only where the person has to say who they are.
   const asks = Boolean(item.owners) && !onHost, who = roleName(item.role), asked = item.kind === 'question';
   const finish = () => { if (asks) setAnswer('done'); else void perform(() => act('inbox-done', { id: item.id }).then((r) => ({ ...r, ...SAID.done })), onChanged); };
@@ -151,10 +193,12 @@ function Detail({ item, settings, onChanged }: { item: InboxItem; settings: MySe
             {!item.proposed && !item.message && d ? <Choice icon={Plus} label="Create or send" does="Make a GitHub issue, a document, a Google Drive file or a message to yourself." onClick={() => setMaking(true)} /> : null}
             <Choice main={item.kind === 'notify'} icon={CheckCheck} label="Mark as done" does="You have seen it. Nothing is created or sent." onClick={finish} />
             {!asked && !item.to ? <Choice icon={CornerUpLeft} label="Ask for a change" does={item.message ? 'The agent is told what to change, and nothing is sent.' : `${who} is told what to change and brings it back.`} onClick={() => setAnswer('return')} /> : null}
+            {item.pause?.length && can('inbox-pause') ? <Choice icon={Pause} label="Pause" does="Not now: it, or everything like it, stays out of your Inbox for as long as you say." onClick={() => setPausing(true)} /> : null}
             <Choice icon={ThumbsDown} label="Not useful" does="Removes it. It comes back only if it gets worse." onClick={() => setAnswer('reject')} />
           </ul>
         </div>
       ) : null}
+      {pausing ? <PauseDialog item={item} onClose={() => setPausing(false)} onDone={onChanged} /> : null}
       {answer ? <AnswerDialog item={item} answer={answer} onClose={() => setAnswer(null)} onDone={onChanged} /> : null}
       {making && d ? <MakeDialog id={item.id} draft={d} settings={settings} {...(item.again ? { again: item.again } : {})} {...(asks && item.owners ? { owners: item.owners } : {})} onClose={() => setMaking(false)} onDone={onChanged} /> : null}
     </Card>
@@ -169,9 +213,16 @@ function DecisionsWaiting() {
   return (
     <Card className="mb-6 overflow-hidden">
       <div className="border-b px-5 py-3 font-medium">Decisions waiting for an answer</div>
-      <ul className="divide-y">{waiting.map((d) => <li key={d.id}><Link to="/decisions" className="flex flex-wrap items-center gap-x-3 px-5 py-3 hover:bg-muted/50"><span className="font-medium">{d.title}</span><span className="text-xs text-muted-foreground">{d.id} · proposed by {d.proposedBy}</span></Link></li>)}</ul>
+      <Listed items={waiting} size={5} text={(d) => `${d.id} ${d.title} ${d.proposedBy}`} label="decisions">{(shown) => <ul className="divide-y">{shown.map((d) => <li key={d.id}><Link to="/decisions" className="flex flex-wrap items-center gap-x-3 px-5 py-3 hover:bg-muted/50"><span className="font-medium">{d.title}</span><span className="text-xs text-muted-foreground">{d.id} · proposed by {d.proposedBy}</span></Link></li>)}</ul>}</Listed>
     </Card>
   );
+}
+
+/** This page's address with that item open, or with none. */
+function address(item?: string): string {
+  const q = new URLSearchParams(location.search);
+  if (item) q.set('item', item); else q.delete('item');
+  return location.pathname + (q.size ? '?' + q : '');
 }
 
 export function InboxPage() {
@@ -187,72 +238,85 @@ export function InboxPage() {
   const inbox = useApi<InboxData>('inbox' + (params.size ? '?' + params : ''));
   // In a repository that was never set up, setup is the first thing to do; assistants come after it.
   const setup = useApi<{ isSetUp?: boolean }>(!onHost && !done && !whose && can('setup-start') && inbox.data?.items.length === 0 ? 'setup' : null).data;
-  const items = useMemo(() => (inbox.data?.items ?? []).filter((i) => !done || !answerable(i)).sort((a, b) => (done ? 0 : (ORDER[a.severity] ?? 9) - (ORDER[b.severity] ?? 9)) || b.updatedAt - a.updatedAt), [inbox.data, done]);
-  const [selected, setSelected] = useState<string | null>(query.get('item'));
-  const list = useList(items, (i) => `${i.id} ${i.title} ${roleName(i.role)} ${i.severity} ${KIND[i.kind] ?? ''}`);
-  const current = list.shown.find((i) => i.id === selected) ?? list.shown[0];
-  useEffect(() => { if (selected && inbox.data && !items.some((i) => i.id === selected)) setSelected(null); }, [items, selected]);
-  // On a phone the open item is under the list, so choosing one goes to it, and there is a way back.
-  const listRef = useRef<HTMLDivElement>(null), openRef = useRef<HTMLDivElement>(null);
-  const stacked = () => Boolean(listRef.current && openRef.current && openRef.current.offsetTop >= listRef.current.offsetTop + listRef.current.offsetHeight);
-  const choose = (id: string) => { setSelected(id); if (stacked()) requestAnimationFrame(() => openRef.current?.scrollIntoView({ block: 'start' })); };
+  const items = useMemo(() => (inbox.data?.items ?? []).filter((i) => !done || (!answerable(i) && i.status !== 'paused')).sort((a, b) => (done ? 0 : (ORDER[a.severity] ?? 9) - (ORDER[b.severity] ?? 9)) || b.updatedAt - a.updatedAt), [inbox.data, done]);
+  const list = useList(items, (i) => `${i.id} ${i.title} ${roleName(i.role)} ${i.severity} ${KIND[i.kind] ?? ''}`, { size: PAGE });
+  const open = query.get('item'), at = list.all.findIndex((i) => i.id === open), current = list.all[at];
+  // Where the open item was in the list: the row to go back to, and the next item once it is answered.
+  const last = useRef(-1), topRef = useRef<HTMLDivElement>(null), was = useRef(open);
+  const openItem = (i: InboxItem) => navigate(address(i.id));
+  useEffect(() => {
+    if (!open || !inbox.data) return;
+    if (at >= 0) { last.current = at; return; }
+    // It was answered, or is not here any more: the one that took its place opens. An address
+    // whose item was never here, or the last one answered, leads to the list.
+    const next = last.current >= 0 ? list.all[Math.min(last.current, list.all.length - 1)] : undefined;
+    navigate(address(next?.id), true);
+  }, [open, at, inbox.data]);
+  useEffect(() => {
+    const before = was.current;
+    was.current = open;
+    if (open) topRef.current?.scrollIntoView?.({ block: 'start' });
+    else if (before) { list.setPage(Math.floor(Math.max(0, last.current) / PAGE)); requestAnimationFrame(() => document.getElementById('row-' + before)?.focus()); }
+  }, [open]);
   const move = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'j' && e.key !== 'k') return;
     e.preventDefault();
-    const at = list.shown.findIndex((i) => i.id === current?.id);
-    const next = list.shown[Math.max(0, Math.min(list.shown.length - 1, at + (e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1)))];
-    if (next) { setSelected(next.id); document.getElementById('row-' + next.id)?.focus(); }
+    const now = list.shown.findIndex((i) => 'row-' + i.id === document.activeElement?.id);
+    const next = list.shown[Math.max(0, Math.min(list.shown.length - 1, now + (e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1)))];
+    if (next) document.getElementById('row-' + next.id)?.focus();
   };
 
+  if (current) return (
+    <div ref={topRef} className="grid scroll-mt-20 gap-3">
+      <h1 className="sr-only">Inbox</h1>
+      <nav aria-label="Inbox items" className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => navigate(address())}><ArrowLeft />Back to the Inbox</Button>
+        <span className="ml-auto text-sm tabular-nums text-muted-foreground">{at + 1} of {list.all.length}</span>
+        <Button variant="ghost" size="sm" disabled={at === 0} onClick={() => openItem(list.all[at - 1]!)}><ChevronLeft />Previous</Button>
+        <Button variant="ghost" size="sm" disabled={at === list.all.length - 1} onClick={() => openItem(list.all[at + 1]!)}>Next<ChevronRight /></Button>
+      </nav>
+      <Detail key={current.id} item={current} settings={settings} onChanged={inbox.reload} />
+    </div>
+  );
   return (
     <>
       <PageHeader title="Inbox" description="What your assistants found or want to do, most urgent first. Nothing is created or sent until you say so." actions={
-        <Picks label="Which items" value={show || 'open'} onChange={(v) => setQuery('show', v === 'open' ? '' : v)} options={[{ value: 'open', label: 'Open' }, { value: 'done', label: 'Done' }]} />} />
+        <Picks label="Which items" value={show || 'open'} onChange={(v) => setQuery('show', v === 'open' ? '' : v)} options={[{ value: 'open', label: 'Open' }, { value: 'done', label: 'Done' }, { value: 'paused', label: 'Paused' }]} />} />
+      <DayCard />
       <DecisionsWaiting />
       {inbox.data?.note ? <p className="mb-4 text-sm text-muted-foreground">{inbox.data.note}</p> : null}
-      {inbox.error ? <ErrorState message={inbox.error} onRetry={inbox.reload} /> : !inbox.data ? <LoadingState /> : (
-        <div className={cn('grid items-start gap-4', current && '@3xl:grid-cols-[minmax(320px,400px)_1fr]')}>
-          <div ref={listRef} className="min-w-0 scroll-mt-20"><Card className="overflow-hidden">
-            <div className="flex items-center gap-2 border-b p-3">
-              <NativeSelect aria-label="Whose inbox" value={whose} onChange={(e) => setQuery('role', e.target.value)} className="h-8">
+      {inbox.error ? <ErrorState message={inbox.error} onRetry={inbox.reload} /> : !inbox.data ? <LoadingState /> : show === 'paused' ? <PausedList paused={inbox.data.paused ?? []} onChanged={inbox.reload} /> : (
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b p-3">
+              <NativeSelect aria-label="Whose inbox" value={whose} onChange={(e) => setQuery('role', e.target.value)} className="w-auto max-w-full">
                 <option value="">Your inbox</option>
                 {(roles.data?.roles ?? []).map((r) => <option key={r.name} value={r.name}>Notes to the {r.title}</option>)}
               </NativeSelect>
-              <span className="whitespace-nowrap text-xs text-muted-foreground">{items.length} {items.length === 1 ? 'item' : 'items'}</span>
+              <ListBar list={list} label="the Inbox" inline />
+              <span className="ml-auto whitespace-nowrap text-xs text-muted-foreground">{items.length} {items.length === 1 ? 'item' : 'items'}</span>
             </div>
-            <ListBar list={list} label="the Inbox" />
             {list.shown.length ? (
               <ul onKeyDown={move} className="divide-y" aria-label="Items">
-                {list.shown.map((it) => {
-                  const active = it.id === current?.id;
-                  return (
-                    <li key={it.id}>
-                      <button id={'row-' + it.id} aria-current={active} onClick={() => choose(it.id)}
-                        className={cn('flex w-full cursor-pointer flex-col gap-1.5 border-l-2 px-4 py-3 text-left transition-colors', active ? 'border-primary bg-accent/60' : 'border-transparent hover:bg-muted/50')}>
-                        <span className="flex items-start gap-2"><span className={cn('mt-1.5 size-2 shrink-0 rounded-full', it.severity === 'critical' || it.severity === 'high' ? 'bg-destructive' : it.severity === 'medium' ? 'bg-warning' : 'bg-info')} aria-hidden />
-                          <span className="font-medium leading-snug">{it.title}</span></span>
-                        <span className="flex items-center gap-1.5 pl-4 text-xs text-muted-foreground"><span className="capitalize">{it.severity}</span>·<span>{roleName(it.role)}</span>·<span>{when(it.updatedAt)}</span></span>
-                      </button>
-                    </li>
-                  );
-                })}
+                {list.shown.map((it) => (
+                  <li key={it.id}>
+                    <button id={'row-' + it.id} onClick={() => openItem(it)} className="flex w-full cursor-pointer flex-col gap-1 px-4 py-2.5 text-left transition-colors hover:bg-muted/50 @3xl:flex-row @3xl:items-center @3xl:gap-4">
+                      <span className="flex min-w-0 items-start gap-2.5 @3xl:flex-1 @3xl:items-center"><span className={cn('mt-1.5 size-2 shrink-0 rounded-full @3xl:mt-0', it.severity === 'critical' || it.severity === 'high' ? 'bg-destructive' : it.severity === 'medium' ? 'bg-warning' : 'bg-info')} aria-hidden />
+                        <span title={it.title} className="line-clamp-2 min-w-0 font-medium leading-snug @3xl:line-clamp-1">{it.title}</span></span>
+                      <span className="flex shrink-0 flex-wrap items-center gap-x-3 pl-[1.125rem] text-xs text-muted-foreground @3xl:pl-0"><span className="capitalize">{it.severity}</span><span>{done ? statusOf(it) : KIND[it.kind] ?? it.kind}</span><span>{roleName(it.role)}</span><span className="@3xl:w-24 @3xl:text-right">{when(it.updatedAt)}</span></span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : items.length ? <p className="px-5 py-8 text-center text-sm text-muted-foreground">Nothing matches. Try other words.</p> : setup?.isSetUp === false
               ? <EmptyState icon={InboxIcon} title="Start by setting up this repository" action={<Button onClick={() => navigate('/setup')}>Set up this repository</Button>}>Three short steps: your coding agent, a few rules for it, and a last look before anything is saved. What needs you appears here afterwards.</EmptyState>
               : <EmptyState icon={InboxIcon} title={done ? 'Nothing is done yet' : whose ? 'No notes wait for this assistant' : 'Nothing needs you right now'} action={!done && !whose && roles.data && !roles.data.roles.some((r) => r.state === 'on') && can('role') ? <Button onClick={() => navigate('/roles')}>Choose assistants</Button> : null}>{done ? 'What you answered is kept here, with what was made of it.' : 'When an assistant finds something, it appears here with what it would do.'}</EmptyState>}
             <Pager list={list} label="the Inbox" />
-          </Card></div>
-          {current ? <div ref={openRef} className="grid scroll-mt-20 gap-3">
-            <Button variant="outline" size="sm" className="justify-self-start @3xl:hidden" onClick={() => listRef.current?.scrollIntoView({ block: 'start' })}><ArrowUp />Back to the list</Button>
-            <Detail key={current.id} item={current} settings={settings} onChanged={inbox.reload} />
-          </div>
-            : null}
-        </div>
+          </Card>
       )}
       {inbox.data?.hub?.items.length ? (
         <Card className="mt-6 overflow-hidden">
           <div className="flex items-center gap-2 border-b px-4 py-3"><h2 className="font-medium">Other workspaces in this scope</h2><span className="text-xs text-muted-foreground">from {inbox.data.hub.from}</span></div>
-          <Listed items={inbox.data.hub.items} text={(it) => `${it.title} ${it.workspace} ${it.role} ${it.severity}`} label="other workspaces">{(shown) => <ul className="divide-y">{shown.map((it, i) => <li key={i} className="flex items-center gap-3 px-4 py-2.5 text-sm"><Badge variant={toneOf(it.severity)}>{it.severity}</Badge>{it.title}<span className="ml-auto text-xs text-muted-foreground">{it.workspace} · {roleName(it.role)}</span></li>)}</ul>}</Listed>
+          <Listed items={inbox.data.hub.items} text={(it) => `${it.title} ${it.workspace} ${it.role} ${it.severity}`} label="other workspaces" size={PAGE}>{(shown) => <ul className="divide-y">{shown.map((it, i) => <li key={i} className="flex items-center gap-3 px-4 py-2.5 text-sm"><Badge variant={toneOf(it.severity)}>{it.severity}</Badge>{it.title}<span className="ml-auto text-xs text-muted-foreground">{it.workspace} · {roleName(it.role)}</span></li>)}</ul>}</Listed>
         </Card>
       ) : null}
     </>

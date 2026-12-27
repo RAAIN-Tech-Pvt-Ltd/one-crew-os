@@ -34,7 +34,7 @@ export function placeFields(s: MySettings | undefined, now?: Places, o: { inbox?
   return [
     ...((o.inbox ?? 'choice') === 'choice' ? [{ name: 'inbox', label: 'Your Inbox', kind: 'check' as const, value: now?.inbox !== false }] : []),
     { name: 'repo', label: 'As a GitHub issue in', kind: 'select', value: now?.repo ?? '', options: [{ value: '', label: 'No issue' }, ...(p?.repos ?? [])] },
-    ...(p?.folders.length ? [{ name: 'folder', label: 'As a Google Drive document in', kind: 'select' as const, value: now?.folder ?? '', options: [{ value: '', label: 'No document' }, ...p.folders] }] : []),
+    ...(p?.folders.length ? [{ name: 'folder', label: 'As a Google Drive document in', kind: 'tree' as const, value: now?.folder ?? '', options: p.folders, hint: 'Press the chosen folder again for none' }] : []),
     ...(p?.apps.length ? [{ name: 'apps', label: 'As a message to you in', kind: 'checks' as const, value: now?.apps ?? [], options: p.apps }] : []),
     ...(o.inbox === 'no' ? [] : [{ name: 'always', label: 'Also when it found nothing', kind: 'check' as const, value: now?.always === true, ...(missing.length ? { hint: `For ${missing.join(' and ')} too: connect and link yourself on the Connections page` } : {}) }]),
   ];

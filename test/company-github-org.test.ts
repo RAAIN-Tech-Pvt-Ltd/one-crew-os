@@ -72,7 +72,7 @@ test('--as me is the employee the GitHub sign-in belongs to, matched by numeric 
 
   const out: string[] = [];
   assert.equal(companyCommand(['people', 'whoami'], root, (t) => out.push(t), org()), 0);
-  assert.match(out.at(-1)!, /^dana \(GitHub dana, id 101\): CFO, finance, company_owner/);
+  assert.match(out.at(-1)!, /^dana \(GitHub dana, id 101\): CFO, Finance, company_owner/);
   assert.equal(companyCommand(['decision', 'propose', 'Move payroll to the 1st', '--action', 'other', '--as', 'me'], root, (t) => out.push(t), org()), 0, out.join('\n'));
   assert.equal(companyCommand(['decision', 'show', 'D-0001'], root, (t) => out.push(t), org()), 0);
   assert.match(out.join('\n'), /proposed by dana/);

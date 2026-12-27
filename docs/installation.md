@@ -162,8 +162,8 @@ Every release is a tag in the public repository, and its release page carries th
 packages, the npm package, both install scripts and `SHA256SUMS`. Set `ONECREW_VERSION` and fetch the script of that same release:
 
 ```
-$env:ONECREW_VERSION = '0.1.4'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.ps1 | iex     # Windows
-curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.4/install.sh | ONECREW_VERSION=0.1.4 sh            # macOS, Linux
+$env:ONECREW_VERSION = '0.1.5'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.5/install.ps1 | iex     # Windows
+curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/v0.1.5/install.sh | ONECREW_VERSION=0.1.5 sh            # macOS, Linux
 ```
 
 Run either again with another version to move your copy to it, or without `ONECREW_VERSION` to go to the newest

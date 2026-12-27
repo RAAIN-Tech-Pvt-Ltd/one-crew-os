@@ -1,5 +1,5 @@
 /** `onecrew schedule`: list, add, run and install the repository's scheduled jobs. */
-import { resultsHere } from '../results/here.ts';
+import { placesChosen, resultsHere } from '../results/here.ts';
 import { spawnSync } from 'node:child_process';
 import { NPM_PACKAGE } from '../npm-package.ts';
 import { hostname } from 'node:os';
@@ -21,7 +21,11 @@ import { answerAsk, askFile } from '../agentpane/permit.ts';
 import { describeSources, list } from './sources.ts';
 import { STAGES } from '../routing/kinds.ts';
 import { parseRoutes, showRoutes } from '../routing/route.ts';
-import { findTemplate, listTemplates, removeTemplate, saveTemplate, templateOf } from './templates.ts';
+import { sameDepartment, standardOf } from '../company/department-list.ts';
+import { argsOf, freeId, whoHere } from './book.ts';
+import { changes, noteChanges, seenOf, undo } from './change.ts';
+import { approveReady, hideReady, library, ready, saveReady, startFrom } from './shared.ts';
+import { BUILT_IN, findTemplate, listTemplates, removeTemplate, saveTemplate, templateOf } from './templates.ts';
 import { serve } from './serve.ts';
 import { relayOut } from '../roles/relay.ts';
 import { RoleStore } from '../roles/store.ts';
@@ -35,7 +39,7 @@ import { jobAudit, jobUsage, renderJobAudit, renderJobUsage } from './usage.ts';
 import { AgentOpsStore } from '../agentops/store.ts';
 import { LedgerStore } from '../ledger/store.ts';
 import type { UsageRecord } from '../ledger/record.ts';
-import { CHECKS, nextSlot, parseCadence, scheduleWarnings, sharedServerProblems, validate } from './schedule.ts';
+import { CHECKS, nextSlot, parseCadence, resting, scheduleWarnings, sharedServerProblems, validate } from './schedule.ts';
 import { runnerName, sharedDir } from '../shared-host.ts';
 import type { Job } from './schedule.ts';
 import type { PlatformCall } from './platform.ts';
@@ -64,10 +68,16 @@ onecrew schedule add <id> --agent <name> <source>... --budget <usd> --at "<when>
   --no-item: record findings without filing a work item    --timeout <minutes> [30]    --runner <name>: only that runner runs it
 onecrew schedule default-runner <name|off>   the one runner that runs jobs naming no runner; without it, every runner that serves the schedule runs them
 onecrew schedule check                    is the schedule file valid, and would a job run on more than one runner
-onecrew schedule remove|pause|resume <id>
+onecrew schedule remove|pause|resume <id>...   one job or several; pause --until 2027-01-05 starts it again by itself that day
+onecrew schedule add <id> --briefing --prompt "<what the report is about>" --at "<when>"   a report from what you may read; it changes nothing
+onecrew schedule copy <id> <new id>       the same job again, paused until you resume it
+onecrew schedule undo <id>                put a job back as it was before its last change; schedule changes [<id>] lists the changes
+  every job: --title "<name>"   --missed once|skip (a run whose time passed while the computer was off: run it once when it is back, or wait for the next time)   edit: none takes a setting away, as in --model none
 onecrew schedule run [<id> ...]           run now, whether due or not (no id: every job)
 onecrew schedule tick                     run what is due; what the system scheduler calls every 15 minutes
 onecrew schedule serve [--runner <name>] [--every <seconds>]   keep running what is due, on a computer or server you control: no limit on jobs. --runner names this machine; give a job --runner <name> so only that machine runs it, or set a default runner for the jobs that name none. --relay <folder> writes this runner's role results to a folder your own computer also reaches, after each round that ran a job; onecrew role relay <folder> there reads them
+onecrew schedule template use <name> [--answer <question>=<answer>]... [--at "<when>"] [--repo <owner/name>] [--id <id>]   start a ready-made job; template list --for marketing shows those of one department
+onecrew schedule template share <name> [--with everyone|<department>]   share one of your own, or approve one that waits; template hide|unhide <name> for a built-in one
 onecrew schedule template list|show <name>|save <name> --from <job> [--scope repo|user]|delete <name> [--scope repo|user]   job settings kept for reuse; add --template <name>
 onecrew schedule finish [<job>...] [--then shutdown|sleep|hibernate] [--countdown 60] [--deadline 24]   run those jobs (or all) until every one is done, waiting through usage limits, then optionally power down
 onecrew schedule cancel-power             stop a power-down that is counting down
@@ -146,9 +156,28 @@ function summary(records: RunRecord[]): string[] {
   return records.map((r) => `  ${r.outcome === 'passed' ? 'pass ' : r.outcome === 'found' ? 'FOUND' : r.outcome === 'waiting' ? 'WAIT ' : 'FAIL '} ${r.job.padEnd(18)} ${Math.round(r.ms / 1000)}s${r.item ? `   work item ${r.item}` : ''}`);
 }
 
+const CHANGES = new Set(['add', 'edit', 'copy', 'undo', 'remove', 'pause', 'resume', 'template']);
+const AWAY = [['--account', 'account'], ['--model', 'model'], ['--runner', 'runner'], ['--quiet', 'quiet'], ['--timeout', 'timeoutMinutes'], ['--repo', 'repo'], ['--task', 'task']] as const;
+/** The options as given, without those that take a setting away. */
+const kept = (args: readonly string[]): string[] => args.filter((x, i) => !(args[i + 1] === 'none' && AWAY.some(([n]) => n === x)) && !(x === 'none' && AWAY.some(([n]) => n === args[i - 1])));
+/** What every kind of job can be given: what people call it, how a missed run counts, and where it came from. `none` takes one away. */
+function shared(args: string[], job: Job): Job {
+  const title = flag(args, '--title'), missed = flag(args, '--missed'), made = flag(args, '--made-from'), next = { ...job };
+  if (title === 'none') delete next.title; else if (title) next.title = title;
+  if (missed) next.missed = missed as 'once';
+  if (next.missed === 'once') delete next.missed;
+  if (made === 'none') delete next.made;
+  else if (made) try { next.made = JSON.parse(made) as NonNullable<Job['made']>; } catch { throw new Usage('--made-from is written by onecrew itself'); }
+  for (const [name, key] of AWAY) if (flag(args, name) === 'none') delete next[key];
+  return next;
+}
+
 export async function scheduleCommand(args: string[], from: string, io: ScheduleIO): Promise<number> {
   try {
-    return await command(args, from, io);
+    const root = CHANGES.has(args[0] ?? '') ? repoRoot(from) : undefined, before = root && readSchedule(root).jobs;
+    const code = await command(args, from, io);
+    if (root && before && code === 0) noteChanges(root, io.home, before, readSchedule(root).jobs, (io.now ?? Date.now)());
+    return code;
   } catch (e) {
     io.out((e as Error).message);
     return e instanceof Usage ? 2 : 1;
@@ -174,9 +203,9 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
       return 0;
     }
     for (const j of schedule.jobs) {
-      const next = j.paused ? 'paused' : `next ${when(nextSlot(parseCadence(j.at), new Date(now())).getTime())}`;
+      const next = resting(j, new Date(now())) ? (j.until ? `paused until ${j.until}` : 'paused') : `next ${when(nextSlot(parseCadence(j.at), new Date(now())).getTime())}`;
       const what = j.check === 'command' ? `run: ${j.run}` : j.check === 'agent' ? `agent ${j.agent} (${j.mode ?? 'report'})` : j.check === 'role' ? `role ${j.role}` : j.check;
-      io.out(`${j.id.padEnd(18)} ${j.at.padEnd(18)} ${what.padEnd(22)} last ${when(last[j.id]).padEnd(22)} ${next}`);
+      io.out(`${(j.title && j.title !== j.id ? `${j.id} (${j.title})` : j.id).padEnd(18)} ${j.at.padEnd(18)} ${what.padEnd(22)} last ${when(last[j.id]).padEnd(22)} ${next}`);
     }
     for (const w of [...scheduleWarnings(schedule), ...sharedProblems(schedule, runnerName())]) io.out(`Warning: ${w}`);
     if (schedule.defaultRunner) io.out(`Jobs that name no runner run on ${schedule.defaultRunner}.`);
@@ -194,17 +223,42 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
   }
 
   if (sub === 'template') {
-    const [action, name] = rest;
+    const [action, name] = rest, at = { root, home: io.home ?? dataHome(), ...whoHere(root) };
+    if (action === 'use') {
+      const t = ready(at, name ?? ''), answers: Record<string, string> = {}, budget = flag(rest, '--budget'), title = flag(rest, '--title'), time = flag(rest, '--at'), mode = flag(rest, '--mode'), repo = flag(rest, '--repo'), agent = flag(rest, '--agent');
+      rest.forEach((x, i) => { if (x === '--answer') { const [k = '', ...v] = (rest[i + 1] ?? '').split('='); answers[k] = v.join('='); } });
+      const s = startFrom(t, answers, { ...(title ? { title } : {}), ...(time ? { at: time } : {}), ...(budget ? { budget: Number(budget.replace('$', '')) } : {}), ...(mode ? { mode } : {}) });
+      return command(['add', flag(rest, '--id') ?? freeId(readSchedule(root).jobs.map((j) => j.id), t.name), ...argsOf({ ...s, ...(repo ? { repo } : {}), ...(agent ? { agent } : {}) })], from, io);
+    }
+    if (action === 'share') {
+      const t = library(at).find((x) => x.name === name && x.from === 'mine');
+      io.out(t ? saveReady(at, t, flag(rest, '--with') ?? 'everyone') : approveReady(at, name ?? ''));
+      return 0;
+    }
+    if (action === 'hide' || action === 'unhide') { io.out(hideReady(at, name ?? '', action === 'hide')); return 0; }
     const scope = flag(rest, '--scope') === 'user' ? 'user' : 'repo';
     if (action === 'list' || action === undefined) {
       const all = listTemplates(root, io.home);
       if (io.json) { io.out(JSON.stringify(all, null, 2)); return 0; }
       for (const t of all) io.out(`${t.name.padEnd(22)} ${t.scope.padEnd(9)} ${t.template.description ?? ''}`);
-      io.out('Use one: onecrew schedule add <id> --template <name> --at "<when>" [anything to change]');
+      const dept = flag(rest, '--for');
+      io.out('');
+      for (const t of library(at).filter((x) => !x.hidden && (x.from !== 'built-in' || !(x.name in BUILT_IN)) && (!dept || !x.departments.length || x.departments.some((d) => sameDepartment(d, dept))))) io.out(`${t.name.padEnd(22)} ${(t.departments.map((d) => standardOf(d)?.name ?? d).join(', ') || 'Everyone').slice(0, 34).padEnd(35)} ${t.title}: ${t.gives}`);
+      io.out('Start one of these: onecrew schedule template use <name> [--answer <question>=<answer>]. Its questions: onecrew schedule template show <name>');
+      io.out('Use one of the first list: onecrew schedule add <id> --template <name> --at "<when>" [anything to change]');
       return 0;
     }
     if (action === 'show') {
       const t = name ? findTemplate(root, name, io.home) : undefined;
+      const r = library(at).find((x) => x.name === name);
+      if (r && (!t || t.scope === 'built-in')) {
+        if (io.json) { io.out(JSON.stringify(r, null, 2)); return 0; }
+        io.out([
+          `${r.title}: ${r.gives}`, ...r.sample.map((l) => `  ${l}`), `Runs ${r.at}${r.budget ? `, at most $${r.budget} a run` : ''}${r.needs.length ? `, needs ${r.needs.join(' and ')}` : ''}.`,
+          ...r.questions.map((q) => `  --answer ${q.name}=...  ${q.label}${q.optional ? ' (optional)' : ''}${q.value ?? q.example ? `, such as ${q.value ?? q.example}` : ''}${q.options ? `: ${q.options.join(', ')}` : ''}`), ...(r.task ? ['', r.task] : []),
+        ].join('\n'));
+        return 0;
+      }
       if (!t) throw new Usage(`no template named ${name ?? '(none given)'}`);
       io.out(JSON.stringify(t.template, null, 2));
       return 0;
@@ -222,19 +276,24 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
       io.out(`Deleted template ${name} (${scope}).`);
       return 0;
     }
-    throw new Usage('usage: onecrew schedule template list|show <name>|save <name> --from <job>|delete <name>');
+    throw new Usage('usage: onecrew schedule template list|show <name>|use <name>|share <name>|hide <name>|save <name> --from <job>|delete <name>');
   }
 
   if (sub === 'add' || sub === 'edit') {
+    const given = rest.slice();
+    rest.splice(0, rest.length, ...kept(rest));
     const editing = sub === 'edit';
     const id = rest[0];
     if (!id || id.startsWith('--')) throw new Usage(`usage: onecrew schedule ${editing ? 'edit <id> [anything add takes]' : 'add <id> ...'}`);
     const existingJob = readSchedule(root).jobs.find((j) => j.id === id);
     if (editing && !existingJob) throw new Usage(`no job named ${id}. Jobs: ${readSchedule(root).jobs.map((j) => j.id).join(', ') || 'none'}`);
+    const seen = flag(rest, '--seen');
+    if (editing && seen && seen !== seenOf(existingJob!)) throw new Error(`${existingJob!.title ?? id} was changed since you opened it. Look at it again, then make your change.`);
     if (editing && existingJob!.check !== 'agent') {
-      // A check or a command has a time and a runner to change; an agent job has everything.
-      const jobs = readSchedule(root).jobs.map((j) => (j.id === id ? { ...j, ...(flag(rest, '--at') ? { at: flag(rest, '--at')! } : {}), ...(flag(rest, '--runner') ? { runner: flag(rest, '--runner')! } : {}) } : j));
-      const changed = validate({ version: 1, jobs });
+      const was = existingJob!, amount = flag(rest, '--budget'), limit = flag(rest, '--timeout'), named = flag(rest, '--check'), line = flag(rest, '--run'), cases = flag(rest, '--cases'), prompt = flag(rest, '--prompt');
+      if ((line && was.check !== 'command') || (cases && !was.cases) || (prompt && was.check !== 'briefing') || (named && !(was.check in CHECKS)) || flag(rest, '--agent')) throw new Usage(`${id} is another kind of job. Add a new one for that, and remove this one`);
+      const next = shared(given, { ...was, ...(flag(rest, '--at') ? { at: flag(rest, '--at')! } : {}), ...(flag(rest, '--runner') ? { runner: flag(rest, '--runner')! } : {}), ...(named ? { check: named as Job['check'] } : {}), ...(line ? { run: line } : {}), ...(cases ? { cases } : {}), ...(prompt ? { prompt } : {}), ...(amount ? { budgetUsd: Number(amount.replace('$', '')) } : {}), ...(limit ? { timeoutMinutes: Number(limit) } : {}) });
+      const jobs = readSchedule(root).jobs.map((j) => (j.id === id ? next : j)), changed = validate({ version: 1, jobs });
       if (!changed.ok) throw new Usage(changed.problems.join('; '));
       writeSchedule(root, { ...readSchedule(root), jobs });
       io.out(`Updated ${id}.`);
@@ -288,21 +347,32 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
       if (!editing && schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);
       const fromFlags = { ...(fromCheck ? { fromCheck } : {}), ...(item ? { item } : {}), ...(issueA ? { issues: list(issueA).map((n) => Number(n.replace(/^#/, ''))) } : {}), ...(filesA ? { files: list(filesA) } : {}), ...(repoA ? { repo: repoA } : {}), ...(taskA ? { task: taskA } : {}), ...(alsoA ? { repos: list(alsoA) } : {}), ...(promptA ? { prompt: promptA } : {}), at, ...(budget ? { budgetUsd: Number(budget.replace(/usd$/i, '')) } : {}), ...(mode ? { mode } : {}), ...(targetA ? { target: targetA } : {}), ...(rest.includes('--unchecked') ? { unchecked: true } : {}), ...(maxFiles ? { maxFiles: Number(maxFiles) } : {}), ...(timeoutA ? { timeoutMinutes: Number(timeoutA) } : {}), ...(agentRunner ? { runner: agentRunner } : {}), ...(accountA ? { account: accountA } : {}), ...(modelA ? { model: modelA } : {}), ...(verifyA ? { verify: verifyA } : {}), ...(afterA ? { after: list(afterA) } : {}), ...(notifyA ? { notify: notifyA as Job['notify'] } : {}), ...(rest.includes('--desktop') ? { desktop: true } : {}), ...(quietA ? (quietA === 'off' ? {} : { quiet: quietA }) : {}), ...(sessionA ? { session: sessionA } : {}), ...(contextA ? { context: [contextA] } : {}), ...(fixA !== undefined ? { fixAttempts: Number(fixA) } : {}), ...(touchesA ? { touches: list(touchesA) } : {}), ...(Object.keys(routes).length ? { routes } : {}), ...(fallbackA ? { fallback: fallbackA } : {}), ...(autonomy ? { autonomy } : {}), ...(rest.includes('--auto-approve') ? { autoApprove: true } : {}), ...(waitA ? { approvalWaitMinutes: Number(waitA) } : {}) };
       const { description: _description, ...base } = baseT ?? {};
-      const job = { ...base, ...fromFlags, id, check: 'agent', agent, at } as Job;
+      const job = shared(given, { ...base, ...fromFlags, id, check: 'agent', agent, at } as Job);
       if (quietA === 'off') delete job.quiet;
       const bad = validate({ version: 1, jobs: [job] });
       if (!bad.ok) throw new Usage(bad.problems.join('; '));
       const saveAs = flag(rest, '--save-as');
       if (saveAs) saveTemplate(root, saveAs, templateOf(job, flag(rest, '--description')), flag(rest, '--scope') === 'user' ? 'user' : 'repo', io.home);
-      const jobsNow = editing ? schedule.jobs.map((j) => (j.id === id ? { ...job, ...(j.paused ? { paused: true } : {}) } : j)) : [...schedule.jobs, job];
+      const jobsNow = editing ? schedule.jobs.map((j) => (j.id === id ? { ...job, ...(j.paused ? { paused: true } : {}), ...(j.until ? { until: j.until } : {}) } : j)) : [...schedule.jobs, job];
       assertWithinCap({ ...schedule, jobs: jobsNow }, licenseCheck(io));
       writeSchedule(root, { ...schedule, jobs: jobsNow });
       io.out(`${editing ? 'Updated' : 'Added'} ${id}: agent ${agent}, ${job.mode ?? 'report'}, ${at}. It works from ${describeSources(job)}${job.fromCheck && !job.item && !job.issues?.length && !job.files?.length && !job.prompt ? '; it starts only when the check finds something' : ''}${STAGES.some((st) => routes[st] || accountA || modelA) ? '. ' : ''}${STAGES.filter((st) => routes[st] || accountA || modelA).map((st) => `${st}: ${showRoutes([routes[st] ?? {}].flat().map((x) => ({ ...(accountA ? { account: accountA } : {}), ...(modelA ? { model: modelA } : {}), ...x })))}`).join(', ')}${fallbackA ? `; then ${showRoutes(fallbackA)}` : ''}${verifyA ? `; done only when \`${verifyA}\` passes` : ''}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
       return 0;
     }
+    if (rest.includes('--briefing')) {
+      const schedule = readSchedule(root), amount = flag(rest, '--budget');
+      if (schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);
+      const job = shared(given, { id, check: 'briefing', prompt: flag(rest, '--prompt') ?? '', budgetUsd: Number(amount?.replace('$', '') ?? 0.5), at, workItem: false, ...(flag(rest, '--runner') ? { runner: flag(rest, '--runner')! } : {}) }), jobs = [...schedule.jobs, job], ok = validate({ version: 1, jobs });
+      if (!ok.ok) throw new Usage(ok.problems.join('; '));
+      writeSchedule(root, { ...schedule, jobs });
+      if (!placesChosen(io.home ?? dataHome(), `job:${id}`)) resultsHere(io.home ?? dataHome(), `job:${id}`, 'inbox');
+      io.out(`Added ${id}: a report from what you may read, ${at}. It changes nothing. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
+      if (!installed(plan(root, io))) io.out('This computer does not run scheduled jobs yet: onecrew schedule install');
+      return 0;
+    }
     const cases = flag(rest, '--cases'), fixes = rest.includes('--fixes'), pulls = rest.includes('--pulls');
     if (cases || fixes || pulls) {
-      const schedule = readSchedule(root), runnerQa = flag(rest, '--runner'), timeoutQa = flag(rest, '--timeout'), job: Job = { id, check: 'qa', ...(pulls ? { pulls: true } : {}), ...(cases ? { cases } : {}), ...(cases && flag(rest, '--on') ? { on: flag(rest, '--on')! } : {}), ...(fixes ? { fixes: true } : {}), at, ...(runnerQa ? { runner: runnerQa } : {}), ...(timeoutQa ? { timeoutMinutes: Number(timeoutQa) } : {}) };
+      const schedule = readSchedule(root), runnerQa = flag(rest, '--runner'), timeoutQa = flag(rest, '--timeout'), job: Job = shared(given, { id, check: 'qa', ...(pulls ? { pulls: true } : {}), ...(cases ? { cases } : {}), ...(cases && flag(rest, '--on') ? { on: flag(rest, '--on')! } : {}), ...(fixes ? { fixes: true } : {}), at, ...(runnerQa ? { runner: runnerQa } : {}), ...(timeoutQa ? { timeoutMinutes: Number(timeoutQa) } : {}) });
       if (schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);
       const jobs = [...schedule.jobs, job], ok = validate({ version: 1, jobs });
       if (!ok.ok) throw new Usage(ok.problems.join('; '));
@@ -312,12 +382,12 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
       if (!installed(plan(root, io))) io.out('This computer does not run scheduled jobs yet: onecrew schedule install');
       return 0;
     }
-    if (Boolean(check) === Boolean(run)) throw new Usage('give one of --check <name>, --run "<command>", --cases <cases>, --pulls or --agent <name>');
+    if (Boolean(check) === Boolean(run)) throw new Usage('give one of --briefing, --check <name>, --run "<command>", --cases <cases>, --pulls or --agent <name>');
     const timeout = flag(rest, '--timeout');
     const schedule = readSchedule(root);
     if (schedule.jobs.some((j) => j.id === id)) throw new Usage(`a job named ${id} exists; remove it first or choose another id`);
     const runnerName = flag(rest, '--runner');
-    const job: Job = { id, check: (check ?? 'command') as Job['check'], ...(run ? { run } : {}), at, ...(runnerName ? { runner: runnerName } : {}), ...(rest.includes('--no-item') ? { workItem: false } : {}), ...(timeout ? { timeoutMinutes: Number(timeout) } : {}) };
+    const job: Job = shared(given, { id, check: (check ?? 'command') as Job['check'], ...(run ? { run } : {}), at, ...(runnerName ? { runner: runnerName } : {}), ...(rest.includes('--no-item') ? { workItem: false } : {}), ...(timeout ? { timeoutMinutes: Number(timeout) } : {}) });
     assertWithinCap({ ...schedule, jobs: [...schedule.jobs, job] }, licenseCheck(io));
     writeSchedule(root, { ...schedule, jobs: [...schedule.jobs, job] });
     io.out(`Added ${id}: ${check ?? `run: ${run}`}, ${at}. Next run ${when(nextSlot(parseCadence(at), new Date(now())).getTime())}.`);
@@ -326,15 +396,51 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
   }
 
   if (sub === 'remove' || sub === 'pause' || sub === 'resume') {
-    const id = rest[0];
-    const schedule = readSchedule(root);
-    if (!id || !schedule.jobs.some((j) => j.id === id)) throw new Usage(`no job named ${id ?? '(none given)'}. Jobs: ${schedule.jobs.map((j) => j.id).join(', ') || 'none'}`);
-    const jobs = sub === 'remove'
-      ? schedule.jobs.filter((j) => j.id !== id)
-      : schedule.jobs.map((j) => (j.id === id ? { ...j, paused: sub === 'pause' ? true : undefined } : j)).map((j) => JSON.parse(JSON.stringify(j)) as Job);
+    const until = flag(rest, '--until'), ids = rest.filter((x, i) => !x.startsWith('--') && rest[i - 1] !== '--until'), schedule = readSchedule(root), unknown = ids.filter((id) => !schedule.jobs.some((j) => j.id === id));
+    if (!ids.length || unknown.length) throw new Usage(`no job named ${unknown.join(', ') || '(none given)'}. Jobs: ${schedule.jobs.map((j) => j.id).join(', ') || 'none'}`);
+    if (until && (sub !== 'pause' || !/^\d{4}-\d{2}-\d{2}$/.test(until) || !resting({ paused: true, until }, new Date(now())))) throw new Usage('--until is for a pause, with a day to come, such as 2027-01-05');
+    const jobs = sub === 'remove' ? schedule.jobs.filter((j) => !ids.includes(j.id)) : schedule.jobs.map((j) => {
+      if (!ids.includes(j.id)) return j;
+      const { paused: _paused, until: _until, ...on } = j;
+      return sub === 'pause' ? { ...on, paused: true, ...(until ? { until } : {}) } : on;
+    });
     writeSchedule(root, { ...schedule, jobs });
-    io.out(`${sub === 'remove' ? 'Removed' : sub === 'pause' ? 'Paused' : 'Resumed'} ${id}.`);
+    io.out(`${sub === 'remove' ? 'Removed' : sub === 'pause' ? 'Paused' : 'Resumed'} ${ids.join(', ')}${until ? ` until ${until}` : ''}.`);
     return 0;
+  }
+
+  if (sub === 'copy') {
+    const [id = '', to = ''] = rest, schedule = readSchedule(root), job = schedule.jobs.find((j) => j.id === id);
+    if (!job) throw new Usage(`no job named ${id || '(none given)'}`);
+    if (schedule.jobs.some((j) => j.id === to)) throw new Usage(`a job named ${to} exists; choose another id`);
+    const { until: _until, ...was } = job;
+    writeSchedule(root, { ...schedule, jobs: [...schedule.jobs, shared(rest, { ...was, id: to, title: `${job.title ?? id} (copy)`.slice(0, 80), paused: true })] });
+    io.out(`${to} is a copy of ${id}. It is paused until you resume it, so the work is not done twice.`);
+    return 0;
+  }
+
+  if (sub === 'undo') { io.out(undo(root, io.home, rest[0] ?? '')); return 0; }
+
+  if (sub === 'changes') {
+    const all = changes(root, io.home).filter((c) => !rest[0] || rest[0].startsWith('--') || c.job === rest[0]).slice(-30).reverse();
+    if (io.json) { io.out(JSON.stringify(all, null, 2)); return 0; }
+    io.out(all.map((c) => `${when(c.at)}  ${c.job}: ${c.what}`).join('\n') || 'No job was changed on this computer yet.');
+    return 0;
+  }
+
+  if (sub === 'brief') {
+    const job = readSchedule(root).jobs.find((j) => j.id === rest[0] && j.check === 'briefing');
+    if (!job) throw new Usage(`no briefing named ${rest[0] ?? '(none given)'}`);
+    const { briefHere } = await import('./brief.ts');
+    const r = await briefHere(root, job.prompt!, io.home), over = job.budgetUsd && r.costUsd !== undefined && r.costUsd > job.budgetUsd;
+    io.out(r.text);
+    if (over) {
+      const schedule = readSchedule(root);
+      writeSchedule(root, { ...schedule, jobs: schedule.jobs.map((j) => (j.id === job.id ? { ...j, paused: true } : j)) });
+      io.out(`\nThis report cost $${r.costUsd!.toFixed(2)}, more than its limit of $${job.budgetUsd}, so it is paused: onecrew schedule resume ${job.id}`);
+    }
+    // A report is something to read, so it counts as a finding and is sent where the person chose.
+    return 1;
   }
 
   if (sub === 'default-runner') {
@@ -510,7 +616,7 @@ async function command(args: string[], from: string, io: ScheduleIO): Promise<nu
     if (ci) {
       // In CI the work map is not written (there is nobody to commit it): the run fails instead, and says why.
       records = [];
-      for (const job of schedule.jobs.filter((j) => (ids.length ? ids.includes(j.id) : !j.paused))) {
+      for (const job of schedule.jobs.filter((j) => (ids.length ? ids.includes(j.id) : !resting(j, new Date(now()))))) {
         io.out(`running ${job.id}...`);
         const r = await runJob(job, { root, onecrew: io.onecrew, store: null, now });
         records.push(r);

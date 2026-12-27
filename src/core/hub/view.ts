@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chain, projectOf, tree, type Scope, type Tree } from '../company/scopes.ts';
+import { findDepartment } from '../company/department-list.ts';
 import { verified, type Resolved } from '../company/people.ts';
 import { RUN_GROUPS, type RunGroup } from '../runs/api.ts';
 import { REPORT_SUFFIX, secretIn, type HubReport, type ReportRun } from './report.ts';
@@ -85,7 +86,8 @@ export function reachOf(t: Tree, who: Resolved): 'all' | Set<Scope> {
   if (e.authority === 'company_owner' || e.authority === 'system_administrator') return 'all';
   const mine = new Set<Scope>();
   for (const [kind, list] of [['department', t.departments], ['product', t.products], ['project', t.projects]] as const) for (const u of list) if (u.lead === e.id) mine.add(`${kind}:${u.id}`);
-  if (e.authority === 'department_lead' && t.departments.some((d) => d.id === e.department)) mine.add(`department:${e.department}`);
+  const own = findDepartment(t.departments, e.department);
+  if (e.authority === 'department_lead' && own) mine.add(`department:${own.id}`);
   // What the scope policy lets them reach, not only what GitHub grants: a project the policy closes to them is not theirs.
   const granted = new Set(Object.keys(who.access).map((r) => r.toLowerCase()));
   for (const p of t.projects) if ((p.repos ?? []).some((r) => granted.has(r.toLowerCase()))) mine.add(`project:${p.id}`);

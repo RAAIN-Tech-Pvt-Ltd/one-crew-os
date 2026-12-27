@@ -20,6 +20,8 @@ import { Assistants, type RunCrew } from '../core/host/assistants.ts';
 import { useDriveKey } from '../core/host/drive-key.ts';
 import { ghAsync, GitHubWork, type Gh } from '../core/host/github-work.ts';
 import { Members, members as memberList, type Launch } from '../core/host/members.ts';
+import { Briefings } from '../core/host/briefings.ts';
+import { jobResult } from '../core/results/here.ts';
 import { Results } from '../core/results/server.ts';
 import { packsAt, storeAt } from '../core/roles/service.ts';
 import { SignIns } from '../core/host/sign-in.ts';
@@ -119,7 +121,8 @@ export function createHosted(o: HostedOptions): Hosted {
     issue: (p, repo, title, body) => github.openIssue(p, { repo, title: title.slice(0, 250), body, type: 'task' }),
     ...(o.log ? { log: o.log } : {}), desk: { ...(o.chatFetch ? { fetch: o.chatFetch } : {}), get env() { return hookEnv(o.home, o.env); } },
   });
-  const api: HostedApi = hostedApi({ desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, results, people: o.people, now, ...(o.gh ? { gh: o.gh } : {}), ...(o.drive ? { drive: o.drive } : {}), ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
+  const briefings = new Briefings({ root: o.root, home: o.home, now, chat, ...(o.log ? { log: o.log } : {}), deliver: async (who, r, title) => { const p = personOf(o.root, who); if (p) await results.send(p, { ...jobResult(r), title: r.outcome === 'failed' ? `${title}: not written` : title }); } });
+  const api: HostedApi = hostedApi({ briefings, desk, keeper, root: o.root, home: o.home, origin: o.origin, chat, members, computers, assistants, github, results, people: o.people, now, ...(o.gh ? { gh: o.gh } : {}), ...(o.drive ? { drive: o.drive } : {}), ...(o.chatFetch ? { chatFetch: o.chatFetch } : {}) });
 
   // ---- terminals ----------------------------------------------------------------------------------------------------
   const terminals = new Map<string, WebTerminal>();
@@ -466,6 +469,7 @@ export function createHosted(o: HostedOptions): Hosted {
       members.start();
       assistants.start();
       results.start();
+      briefings.serve();
       keeper.start();
       timer = setInterval(() => {
         try { api.refresh(); } catch (e) { o.log?.(`bringing the copies up to date failed: ${(e as Error).message}`); }
@@ -476,6 +480,6 @@ export function createHosted(o: HostedOptions): Hosted {
       watch = setInterval(() => { for (const k of [...terminals.keys()]) if (!stillOpen(k)) closeTerminal(k); }, 10_000);
       watch.unref();
     },
-    stop: async () => { clearInterval(timer); clearInterval(watch); signIns.stop(); keeper.stop(); assistants.stop(); results.stop(); members.stop(); await Promise.all([...terminals.values()].map((t) => t.stop())); },
+    stop: async () => { clearInterval(timer); clearInterval(watch); signIns.stop(); keeper.stop(); assistants.stop(); results.stop(); briefings.stop(); members.stop(); await Promise.all([...terminals.values()].map((t) => t.stop())); },
   };
 }

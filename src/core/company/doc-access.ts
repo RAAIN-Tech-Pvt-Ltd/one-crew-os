@@ -10,6 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import { companyRecord } from './home.ts';
+import { findDepartment, properName, sameDepartment } from './department-list.ts';
+import { departments } from './departments.ts';
 import { employees, PROFILES, snapshot, type Resolved } from './people.ts';
 
 export const LEVELS = ['view', 'edit', 'manage'] as const;
@@ -46,7 +48,7 @@ function matches(to: string, p: Resolved): boolean {
   const at = to.indexOf(':'), kind = at < 0 ? to : to.slice(0, at), name = to.slice(at + 1).toLowerCase();
   if (kind === 'everyone') return true;
   if (kind === 'role') return p.authority === name;
-  if (kind === 'department') return p.employee.department.toLowerCase() === name;
+  if (kind === 'department') return sameDepartment(p.employee.department, name);
   if (kind === 'person') return p.employee.id.toLowerCase() === name;
   return kind === 'team' && p.teams.some((t) => t.toLowerCase() === name);
 }
@@ -78,7 +80,7 @@ export function docFilter(root: string, p: Resolved, now = Date.now()): (path: s
 
 export const toWords = (to: string): string => {
   const [kind, name = ''] = to.split(/:(.*)/s);
-  return kind === 'everyone' ? 'everyone' : kind === 'role' ? `every ${name.replaceAll('_', ' ')}` : kind === 'department' ? `the ${name} department` : kind === 'team' ? `the GitHub team ${name}` : name;
+  return kind === 'everyone' ? 'everyone' : kind === 'role' ? `every ${name.replaceAll('_', ' ')}` : kind === 'department' ? `the ${properName(name)} department` : kind === 'team' ? `the GitHub team ${name}` : name;
 };
 const place = (path: string): string => path || 'all company documents';
 
@@ -87,7 +89,7 @@ function known(root: string, to: string): string {
   if (kind === 'everyone') return 'everyone';
   const people = employees(root);
   const found = kind === 'role' ? PROFILES.find((x) => x === name.toLowerCase())
-    : kind === 'department' ? people.find((e) => e.department.toLowerCase() === name.toLowerCase())?.department
+    : kind === 'department' ? findDepartment(departments(root), name)?.id
       : kind === 'person' ? people.find((e) => e.id.toLowerCase() === name.toLowerCase() && e.status === 'active')?.id
         : kind === 'team' ? snapshot(root)?.teams.find((t) => t.slug.toLowerCase() === name.toLowerCase())?.slug : undefined;
   if (!found) throw new Error(`${to} is not a role, department, team or person of this company. Say everyone, role:<role>, department:<name>, team:<name> or person:<id>`);

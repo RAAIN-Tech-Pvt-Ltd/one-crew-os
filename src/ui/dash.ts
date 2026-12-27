@@ -24,7 +24,7 @@ import type { ReportRow } from './reportview.ts';
 import { emitKeypressEvents } from 'node:readline';
 import type { Client } from '../core/daemon/client.ts';
 import type { EntryView, ProjectView, StatusView } from '../core/protocol.ts';
-import { displayWidth, paint } from './ansi.ts';
+import { coloring, displayWidth, paint } from './ansi.ts';
 import type { Color } from './ansi.ts';
 import { age, cell, colorOf, stateText } from './format.ts';
 import { frameDiff, LineEditor } from './editor.ts';
@@ -33,11 +33,11 @@ import { expandLine, setWrapping, wrapTail, wrapWords, wrapping, plain } from '.
 import { completePath } from './paths.ts';
 import { homeRows, type HomeView, type InboxLine, type Overview } from './home.ts';
 import { inbox as openItems, RoleStore } from '../core/roles/store.ts';
-import { headerRow, HEADER_ROWS, labelAt, SEARCH_LABEL, themeLabel, updateLabel, webLinkAt, type HeaderRow } from './header.ts';
+import { myDay, openFor, type DayAnswer } from '../core/company/day.ts';
+import { clockLabel, headerRow, HEADER_ROWS, labelAt, SEARCH_LABEL, themeLabel, updateLabel, webLinkAt, type HeaderRow } from './header.ts';
 import { newest } from '../core/update/releases.ts';
 import { discoverServices, type ServiceDef } from '../core/services/discover.ts';
-import { tabsLine } from '../core/services/bar.ts';
-import { servicePanel, tabAt, type ServicePanel } from '../core/services/panel.ts';
+import { servicePanel, type ServicePanel } from '../core/services/panel.ts';
 import { linesOf } from '../core/services/streams.ts';
 import { PROJECT_SIDE, projectSide, services, servicesInside, SIDE_FROM, type Inside, type SideRow } from './project-side.ts';
 import { fileMenu } from '../core/agentpane/files.ts';
@@ -51,7 +51,7 @@ import { employees } from '../core/company/people.ts';
 import { departments } from '../core/company/departments.ts';
 import { effective, list as decisionList } from '../core/company/decisions.ts';
 import { roleRows, roleRuns, roleSpend } from '../core/roles/service.ts';
-import { AgentPane, accountLines, accountName, accountStrip, CONTEXT, connectCommand, HISTORY, INPUT_ROWS, inputBox, inputFrame, menuRows, pickAccount, preferred, type InputBox, openVendorWindow, lockedChip, OVERVIEW, boxLine, slashMenu, VALUED, type Account, type PaneRow, type Strip } from '../core/agentpane/pane.ts';
+import { AgentPane, accountLines, accountName, accountStrip, CONTEXT, connectCommand, HISTORY, INPUT_ROWS, inputBox, inputFrame, inputLines, menuRows, pickAccount, preferred, type InputBox, openVendorWindow, lockedChip, OVERVIEW, boxLine, slashMenu, VALUED, type Account, type PaneRow, type Strip } from '../core/agentpane/pane.ts';
 import { CARD_ANSWERS, type CardButton, type CardKey } from '../core/agentpane/card.ts';
 import { overviewRows, type OverviewRow } from '../core/agentpane/overview.ts';
 import { addChoices, choiceLines, connectedAccounts, foundSignIns, HERE_LINES, openSignIn, pickChoice } from '../core/agentpane/connect.ts';
@@ -60,20 +60,23 @@ import { listOutside } from '../core/agentpane/external.ts';
 import { commandRows, countUse, lastOffset, readUsage, type HelpScope } from './commands-tab.ts';
 import { commandList } from './commands.ts';
 import type { PaneProvider } from '../core/agentpane/adapters.ts';
+import type { Span } from '../core/agentpane/inline.ts';
 import { replyFilter } from './sixel.ts';
-import { around, selectedText, span, type Point } from './select.ts';
+import { areaAt, around, columns, placeIn, reversed, selectedText, span, type Area, type Point } from './select.ts';
 import { copySelection } from './clipboard.ts';
 import { suggestCommands, type Suggestion } from '../core/toolchain.ts';
 import { enableWindowsMouse } from './winmouse.ts';
 import { fixLine, hintsFor } from './hints.ts';
 import { footerLine } from './footer.ts';
 import { arrange, moved, readOrder, saveOrder, type Place, type TabOrder } from './tab-order.ts';
+import { tellGuard, TIDIED } from './guard.ts';
 import { inputGuard, MOUSE_OFF, MOUSE_ON, mouseReader, mouseStart, tabKey, type Tab } from './tabs.ts';
 import { bare, insideText } from './commands.ts';
 import { ago, findChats, type Chat } from '../core/agentpane/history.ts';
 import { gitSectionRows, type GitSection } from './gitview.ts';
 import type { WorkLine } from './workview.ts';
-import { jobsViewRows, runsViewRows, templatesViewRows } from './jobsview.ts';
+import { jobsViewRows, runsViewRows, templateGroups, templatesViewRows } from './jobsview.ts';
+import { NAV_EDGE, navWidth, sideNav, type NavItem } from './side-nav.ts';
 import { shouldFollow } from './runs-follow.ts';
 import { kpiOf, overview as automationOverview, type JobsKpi } from '../core/schedule/overview.ts';
 import { buttons, summary, type Hit } from './table.ts';
@@ -87,6 +90,8 @@ type Seg = { t: string; c: Color; ansi?: string };
 type Row = Seg[];
 
 export interface DashIO {
+  /** The person's own working day; read from the company server or this workspace when not given. */
+  day?: () => Promise<DayAnswer | undefined>;
   /** Command names, for Tab completion. */
   commands?: string[];
   /** The prompt of the session, which names the active project. */
@@ -135,6 +140,9 @@ const sectionsOf = (tab: string | null) => (tab === WORK_TAB ? WORK_SECTIONS : t
 
 interface Said { line: string; lines: string[]; state: 'running' | 'finished' | 'failed'; since: number }
 
+/** What asks this program to end: the window closing, Ctrl+Break, or a stop from the system. */
+const ENDING: readonly NodeJS.Signals[] = process.platform === 'win32' ? ['SIGBREAK', 'SIGHUP'] : ['SIGTERM', 'SIGHUP'];
+
 export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'leave' | 'relaunch'> {
   const stdin = process.stdin;
   const openedAt = Date.now();
@@ -147,7 +155,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     stdin.off('keypress', keys.take);
     keys.flush();
     // Before raw input ends: Windows passes a change of the mouse on only while it is on.
-    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?2004l\u001b[?7h\u001b[?1049l');
     if (stdin.isTTY) stdin.setRawMode(false);
     stdin.pause();
     try { await body(); }
@@ -156,7 +164,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       stdin.resume();
       stdin.on('keypress', keys.take);
       suspended = false;
-      stdout.write('\u001b[?1049h\u001b[?7l' + themeOn(theme) + '\u001b[2J');
+      stdout.write('\u001b[?1049h\u001b[?7l\u001b[?2004h' + themeOn(theme) + '\u001b[2J');
       startMouse();
       painted = null;
       dirty = true;
@@ -183,6 +191,14 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let webLink: ReturnType<typeof webLinkAt> = null;
   let themeLink: ReturnType<typeof webLinkAt> = null;
   let updateLink: ReturnType<typeof webLinkAt> = null;
+  /** The person's own day, for the clock button and Home; read again each minute and after a command that changes it. */
+  let day: DayAnswer | undefined, dayAt = 0;
+  let clockLink: ReturnType<typeof webLinkAt> = null;
+  const clockNow = (): string | undefined => (day && 'day' in day ? clockLabel(day.day.since ? openFor(day.day) : undefined) : undefined);
+  const readDay = (): void => {
+    dayAt = Date.now();
+    void (io.day ?? (() => myDay(client.root ?? '.')))().then((d) => { day = d; dirty = true; }, (err: Error) => { day = { problem: err.message }; dirty = true; });
+  };
   let updateTo: string | undefined;
   let wantMouse = process.env.ONECREW_MOUSE !== '0';
   const swallowReply = replyFilter();
@@ -195,8 +211,18 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let gitData: GitData | null | undefined;
   /** The project the Git tab is scoped to; empty is the workspace repository. */
   let gitScope = '';
-  /** The Git scope chips on screen, for clicks. */
-  let gitScopeHits: { id: string; from: number; to: number }[] = [];
+  /** The tabs inside the open tab, listed down its left: what they are, as last drawn, and the item on each screen row. */
+  let nested: { key: string; items: NavItem[]; open: string; width: number; rows: Map<number, string>; choose: (id: string) => void } | null = null;
+  /** How far that list is scrolled, and the open item it last brought into view. */
+  let navAt = { key: '', open: '', top: 0 };
+  /** Lays the list out from screen row `first`; the caller puts the cells before its own rows. */
+  const nest = (key: string, items: NavItem[], open: string, w: number, height: number, first: number, choose: (id: string) => void): Row[] => {
+    const width = navWidth(w), moved_ = navAt.key !== key || navAt.open !== open;
+    const drawn = sideNav(items, open, height, width, navAt.key === key ? navAt.top : 0, moved_);
+    navAt = { key, open, top: drawn.top };
+    nested = { key, items, open, width, rows: new Map(drawn.cells.flatMap((c, i): [number, string][] => (c.id === undefined ? [] : [[first + i, c.id]]))), choose };
+    return drawn.cells.map((c): Row => [{ t: c.t, c: c.c }, { t: NAV_EDGE, c: 'darkgray' }]);
+  };
   let section: HomeView = 'overview';
   /** The sub-tabs on show under Projects, Audit or Reports. */
   let subHits: { id: string; from: number; to: number }[] = [];
@@ -206,6 +232,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   const openOn = (tab: string): string => picked_.get(tab) ?? atScreen(tab)?.part.section ?? '';
   /** The part each place was left on, so its menu entry goes back to it. */
   const leftOn = new Map<PlaceId, Part>();
+  /** The part of the screen the selection is in; `talk` is the conversation, whose text goes on past the screen. */
+  let area: { talk: boolean; at: Area } | null = null;
+  /** Where the conversation's rows are on screen, without what is drawn over their foot. */
+  let talkRows: { first: number; count: number } | null = null;
+  /** Scrolls while the mouse is held past the edge of the conversation. */
+  let pulling: NodeJS.Timeout | undefined;
   let anchor: Point | null = null;
   let presses = { count: 0, x: 0, y: 0, at: 0 };
   let end_: Point | null = null;
@@ -248,7 +280,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   let menuAt = 0;
   /** How many lines the open conversation is scrolled back from its end. */
   let paneBack = 0;
-  let inputColumn = 5;
+  let inputColumn = 5, inputRow = 0;
   let accountHits: { id: string; from: number; to: number }[] = [];
   const showAccount = (id: string) => { usageView = id === OVERVIEW; contextView = id === CONTEXT; historyView = id === HISTORY; historyAt = 0; if (!lockedChip(id)) { agentAccount = id; pane.useAccount(id); } if (usageView) usageRows = null; contextDrawn = null; painted = null; dirty = true; if (contextView) void refresh(); if (usageView) { void refresh(); for (const c of AGENT_REPORTS) void runSection(c); } };
   const switchAccount = (by: number) => { if (!accounts.length) return; const ids = agentRow(); const at = ids.indexOf(usageView ? OVERVIEW : contextView ? CONTEXT : historyView ? HISTORY : openAccount()!.id); showAccount(ids[(at + by + ids.length) % ids.length]!); };
@@ -258,7 +290,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   try { order = readOrder(); } catch (err) { orderProblem = `the saved tab order could not be read: ${(err as Error).message}`; }
   /** A tab held with the button down: where it was pressed, and which tab of its row is under a point. */
   let dragging: { row: string; id: string; x: number; y: number; at: (x: number, y: number) => string | undefined } | null = null;
-  const agentRow = (): string[] => accountStrip(accounts, OVERVIEW, 0, false, order.agents).hits.map((h) => h.id).filter((id) => id !== '+add');
+  const agentRow = (): string[] => accountStrip(accounts, OVERVIEW, 0, undefined, order.agents).hits.map((h) => h.id).filter((id) => id !== '+add');
   /** The tabs of a row that can be moved, in the order they are shown. */
   const movable = (row: string): string[] => {
     if (row === 'projects') return projectTabs().map((t) => t.id);
@@ -334,6 +366,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const text: Row = b <= a ? [{ t: s.text, c: 'gray' }] : [{ t: s.text.slice(0, a), c: 'gray' }, { t: s.text.slice(a, b), c: 'green' }, { t: s.text.slice(b), c: 'gray' }];
     return [text, [{ t: s.under, c: 'darkgray' }]];
   };
+  /** The conversation as a place to select in: all of it, not only the rows on screen. */
+  const talkArea = (): Area | null => (pane.talk && talkRows ? { x: paneCols.nav ? paneCols.nav + 4 : 1, y: talkRows.first, cols: paneCols.talk, rows: talkRows.count, top: pane.talk.top, text: pane.talk.rows } : null);
+  const areaNow = (): Area | null => (area?.talk ? talkArea() : area?.at ?? null);
+  const unselect = () => { anchor = null; end_ = null; area = null; clearInterval(pulling); pulling = undefined; };
   const select = (click: { button: number; x: number; y: number; release: boolean }) => {
     // The brand and the tab bar are not text to select: a selection stays below them.
     const at = { x: click.x, y: Math.max(barRow + 2, click.y) };
@@ -341,18 +377,46 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       if (click.y <= barRow + 1) return;
       const again = presses.x === at.x && presses.y === at.y && Date.now() - presses.at < 500;
       presses = { count: again ? presses.count + 1 : 1, x: at.x, y: at.y, at: Date.now() };
-      const picked = presses.count > 1 ? around(plainRows, at, presses.count === 2 ? 'word' : 'line') : null;
-      anchor = picked ? picked[0] : at;
+      unselect();
+      const talk = talkArea(), inTalk = talk !== null && at.y >= talk.y && at.y < talk.y + talk.rows && at.x >= talk.x - 1 && at.x < talk.x + talk.cols;
+      area = inTalk ? { talk: true, at: talk } : { talk: false, at: areaAt(plainRows, at) };
+      const from = placeIn(area.at, at);
+      const picked = presses.count > 1 ? around(area.at.text, from, presses.count === 2 ? 'word' : 'line') : null;
+      anchor = picked ? picked[0] : from;
       end_ = picked ? picked[1] : null;
       dirty = true;
       return;
     }
-    if (!click.release && click.button === 32 && anchor) { end_ = at; dirty = true; return; }
+    const within = areaNow();
+    if (!within) { if (click.release) unselect(); return; }
+    if (!click.release && click.button === 32 && anchor) {
+      end_ = placeIn(within, at);
+      // Held past the edge, the conversation comes along.
+      const by = !area!.talk ? 0 : click.y < within.y ? 2 : click.y >= within.y + within.rows ? -2 : 0;
+      clearInterval(pulling);
+      pulling = undefined;
+      if (by) {
+        pulling = setInterval(() => {
+          const was = paneBack;
+          paneBack = Math.max(0, Math.min(pane.mostBack, paneBack + by));
+          const now = talkArea();
+          if (paneBack === was || !now || !anchor) { clearInterval(pulling); pulling = undefined; return; }
+          // The rows move on the next painting; the end of the selection goes with them.
+          end_ = { x: by > 0 ? 1 : now.cols, y: Math.max(1, Math.min(now.text.length, (by > 0 ? now.top + 1 : now.top + now.rows) - (paneBack - was))) };
+          dirty = true;
+        }, 60);
+        pulling.unref();
+      }
+      dirty = true;
+      return;
+    }
     if (!click.release || !anchor) return;
-    const end = end_ ?? at;
-    const text = end.x !== anchor.x || end.y !== anchor.y ? selectedText(plainRows, anchor, end) : '';
+    clearInterval(pulling);
+    pulling = undefined;
+    const end = end_ ?? anchor;
+    const text = end.x !== anchor.x || end.y !== anchor.y ? selectedText(within.text, anchor, end) : '';
     // A word or a line stays marked until Esc or the next click, so it can be seen.
-    if (presses.count < 2) { anchor = null; end_ = null; }
+    if (presses.count < 2) unselect();
     dirty = true;
     // A click that did not drag, on a project's line on Home, opens that project.
     const project = !text && !focus ? rowProjects.get(at.y) : undefined;
@@ -374,7 +438,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   };
   const mouse = mouseReader();
   // Whatever ends the process, the terminal must not be left reporting the mouse.
-  const restore = () => { stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?25h\u001b[?1049l'); };
+  const restore = () => { process.exitCode = TIDIED; stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?2004l\u001b[?7h\u001b[?25h\u001b[?1049l'); };
   /** Interactive shells by tab id (`$` and the project, or `$` alone for the workspace). */
   const consoles = new Map<string, ShellPane>();
   const consoleSize = (): [number, number] => [pageCols, Math.max(4, Math.max(12, (stdout.rows ?? 30) - 1) - barRow - 2)];
@@ -736,6 +800,8 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     dirty = true;
   };
   /** The automation sub-tabs: jobs with their state and actions, the latest runs, and the templates; the commands are in Help. */
+  /** The groups of templates, which the list down the left holds; none when they cannot be read, which the rows say. */
+  const groupItems = (): NavItem[] => { try { return templateGroups(automationOverview(client.root ?? '.', undefined, Date.now())).map((g) => ({ id: g.slug, label: g.name })); } catch { return []; } };
   const automationRows = (which: string, w: number): ReportRow[] => {
     try {
       const o = automationOverview(client.root ?? '.', undefined, Date.now());
@@ -818,8 +884,6 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     return arrange(declared.get(dir)!, (d) => d.name, order[`services:${name}`]);
   };
   const svc = (name: string) => { const defs = defsOf(name); return defs.length ? { defs, want: wanted.get(name), probe: (port: number) => up.get(`http://localhost:${port}`) } : undefined; };
-  /** The open project's service tab line as last drawn: its screen row and the names on it. */
-  let serviceTabs: { row: number; names: string[]; active: string | undefined } | null = null;
   /** The services inside each project's folder, read once. */
   const inside = new Map<string, Inside[]>();
   /** The command each row of a project's side column stands for, by screen row. */
@@ -835,6 +899,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   const refresh = async (heavy = true) => {
     try {
       status = await client.call<StatusView>('status');
+      if (agentTab()) void pane.sendWaiting(client, status.entries.filter((e) => e.state === 'running').map((e) => e.name)).catch((err: Error) => { message = [err.message]; dirty = true; });
       for (const p of status.projects) {
         if (!tasks.has(p.name)) {
           tasks.set(p.name, []);
@@ -856,6 +921,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       try { agents = agentSummary(new AgentOpsStore(), Date.now()); } catch { agents = undefined; }
       readInbox();
       dirty = true;
+      if (Date.now() - dayAt > 60_000) readDay();
       if (!heavy) return;
       heavyAt = Date.now();
       if (focus === 'agents' && contextView) {
@@ -908,11 +974,13 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     return { title: 'command', hint: main ? `Type a command, or ask <text> to ask ${accountName(main)}` : 'Type a command', right: active, below };
   };
   /** The rows between the bar and the input, which a tab fills. */
-  const bodyRoom = (frame: Row[]): number => frame.length - barRow - 1 - INPUT_ROWS;
+  /** The rows the input takes beyond one line of text. */
+  const inputExtra = (): number => inputLines(editor.buffer, Math.max(20, pageCols - 4) - 3).rows.length - 1;
+  const bodyRoom = (frame: Row[]): number => frame.length - barRow - 1 - INPUT_ROWS - inputExtra();
 
   const notice = (frame: Row[]) => {
     const shown = message.length > 11 ? [message[0]!, ...message.slice(-10)] : message;
-    shown.forEach((t, i) => { frame[frame.length - INPUT_ROWS - shown.length + i] = [{ t, c: 'yellow' }]; });
+    shown.forEach((t, i) => { frame[frame.length - INPUT_ROWS - inputExtra() - shown.length + i] = [{ t, c: 'yellow' }]; });
   };
 
   const draw = () => {
@@ -931,21 +999,30 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     subHits = projectStrip?.hits ?? [];
     const places = embedded || menuCols ? null : placeBar(hereNow()?.place.id ?? null, badges(), full);
     placeHits = places?.hits ?? [];
-    const head: HeaderRow[] = embedded ? [] : [headerRow({ status, where: whereNow(), scope: scopeLabel(), theme, ...(updateTo ? { update: updateTo } : {}) }, full), ...(places ? [places.segs] : []), [{ t: '─'.repeat(full), c: 'darkgray' }]];
+    const head: HeaderRow[] = embedded ? [] : [headerRow({ status, where: whereNow(), scope: scopeLabel(), theme, ...(clockNow() ? { clock: clockNow()! } : {}), ...(updateTo ? { update: updateTo } : {}) }, full), ...(places ? [places.segs] : []), [{ t: '─'.repeat(full), c: 'darkgray' }]];
     webLink = webLinkAt(head);
     themeLink = labelAt(head, themeLabel(theme));
     updateLink = updateTo ? labelAt(head, updateLabel(updateTo)) : null;
     searchLink = labelAt(head, SEARCH_LABEL);
+    clockLink = clockNow() ? labelAt(head, clockNow()!) : null;
     // An open project has its services and tests beside its output, where the screen is wide enough.
     let side: SideRow[] = [];
     const shown = sub ? view.projects[0] : undefined;
-    if (shown && w >= SIDE_FROM) {
+    nested = null;
+    const sv = shown ? svc(shown.name) : undefined;
+    const beside = sv ? navWidth(w) + NAV_EDGE.length : 0;
+    if (shown && w - beside >= SIDE_FROM) {
       if (!inside.has(shown.dir)) inside.set(shown.dir, servicesInside(shown.dir));
       side = projectSide({ project: shown.name, entry: status.entries.find((e) => e.name === shown.name), entries: status.entries, tasks: tasks.get(shown.name) ?? [], links: [...(links.get(shown.name)?.links ?? []), ...(status.entries.some((e) => e.name === shown.name && e.state === 'running') ? printedBy.get(shown.name)?.links ?? [] : [])], up, inside: inside.get(shown.dir)! }, h - head.length - 4);
     }
-    const frame: Row[] = [...head, ...buildFrame(view, w, h - head.length - (projectStrip ? 2 : 0), editor.buffer, message, inputFor(), tasks, marked, agents, focus, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, side, inPanel() ? { name: scrolled!.name, show: (rows, inner) => { panelRows = rows; return showView(scrolled!, rows, wrapping() ? inner : undefined); } } : undefined, (rows) => { panelRows = rows; }, waitingLines(), svc)];
+    const frame: Row[] = [...head, ...buildFrame(view, w, h - head.length - (projectStrip ? 2 : 0), editor.buffer, message, inputFor(), tasks, marked, agents, focus, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, day, notSetUp: notSetUp() }, section, side, inPanel() ? { name: scrolled!.name, show: (rows, inner) => { panelRows = rows; return showView(scrolled!, rows, wrapping() ? inner : undefined); } } : undefined, (rows) => { panelRows = rows; }, waitingLines(), svc,
+      sv && { width: beside, rows: (first, height) => nest(`services:${shown!.name}`, [{ id: '', label: 'All services' }, ...sv.defs.map((d) => ({ id: d.name, label: d.name }))], sv.defs.some((d) => d.name === sv.want) ? sv.want! : '', w, height, head.length + (projectStrip ? 2 : 0) + first + 1, (id) => {
+        if (id) wanted.set(shown!.name, id); else wanted.delete(shown!.name);
+        scrolled = null;
+      }) })];
     sideRows = new Map(scrolled && !inPanel() ? [] : side.flatMap((r, i): [number, SideRow][] => (r.fill ? [[barRow + 4 + (agents ? 1 : 0) + i, r]] : [])));
     if (scrolled && !inPanel()) {
+      nested = null;
       const view = showView(scrolled, logRows(), wrapping() ? w : undefined);
       const diff = /^git (diff|show)[ ]?/.test(scrolled.name);
       const body: Row[] = view.lines.map((t) => [{ t, c: !diff ? (levelColor(t) === 'darkgray' ? 'gray' : levelColor(t)) : t.startsWith('@@') ? 'cyan' : t.startsWith('+') ? 'green' : t.startsWith('-') ? 'red' : 'gray' }]);
@@ -956,26 +1033,17 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       frame.splice(barRow + 1, replaced, ...answerRows);
     }
     if (projectStrip) frame.splice(barRow + 1, 0, ...stripRows(projectStrip));
-    serviceTabs = null;
-    const sv = isProject(focus) ? svc(focus!) : undefined;
-    if (sv) {
-      const names = sv.defs.map((d) => d.name);
-      const active = sv.want && names.includes(sv.want) ? sv.want : undefined;
-      const text = tabsLine(names, active, 1000);
-      const at = frame.findIndex((r) => r.length === 3 && r[1]!.c === 'green' && r[1]!.t.trimEnd() === text);
-      // Screen rows count from 1.
-      if (at >= 0) serviceTabs = { row: at + 1, names, active };
-    }
     if (focus === HELP_TAB) {
       const room = bodyRoom(frame);
       const body: Row[] = commandRows(known, readUsage(), helpScope, editor.buffer, room, helpTop, w).map((r) => [{ t: r.text, c: r.color }]);
       frame.splice(barRow + 1, room, ...body.slice(0, room), ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
     }
     plainRows = [];
-    const homeShown = focus ? [] : homeRows(view, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, notSetUp: notSetUp() }, section, waitingLines(), w, local);
+    const homeShown = focus ? [] : homeRows(view, accounts, nextWork, { ...overview, automations: automationKpi(), inbox: inboxItems, inboxError, day, notSetUp: notSetUp() }, section, waitingLines(), w, local);
     rowProjects = new Map(homeShown.flatMap((r, i): [number, string][] => (r.project ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.project]] : [])));
     const tab = scrolled ? null : agentTab();
     paneRows = new Map();
+    talkRows = null;
     cardHits = null;
     gitClicks = new Map();
     hitRows = new Map(homeShown.flatMap((r, i): [number, Hit[]][] => (r.hits?.length ? [[barRow + 2 + (projectStrip ? 2 : 0) + i, r.hits]] : [])));
@@ -1001,46 +1069,50 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       const strip = embedded ? 0 : 2;
       const chips = chipStrip(here.place.parts.map((x) => ({ id: x.id, label: x.title })), here.part.id, w);
       subHits = embedded ? [] : chips.hits;
-      // The Git tab names the repository it shows: the workspace repository, or one project's scope of it.
-      const scopes = focus === GIT_TAB && !embedded && status.projects.length
-        ? chipStrip([{ id: '', label: 'Workspace' }, ...status.projects.map((p) => ({ id: p.name, label: p.name }))], gitScope, w) : null;
-      gitScopeHits = scopes?.hits ?? [];
+      // The Code place names the repository it shows, the workspace's or one project's part of it, and Templates the group.
+      const inner = embedded || strip === 0 ? null
+        : focus === GIT_TAB && status.projects.length ? { key: 'git', items: [{ id: '', label: 'Workspace' }, ...status.projects.map((p) => ({ id: p.name, label: p.name }))], open: gitScope, choose: scopeGit }
+          : focus === WORK_TAB && open === 'schedule template list' ? ((items: NavItem[]) => (items.length ? { key: 'templates', items, open: items.some((i) => i.id === templateGroup) ? templateGroup : items[0]!.id, choose: (id: string) => { templateGroup = id; } } : null))(groupItems()) : null;
+      const left = inner ? navWidth(w) + NAV_EDGE.length : 0, cw = w - left;
       const one = sections.filter((x) => x.command === open);
       // Each tab's overview is its own summary; a sub-tab shows its command's answer.
       const first = (): ReportRow[] => {
-        if (focus === GIT_TAB) return gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows('changes', gitData, w);
+        if (focus === GIT_TAB) return gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows('changes', gitData, cw);
         const lines = sectionOverview(summarised(focus!), answers, w);
         if (focus === SETTINGS_TAB) return [...summary('Set up this workspace: projects, tools, agents and company', 'cyan', [{ label: 'Run setup', command: 'setup', run: true }], w), ...lines];
         return focus === QUALITY_TAB ? [...verdictRows(answers.get(VERDICT), w), ...lines] : lines;
       };
       const view_ = focus === GIT_TAB ? GIT_VIEWS[open] : undefined;
-      const text = (): ReportRow[] => [...(one[0] && !one[0].auto ? summary(one[0].short, 'cyan', [{ label: 'Run', command: one[0].command, run: true }], w) : []), ...reportRows(one, answers, w)];
+      const text = (): ReportRow[] => [...(one[0] && !one[0].auto ? summary(one[0].short, 'cyan', [{ label: 'Run', command: one[0].command, run: true }], cw) : []), ...reportRows(one, answers, cw)];
       // The other answers of this part are a click away, and one of them leads back.
       const others = [...(open === (here.part.section ?? '') ? [] : [here.part.section ?? '']), ...(here.part.also ?? [])].filter((c) => c !== open);
       const shortOf = (c: string): string => (c === (here.part.section ?? '') ? here.part.title : sections.find((x) => x.command === c)?.short ?? c);
-      const links: ReportRow[] = others.length && !(focus === QUALITY_TAB && !open) ? buttons(others.map((c) => ({ label: c === (here.part.section ?? '') ? `‹ ${shortOf(c)}` : shortOf(c), command: `open:${c}`, run: true })), w, 1) : [];
+      const links: ReportRow[] = others.length && !(focus === QUALITY_TAB && !open) ? buttons(others.map((c) => ({ label: c === (here.part.section ?? '') ? `‹ ${shortOf(c)}` : shortOf(c), command: `open:${c}`, run: true })), cw, 1) : [];
       const l = listingOf(focus!, open);
-      const before = strip + (scopes ? 2 : 0) + (l ? links.length : 0);
-      const all: (ReportRow & { segs?: Row; hits?: Hit[] })[] = l ? [...links, ...listingRows(focus!, open, l, w, room - before, barRow + 2 + before)] : [...links, ...((): ReportRow[] => (view_ ? (gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows(view_, gitData && { ...gitData, pulls, issues, updates, updatesFirst }, w))
-        : focus === WORK_TAB && (open === 'schedule list' || open === 'schedule history 20' || open === 'schedule template list') ? automationRows(open, w)
+      const before = strip + (l ? links.length : 0);
+      const all: (ReportRow & { segs?: Row; hits?: Hit[] })[] = l ? [...links, ...listingRows(focus!, open, l, cw, room - before, barRow + 2 + before)] : [...links, ...((): ReportRow[] => (view_ ? (gitData === undefined ? [{ text: 'Reading the repository...', color: 'darkgray' }] : gitSectionRows(view_, gitData && { ...gitData, pulls, issues, updates, updatesFirst }, cw))
+        : focus === WORK_TAB && (open === 'schedule list' || open === 'schedule history 20' || open === 'schedule template list') ? automationRows(open, cw)
           : one.length ? text() : first()))()];
-      // The scope strip takes two rows the view gives back.
-      const roomRows = room - strip - (scopes ? 2 : 0);
+      const roomRows = room - strip;
       viewMost = Math.max(0, all.length - roomRows);
       viewTop = Math.min(viewTop, viewMost);
       const shownRows = all.slice(viewTop, viewTop + roomRows);
       showWhere(chips, all.length, roomRows, w);
       shownRows.forEach((r, i) => {
-        if (r.hits?.length) hitRows.set(barRow + 2 + strip + (scopes ? 2 : 0) + i, r.hits);
+        if (r.hits?.length) hitRows.set(barRow + 2 + strip + i, r.hits);
         // A row of a table fills the input with its command; a section's heading opens or runs the section.
-        if (r.command) (focus === GIT_TAB && (view_ || !one.length) ? gitClicks : viewRows).set(barRow + 2 + strip + (scopes ? 2 : 0) + i, r.command);
+        if (r.command) (focus === GIT_TAB && (view_ || !one.length) ? gitClicks : viewRows).set(barRow + 2 + strip + i, r.command);
       });
-      const body: Row[] = [...(embedded ? [] : stripRows(chips)), ...(scopes ? stripRows(scopes) : []), ...shownRows.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }])];
+      const nav = inner ? nest(inner.key, inner.items, inner.open, w, roomRows, barRow + 2 + strip, inner.choose) : [];
+      // What the rows hold starts after the list, so what can be clicked in them does too.
+      if (left) for (let y = barRow + 2 + strip; y < barRow + 2 + strip + roomRows; y++) { const hits = hitRows.get(y); if (hits) hitRows.set(y, hits.map((h) => ({ ...h, from: h.from + left, to: h.to + left }))); }
+      const rows: Row[] = shownRows.map((r): Row => r.segs ?? [{ t: r.text, c: r.color }]);
+      const body: Row[] = [...(embedded ? [] : stripRows(chips)), ...(nav.length ? nav.map((n, i): Row => [...n, ...(rows[i] ?? [])]) : rows)];
       frame.splice(barRow + 1, room, ...body, ...Array.from({ length: Math.max(0, room - body.length) }, (): Row => []));
       notice(frame);
     }
     if (focus === 'agents' && usageView && !scrolled) {
-      const strip = accountStrip(accounts, OVERVIEW, w, false, order.agents);
+      const strip = accountStrip(accounts, OVERVIEW, w, undefined, order.agents);
       accountHits = strip.hits;
       const room = bodyRoom(frame);
       const reports = AGENT_REPORTS.flatMap((c): Row[] => [[], [{ t: REPORT_TITLE[c] ?? c, c: 'cyan' }], ...(answers.get(c)?.lines ?? ['reading…']).filter((l) => l.trim()).map((l): Row => [{ t: `  ${l}`, c: 'gray' }])]);
@@ -1050,7 +1122,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     }
     contextClicks = new Map();
     if (focus === 'agents' && contextView && !scrolled) {
-      const strip = accountStrip(accounts, CONTEXT, w, false, order.agents);
+      const strip = accountStrip(accounts, CONTEXT, w, undefined, order.agents);
       accountHits = strip.hits;
       const room = bodyRoom(frame);
       const answering = status.entries.filter((e) => e.state === 'running').map((e) => e.name);
@@ -1071,7 +1143,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     }
     historyClicks = new Map();
     if (focus === 'agents' && historyView && !scrolled) {
-      const strip = accountStrip(accounts, HISTORY, w, false, order.agents);
+      const strip = accountStrip(accounts, HISTORY, w, undefined, order.agents);
       accountHits = strip.hits;
       const room = bodyRoom(frame);
       const rows = room - 3;
@@ -1092,7 +1164,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       notice(frame);
     }
     if (tab) {
-      const height = frame.length - barRow - 7;
+      const height = frame.length - barRow - 7 - inputExtra();
       const running = status.entries.filter((e) => e.state === 'running').map((e) => e.name);
       paneCols = pane.layoutFor(w);
       const strip = accountStrip(accounts, tab.account, w, !paneCols.nav, order.agents);
@@ -1105,7 +1177,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       lines.forEach((l, i) => paneRows.set(barRow + 4 + i, l));
       const wide = paneCols.talk;
       const said = (l: typeof lines[number]): Row => (l.spans
-        ? [...l.spans.map((s) => ({ t: s.t, c: s.c, ...(s.bold && paint(s.t, s.c) !== s.t ? { ansi: `\u001b[1m${paint(s.t, s.c)}` } : {}) })), { t: ' '.repeat(Math.max(0, wide - l.left.length)), c: 'gray' as const }]
+        ? [...l.spans.map((s) => ({ t: s.t, c: s.c, ...styled(s) })), { t: ' '.repeat(Math.max(0, wide - displayWidth(l.left))), c: 'gray' as const }]
         : [{ t: l.left.padEnd(wide), c: 'gray' as const }]);
       const cell = (x: typeof lines[number]['nav'], width: number): Row => {
         const text = (x?.t ?? '').padEnd(width);
@@ -1117,7 +1189,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         ...(paneCols.nav ? cell(l.nav, paneCols.nav) : []), ...(paneCols.nav && wide ? bar : []), ...(wide ? talk : []), ...(paneCols.info && wide ? bar : []), ...(paneCols.info ? cell(l.info, paneCols.info) : []),
       ];
       const body: Row[] = [...stripRows(strip), ...lines.map((l) => across(l, said(l)))];
-      const over = (rows: Row[]) => rows.slice(-lines.length).forEach((r, i, all) => { const at = lines.length - all.length + i; body[at + 2] = across(lines[at]!, r); });
+      talkRows = pane.talk ? { first: barRow + 4 + pane.talk.head, count: pane.talk.seen } : null;
+      const over = (rows: Row[]) => {
+        // What is drawn over the foot of the conversation is not part of what was said.
+        if (talkRows) talkRows.count = Math.max(0, Math.min(talkRows.count, lines.length - Math.min(rows.length, lines.length) - pane.talk!.head));
+        rows.slice(-lines.length).forEach((r, i, all) => { const at = lines.length - all.length + i; body[at + 2] = across(lines[at]!, r); });
+      };
       if (card) {
         over(card.rows.map((r): Row => [{ t: r.text.padEnd(wide), c: r.color }]));
         const left = paneCols.nav ? paneCols.nav + 3 : 0;
@@ -1132,8 +1209,9 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       // What a question offers is read over the foot of the conversation, as the commands are.
       if (pendingAsk && message.length) over(message.map((m): Row => [{ t: m.slice(0, wide).padEnd(wide), c: 'yellow' }]));
       const current = pane.current(tab.account, tab.provider);
-      const box = inputBox(editor.buffer, w, tab.account, { ...current, activeModel: pane.modelName(tab.account, current) }, running.includes(`agent:${current.id}`), pendingAsk?.q ?? message.at(-1), pane.detailsShown, Boolean(pendingAsk), Boolean(card));
+      const box = inputBox(editor.buffer, w, tab.account, { ...current, activeModel: pane.modelName(tab.account, current) }, running.includes(`agent:${current.id}`), pendingAsk?.q ?? message.at(-1), pane.detailsShown, Boolean(pendingAsk), Boolean(card), editor.cursor);
       inputColumn = box.column;
+      inputRow = box.row;
       frame.splice(barRow + 1, frame.length, ...body, ...box.rows.map((r): Row => [{ t: r.text, c: r.color }]));
     }
     if (embedded && !focus && section === 'overview' && !scrolled) {
@@ -1172,30 +1250,31 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     }
     const menu = menuCols ? placeRows(hereNow()?.place.id ?? null, badges(), Math.max(0, frame.length - head.length)) : [];
     menuHits = new Map(menu.flatMap((x, i): [number, PlaceId][] => (x.id ? [[head.length + 1 + i, x.id]] : [])));
-    const drawn = (row: Row): string => row.map((x) => x.ansi ?? paint(x.t, x.c)).join('');
+    const marking = anchor && end_ ? areaNow() : null;
+    const drawn = (row: Row): string => flat(row.map((x) => x.ansi ?? paint(x.t, x.c)).join(''));
     const rows = frame.map((row, index) => {
       // The header runs over the menu and is not text to select.
       if (index < head.length) { plainRows.push(''); return drawn(row) + ' '.repeat(Math.max(0, full - row.reduce((n, x) => n + x.t.length, 0))); }
       const beside = menu.length ? drawn(menu[index - head.length]!.segs) : '';
       let text = '';
       let used = 0;
-      const plain = row.map((x) => x.t).join('').slice(0, w).padEnd(w);
-      plainRows.push(plain);
-      const marked = anchor && end_ ? span(index + 1, anchor, end_, plain.length) : null;
-      if (marked) return `${beside}${plain.slice(0, marked[0])}\u001b[7m${plain.slice(marked[0], marked[1])}\u001b[0m${plain.slice(marked[1])}`;
+      const plain = columns(flat(row.map((x) => x.t).join('')), 0, w);
+      plainRows.push(plain + ' '.repeat(Math.max(0, w - displayWidth(plain))));
       for (const seg of row) {
-        const t = seg.t.slice(0, Math.max(0, w - used));
+        const whole = flat(seg.t), t = displayWidth(whole) <= w - used ? whole : cell(whole, Math.max(0, w - used));
         // Cells with colours of their own are used whole; cut short, they fall back to the plain colour.
-        text += seg.ansi && t.length === seg.t.length ? seg.ansi : paint(t, seg.c);
-        used += t.length;
+        text += seg.ansi && t === whole ? flat(seg.ansi) : paint(t, seg.c);
+        used += displayWidth(t);
       }
-      return beside + text + ' '.repeat(Math.max(0, w - used));
+      const whole = text + ' '.repeat(Math.max(0, w - used));
+      const inside = marking && index + 1 >= marking.y && index + 1 < marking.y + marking.rows ? span(marking.top + index + 2 - marking.y, anchor!, end_!, marking.cols) : null;
+      return beside + (inside ? reversed(whole, marking!.x - 1 + inside[0], marking!.x - 1 + inside[1]) : whole);
     });
     const changed = frameDiff(painted, rows);
     painted = rows;
     // The cursor sits inside the input box, above its closing edge and the line under it.
-    if (!tab) inputColumn = inputFrame(editor.buffer, w, inputFor()).column;
-    const cursor = shellCursor ? shellCursor : `\u001b[${h - 2};${menuCols + inputColumn}H`;
+    if (!tab) { const box = inputFrame(editor.buffer, w, inputFor(), editor.cursor); inputColumn = box.column; inputRow = box.row; }
+    const cursor = shellCursor ? shellCursor : `\u001b[${h - 2 - inputExtra() + inputRow};${menuCols + inputColumn}H`;
     // Nothing new is not written at all, so a selection the person is making is left alone.
     // Cursor hidden while rows are rewritten, so it does not jump around.
     if (changed || cursor !== placed) stdout.write(`\u001b[?2026h\u001b[?25l${changed}${cursor}\u001b[?25h\u001b[?2026l`);
@@ -1214,6 +1293,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     gone = true;
     for (const shell of consoles.values()) shell.close();
     clearInterval(timer);
+    clearInterval(pulling);
     clearInterval(painter);
     clearInterval(prober);
     stdout.off('resize', onResize);
@@ -1221,9 +1301,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     stdin.off('keypress', keys.take);
     keys.flush();
     // Before raw input ends, as in suspend.
-    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?7h\u001b[?1049l');
+    stdout.write(themeOff(theme) + MOUSE_OFF + '\u001b[?2004l\u001b[?7h\u001b[?1049l');
     if (stdin.isTTY) stdin.setRawMode(false);
     process.off('exit', restore);
+    process.off('SIGINT', interrupted);
+    for (const s of ENDING) process.off(s, ended);
+    void tellGuard({ screen: false });
     process.off('uncaughtExceptionMonitor', crashed);
     done(r);
   };
@@ -1245,6 +1328,15 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   };
   // A scroll or click whose escape arrived apart from the rest is put back together here, not typed into the input.
   const keys = inputGuard(onKey);
+  // In raw input Ctrl+C is a key, so an interrupt comes from another program of this window. It may have changed how the
+  // window reads keys too, so that is set again.
+  const interrupted = () => {
+    if (gone || suspended) return;
+    if (stdin.isTTY) { stdin.setRawMode(false); stdin.setRawMode(true); }
+    startMouse();
+    painted = null; dirty = true;
+  };
+  const ended = (s: NodeJS.Signals) => { if (!gone) leave('quit'); setTimeout(() => process.exit(s === 'SIGTERM' ? 143 : 129), 1500).unref(); };
   const crashed = (err: Error) => { appendFileSync(join(dataHome(), 'crash.log'), `${new Date().toISOString()} ${err.stack ?? String(err)}\n`); };
 
   /** Runs `account add` and `account login`, and shows the account's tab where the sign-in runs. */
@@ -1316,6 +1408,19 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     message = [said];
   };
 
+  /** Clocks in, or out when a session is open: the button in the top row and F9. */
+  const clock = (): void => {
+    if (!day) { message = ['clocking in is for people of a company: onecrew host connect https://<address> connects this computer to yours']; dirty = true; return; }
+    if ('problem' in day) { message = [day.problem]; readDay(); dirty = true; return; }
+    if (clocking) return;
+    clocking = true;
+    const say = (text: string) => { message = [...message, ...insideText(text).replace(/\u001b\[[\d;]*m/g, '').split('\n')].slice(-9); dirty = true; };
+    message = [];
+    void io.run(day.day.since ? 'clockout' : 'clockin', say, async () => '').catch((err: Error) => say(err.message)).finally(() => { clocking = false; readDay(); });
+  };
+  let clocking = false;
+  const chooseNested = (id: string, choose: (id: string) => void) => { viewTop = 0; choose(id); painted = null; dirty = true; };
+
   /** What was typed in the message box, on its way to the agent. */
   const tellAgent = (request: string, to: { account: string; provider: PaneProvider }) => {
     asked.delete(where());
@@ -1327,6 +1432,29 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       .then((answer) => { if (answer) message = [answer]; })
       .catch((err: Error) => { message = [err.message]; })
       .finally(() => { busy = false; dirty = true; void refresh(); });
+  };
+
+  let pasting = false;
+  /** The keys that move in the typed text or change it. False when the key means something else. */
+  const editKey = (str: string | undefined, key?: { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean }): boolean => {
+    const inChat = !scrolled && !pendingAsk && agentTab() !== null;
+    if (key?.ctrl && key.name === 'y') { editor.yank(); return true; }
+    if (key?.meta && (key.name === 'return' || key.name === 'enter') && inChat) { editor.type('\n'); return true; }
+    // A backslash at the end of a line continues it, where the terminal keeps Alt+Enter for itself.
+    if (key?.name === 'return' && inChat && editor.buffer.endsWith('\\') && editor.cursor === editor.buffer.length) { editor.backspace(); editor.type('\n'); return true; }
+    if (!editor.buffer) return false;
+    if (key?.meta && key.name === 'backspace') { editor.dropWord(); return true; }
+    if (key?.meta || key?.shift) return false;
+    if (key?.ctrl) {
+      const does: Record<string, () => void> = { a: () => editor.home(), e: () => editor.end(), u: () => editor.dropLine(), w: () => editor.dropWord(), left: () => editor.wordLeft(), right: () => editor.wordRight() };
+      const run = key.name && Object.hasOwn(does, key.name) ? does[key.name] : undefined;
+      run?.();
+      return run !== undefined;
+    }
+    const does: Record<string, () => void> = { left: () => editor.left(), right: () => editor.right(), home: () => editor.home(), end: () => editor.end(), delete: () => editor.del() };
+    const run = key?.name && str === undefined && Object.hasOwn(does, key.name) ? does[key.name] : undefined;
+    run?.();
+    return run !== undefined;
   };
 
   /** Answers the question on the card, by key or click; `d` opens or folds its details. */
@@ -1367,9 +1495,9 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (seen !== 'no') {
       const pressed = seen && seen !== 'more' && seen.button === 0 && !seen.release;
       if (pressed && finder) { const at = seen.x > menuCols ? finderHits.get(seen.y) : undefined; choose(at === undefined ? undefined : findItems(finder.items, finder.typed)[at]); return; }
-      if (pressed && seen.x <= menuCols && menuHits.has(seen.y)) { anchor = null; end_ = null; goPlace(menuHits.get(seen.y)!); return; }
+      if (pressed && seen.x <= menuCols && menuHits.has(seen.y)) { unselect(); goPlace(menuHits.get(seen.y)!); return; }
       const placeHit = pressed && seen.y === HEADER_ROWS ? placeHits.find((x) => seen.x >= x.from && seen.x <= x.to) : undefined;
-      if (placeHit) { anchor = null; end_ = null; goPlace(placeHit.id); return; }
+      if (placeHit) { unselect(); goPlace(placeHit.id); return; }
       if (pressed && searchLink && seen.y === searchLink.y && seen.x >= searchLink.from && seen.x <= searchLink.to) { openFinder(); return; }
       // The page counts its columns from its own edge; the header runs over the menu.
       const click = seen && seen !== 'more' && seen.y > barRow + 1 ? { ...seen, x: Math.max(1, seen.x - menuCols) } : seen;
@@ -1377,7 +1505,9 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         if (finder) { finder.at = Math.max(0, finder.at + (click.button === 64 ? -1 : 1)); dirty = true; return; }
         const over = agentTab() && !scrolled ? paneAt(click.x) : 'talk';
         if (over !== 'talk') { pane.scrollPane(over, click.button === 64 ? -3 : 3); dirty = true; return; }
-        if (listed && !scrolled) { if (click.x > pageCols * 0.45 && pageCols >= BESIDE_FROM) { listed.c.back = Math.max(0, listed.c.back + (click.button === 64 ? -3 : 3)); dirty = true; } else moveListed(click.button === 64 ? -1 : 1); return; }
+        if (nested && click.x <= nested.width) { navAt.top = Math.max(0, navAt.top + (click.button === 64 ? -3 : 3)); dirty = true; return; }
+        const page = nested ? { from: nested.width + NAV_EDGE.length, cols: pageCols - nested.width - NAV_EDGE.length } : { from: 0, cols: pageCols };
+        if (listed && !scrolled) { if (click.x - page.from > page.cols * 0.45 && page.cols >= BESIDE_FROM) { listed.c.back = Math.max(0, listed.c.back + (click.button === 64 ? -3 : 3)); dirty = true; } else moveListed(click.button === 64 ? -1 : 1); return; }
         wheel(click.button === 64 ? -3 : 3);
         return;
       }
@@ -1394,6 +1524,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         if (click.button === 0 && !click.release) switchTheme();
         return;
       }
+      if (clockLink && click.y === clockLink.y && click.x >= clockLink.from && click.x <= clockLink.to) {
+        if (click.button === 0 && !click.release) clock();
+        return;
+      }
       const onUpdate = updateLink && click.y === updateLink.y && click.x >= updateLink.from && click.x <= updateLink.to;
       if (onUpdate || (webLink && click.y === webLink.y && click.x >= webLink.from && click.x <= webLink.to)) {
         if (click.button === 0 && !click.release) {
@@ -1403,7 +1537,8 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         }
         return;
       }
-      const subHit = !scrolled && (click.y === barRow + 2 || click.y === barRow + 3) ? subHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
+      // The tabs drawn are the tabs that work: a project's stay in view while its output is scrolled back.
+      const subHit = (click.y === barRow + 2 || click.y === barRow + 3) ? subHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
       if (subHit && click.button === 0 && !click.release) {
         const part = sectionsOf(focus) ? hereNow()?.place.parts.find((x) => x.id === subHit.id) : undefined;
         if (part) { openPart(part); return; }
@@ -1411,20 +1546,13 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         show(subHit.id || PROJECTS_TAB);
         return;
       }
-      // The Git tab's scope strip sits under the section chips: Workspace or one project.
-      const scopeHit = !scrolled && focus === GIT_TAB && click.y === barRow + 4 ? gitScopeHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
-      if (scopeHit && click.button === 0 && !click.release) {
-        scopeGit(scopeHit.id);
+      // The list down the left of the open tab: a click opens an item, and a service can be dragged to another place.
+      if (nested && click.x <= nested.width && click.y >= barRow + 4) {
+        const { key, rows, width, choose } = nested, id = rows.get(click.y);
+        if (id === undefined || click.button !== 0 || click.release) return;
+        grab(key, id, (x, y) => (x <= width ? rows.get(y) : undefined));
+        chooseNested(id, choose);
         return;
-      }
-      if (serviceTabs && click.y === serviceTabs.row && isProject(focus) && click.button === 0 && !click.release) {
-        const hit = tabAt(serviceTabs.names, serviceTabs.active, click.x - 3);
-        if (hit !== undefined) {
-          grab(`services:${focus}`, hit, (x, y) => (serviceTabs && y === serviceTabs.row ? tabAt(serviceTabs.names, serviceTabs.active, x - 3) : undefined));
-          if (hit) wanted.set(focus!, hit); else wanted.delete(focus!);
-          scrolled = null; painted = null; dirty = true;
-          return;
-        }
       }
       const chip = focus === 'agents' && (click.y === barRow + 2 || click.y === barRow + 3) ? accountHits.find((x) => click.x >= x.from && click.x <= x.to) : undefined;
       if (chip?.id === '+add' && click.button === 0 && !click.release) { offerAccount(); return; }
@@ -1447,7 +1575,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         const here = agentTab()!;
         const { action } = picked;
         const chosen = picked.session ? pane.store.list().find((x) => x.id === picked.session) : undefined;
-        if (action === 'new') { pane.fresh(here.account, here.provider); pane.closePeek(); } else if (action === 'close-info') pane.toggle('info');
+        const drop = picked.drop && click.x >= paneCols.nav - 1;
+        if (drop) pane.askDelete(picked.drop!);
+        else if (action === 'delete' && side === 'nav') void pane.deleteAsked(client).then((t) => { message = [t]; painted = null; dirty = true; }).catch((err: Error) => { message = [err.message]; dirty = true; });
+        else if (action === 'new') { pane.askNew(here.account, here.provider); pane.closePeek(); }
+        else if (action?.startsWith('new:')) { const to = pane.newWith(action.slice(4)); if (to && to.id !== here.account) showAccount(to.id); pane.closePeek(); }
+        else if (action?.startsWith('move:')) { const r = pane.moveTo(pane.current(here.account, here.provider), action.slice(5)); message = [r.said]; if (r.to) showAccount(r.to.id); } else if (action === 'close-info') pane.toggle('info');
         else if (action === 'keep') message = [pane.keepSession()];
         else if (action === 'delete') void pane.remove(pane.current(here.account, here.provider).id, here.account, client).then((t) => { message = [t]; painted = null; dirty = true; }).catch((err: Error) => { message = [err.message]; dirty = true; });
         else if (action === 'fold-outside') pane.fold('outside');
@@ -1514,7 +1647,17 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       else typingInto.write(data);
       return;
     }
+    if (key?.name === 'paste-start') { pasting = true; return; }
+    if (key?.name === 'paste-end') { pasting = false; dirty = true; return; }
+    if (pasting) {
+      const enter = key?.name === 'return' || key?.name === 'enter';
+      // Only an agent takes several lines; a command is one.
+      editor.type(enter ? (agentTab() && !scrolled ? '\n' : ' ') : key?.name === 'tab' ? '  ' : str && str >= ' ' ? str : '');
+      dirty = true;
+      return;
+    }
     if (key?.ctrl && key.name === 'k' && !pendingAsk) { openFinder(); return; }
+    if (editKey(str, key)) { helpTop = 0; menuAt = 0; dirty = true; return; }
     if (str === '?' && !editor.buffer && !pendingAsk && !agentTab()) { editor.buffer = 'help keys'; onKey('\r', { name: 'return' }); return; }
     // On a screen that lists things the arrows choose, Enter does the first action and Alt with a letter does the others.
     if (listed && !pendingAsk && !scrolled && !key?.ctrl && (!editor.buffer || editor.buffer.startsWith('/'))) {
@@ -1545,6 +1688,22 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     const here = scrolled ? null : agentTab();
     if (here && cardHits && !editor.buffer && !pendingAsk && !key?.ctrl && !key?.meta && pane.cardTakes(here.account, here.provider, str?.toLowerCase())) { answerCard(str!.toLowerCase() as CardKey); return; }
     if (here && key?.name === 'escape' && !editor.buffer && !pendingAsk && pane.closePeek()) { painted = null; dirty = true; return; }
+    // Esc stops the agent, and what waited to be sent comes back into the box; with a text typed it clears that first.
+    if (here && key?.name === 'escape' && !pendingAsk && !/^[/@]/.test(editor.buffer)) {
+      const open = pane.current(here.account, here.provider);
+      if (editor.buffer) { editor.clear(); message = ['cleared; Ctrl+Y brings it back']; dirty = true; return; }
+      if (pane.busy(open.id, status?.entries.filter((e) => e.state === 'running').map((e) => e.name) ?? [])) {
+        void pane.handle('stop', here.account, here.provider, client, openVendorWindow).then((said) => { const back = pane.takeUnsent(); if (back && !editor.buffer) editor.buffer = back; message = said ? [said] : []; dirty = true; return refresh(); }).catch((err: Error) => { message = [err.message]; dirty = true; });
+        return;
+      }
+    }
+    if (here && key?.name === 'tab' && key.shift && !pendingAsk) {
+      const open = pane.current(here.account, here.provider);
+      pane.choose(open);
+      void pane.handle(`edits ${open.edits ? 'off' : 'on'}`, here.account, here.provider, client, openVendorWindow).then((said) => { message = said ? [said] : []; dirty = true; });
+      return;
+    }
+    if (here && key?.meta && key.name === 'n' && !pendingAsk) { if (!pane.sessionsOpen) pane.fresh(here.account, here.provider); else pane.askNew(here.account, here.provider); painted = null; dirty = true; return; }
     if (here && (key?.name === 'pageup' || key?.name === 'pagedown' || key?.name === 'end')) {
       paneBack = key.name === 'end' ? 0 : Math.max(0, Math.min(pane.mostBack, paneBack + (key.name === 'pageup' ? logRows() : -logRows())));
       painted = null;
@@ -1562,6 +1721,12 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (here && key?.meta && key.name === 'i') { pane.toggle('info'); painted = null; dirty = true; return; }
     if (here && key?.meta && key.name === 't') { pane.toggleSteps(); painted = null; dirty = true; return; }
     if (here && key?.meta && (key.name === 'up' || key.name === 'down')) { const to = pane.step(here.account, here.provider, key.name === 'up' ? -1 : 1); if (to.account !== here.account) showAccount(to.account); paneBack = 0; painted = null; dirty = true; return; }
+    // Alt+Up and Alt+Down step through the list down the left, as they do through the sessions of an account.
+    if (nested && !pendingAsk && key?.meta && (key.name === 'up' || key.name === 'down')) {
+      const { items, open, choose } = nested, at = items.findIndex((i) => i.id === open);
+      chooseNested(items[(at + (key.name === 'up' ? items.length - 1 : 1)) % items.length]!.id, choose);
+      return;
+    }
     if (focus === 'agents' && key?.meta && (key.name === 'left' || key.name === 'right')) { switchAccount(key.name === 'right' ? 1 : -1); return; }
     // Alt+Left and Alt+Right step through the parts of a place, as a click on them would.
     if (sectionsOf(focus) && !scrolled && key?.meta && (key.name === 'left' || key.name === 'right')) {
@@ -1581,7 +1746,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
     if (next !== null) { goPlace(next); return; }
     const paged = key?.name === 'pageup' ? -logRows() : key?.name === 'pagedown' ? logRows() : key?.name === 'home' ? 'oldest' as const : key?.name === 'end' || (key?.name === 'escape' && scrolled) ? 'follow' as const : null;
     if (paged !== null) { scroll(paged).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
-    if (key?.name === 'escape' && anchor) { anchor = null; end_ = null; painted = null; dirty = true; return; }
+    if (key?.name === 'escape' && anchor) { unselect(); painted = null; dirty = true; return; }
     // Ctrl+L draws the whole screen again, as terminals expect; the web asks for it when a page reconnects.
     if (key?.ctrl && key.name === 'l') { onResize(); return; }
     // Escape closes the nearest thing first: an open command or file list in an agent tab, before the tab itself.
@@ -1602,6 +1767,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
       return;
     }
     if (key?.ctrl && key.name === 'l') { clearView(); return; }
+    if (key?.name === 'f9') { clock(); return; }
     if (key?.name === 'f3') { find(sought, key.shift ? 1 : -1).catch((err: Error) => { message = [err.message]; dirty = true; }); return; }
     if (key?.name === 'return' || key?.name === 'enter') {
       const typed = pendingAsk ? editor.buffer : editor.submit();
@@ -1731,7 +1897,7 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         if (where() === origin) present(mine);
         dirty = true;
       };
-      const finish = () => { if (mine.state === 'running') mine.state = 'finished'; busy = false; if (where() === origin) present(mine); void refresh(); };
+      const finish = () => { if (/^(clockin|clockout|timesheet|hr)\b/.test(mine.line)) readDay(); if (mine.state === 'running') mine.state = 'finished'; busy = false; if (where() === origin) present(mine); void refresh(); };
       const ask = (q: string) => new Promise<string>((resolve) => { pendingAsk = { q, resolve }; dirty = true; });
       if (focus === 'agents' && contextView && /^(note|continue)\s/.test(line.trim())) {
         const a = openAccount();
@@ -1761,6 +1927,10 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
         const asking = (q: string) => { keep(); return ask(q); };
         (forPane ? pane.handle(line, inAgent.account, inAgent.provider, client, openVendorWindow) : Promise.resolve(null)).then(async (answer) => {
           if (answer === null) { const r = await io.run(line, here, asking); if (r === 'quit') leave('quit'); return; }
+          const moved = pane.takeMoved();
+          if (moved) showAccount(moved.id);
+          const reply = pane.takeCopy();
+          if (reply) { await copySelection(reply, (sequence) => stdout.write(sequence)); painted = null; message = [`copied the last reply: ${reply.split('\n').length} line(s)`]; return; }
           if (where() === origin) { show('agents'); message = []; }
           // A setting answered on the spot is written into the conversation, so it is seen to have happened.
           if (answer && /^\/(model|thinking|effort|status|permissions)\b/.test(line.trim())) { pane.record(inAgent.account, inAgent.provider, line.trim(), answer.split('\n')); paneBack = 0; }
@@ -1822,13 +1992,16 @@ export async function runDash(client: Client, io: DashIO): Promise<'quit' | 'lea
   stdin.resume();
   stdin.on('keypress', keys.take);
   process.once('exit', restore);
+  process.on('SIGINT', interrupted);
+  for (const s of ENDING) process.on(s, ended);
+  void tellGuard({ screen: true });
   process.on('uncaughtExceptionMonitor', crashed);
   void lookForAgents().catch(() => undefined);
   try {
     await refresh(false);
     io.ready?.();
     stdout.write('\u001b]0;OneCrew OS\u0007');
-    stdout.write('\u001b[?1049h\u001b[?7l' + themeOn(theme) + '\u001b[2J');
+    stdout.write('\u001b[?1049h\u001b[?7l\u001b[?2004h' + themeOn(theme) + '\u001b[2J');
     startMouse();
     draw();
     void refresh();
@@ -1874,9 +2047,17 @@ export function answerHeading(said: string | undefined, status: string, width: n
   return displayWidth(short) <= width ? short : cell(short, width).trimEnd();
 }
 
+/** Text of one row: a line break, tab or bell in it would move everything drawn after it. */
+/** A bold, slanted or struck out part of a row, where the terminal shows colors at all. */
+const styled = (s: Span): { ansi?: string } => {
+  const codes = [s.bold ? 1 : 0, s.italic ? 3 : 0, s.strike ? 9 : 0].filter(Boolean);
+  return codes.length && coloring() ? { ansi: `\u001b[${codes.join(';')}m${paint(s.t, s.c)}` } : {};
+};
+const flat = (t: string): string => t.replace(/[\u0000-\u001a\u001c-\u001f\u007f]/g, ' ');
+
 function buildFrame(
   s: StatusView, w: number, h: number, buffer: string, message: string[], input: InputBox,
-  tasks: Map<string, string[]>, links: Map<string, { key: string; links: string[] }>, agents?: string, open: string | null = null, accounts: { id: string; provider: string }[] = [], nextWork: { id: string; title: string } | null = null, overview: Overview = {}, section: HomeView = 'overview', side: SideRow[] = [], back?: Back, drawn?: (rows: number) => void, waiting: string[] = [], svcOf?: SvcOf,
+  tasks: Map<string, string[]>, links: Map<string, { key: string; links: string[] }>, agents?: string, open: string | null = null, accounts: { id: string; provider: string }[] = [], nextWork: { id: string; title: string } | null = null, overview: Overview = {}, section: HomeView = 'overview', side: SideRow[] = [], back?: Back, drawn?: (rows: number) => void, waiting: string[] = [], svcOf?: SvcOf, nav?: { width: number; rows: (first: number, height: number) => Row[] },
 ): Row[] {
   const frame: Row[] = [];
   if (agents) frame.push([{ t: agents, c: 'gray' }]);
@@ -1897,7 +2078,7 @@ function buildFrame(
   const idle: ProjectView[] = [];
   const jobs = s.entries.filter((e) => e.kind === 'job' && !agentTasks.includes(e) && !shells.includes(e));
   const space = h - frame.length - footer.length - (idle.length || jobs.length ? 1 : 0);
-  const wide = side.length ? w - PROJECT_SIDE - 3 : w;
+  const wide = (side.length ? w - PROJECT_SIDE - 3 : w) - (nav?.width ?? 0);
   const cols = wide >= 110 && started.length >= 2 ? 2 : 1;
   const rows = Math.max(1, Math.ceil(started.length / cols));
   const ph = Math.floor(space / rows);
@@ -1921,6 +2102,8 @@ function buildFrame(
       const used = row.reduce((n, x) => n + x.t.length, 0);
       row.push({ t: `${' '.repeat(Math.max(0, wide - used))} │ `, c: 'darkgray' }, { t: s.text, c: s.color });
     });
+    // The list of what is inside the project goes down the left of everything else.
+    if (nav) nav.rows(first, frame.length - first).forEach((cells, i) => { frame[first + i] = [...cells, ...frame[first + i]!]; });
   }
   const notes = [
     ...idle.map((p) => `${p.name}: start ${p.name}`),
@@ -1949,10 +2132,10 @@ function panel(s: StatusView, p: ProjectView, w: number, h: number, tasks: Map<s
   if (runningNow) for (const l of (links.get(p.name)?.links ?? []).slice(0, 2)) fixed.push(line(l, inner, 'cyan'));
   const agent = p.name.startsWith('agent:');
   const manage = p.name.endsWith(':sh') ? (runningNow ? `Ctrl+C stops it | logs ${p.name}` : `logs ${p.name}`) : agent ? `stop ${p.name} | logs ${p.name} | send ${p.name} <number> (answers its question)` : runningNow ? `stop | restart | rebuild | logs${p.reload ? ' | reload' : ''}` : 'start | rebuild | logs';
-  // A project with declared services shows a tab per service and a bar that every tab keeps.
+  // A project with declared services lists them at its left, and has a bar that stays whichever is open.
   const sv = runningNowOrNot(p.name) ? svcOf?.(p.name) : undefined;
   const sp: ServicePanel | undefined = sv ? servicePanel(sv.defs, runningNow, sv.probe, e.tail, sv.want, inner, e.state === 'exited' && e.exitCode ? `exit ${e.exitCode}` : undefined) : undefined;
-  if (sp) fixed.push(line(sp.tabs, inner, 'green'), ...sp.bar.map((b) => line(b, inner, b.startsWith('!') ? 'yellow' : 'gray')));
+  if (sp) fixed.push(...sp.bar.map((b) => line(b, inner, b.startsWith('!') ? 'yellow' : 'gray')));
   const tail: Row[] = [line(manage, inner, 'gray')];
   const t = tasks.get(p.name) ?? [];
   if (t.length) tail.push(line(`tasks: ${t.join(' ')}   (task ${p.name} <name>)`, inner, 'darkgray'));

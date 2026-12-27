@@ -25,5 +25,5 @@ test('allowing a refused tool asks the refused request again, and only then', as
 
 test('a Gemini test run is followed to its result', () => {
   assert.equal(readLine('gemini', '{"type":"tool_use","tool_id":"a","tool_name":"shell","parameters":{"command":"npm test"}}').at(-1)?.kind, 'step-id');
-  assert.deepEqual(readLine('gemini', '{"type":"tool_result","tool_id":"a","status":"error"}'), [{ kind: 'step-end', id: 'a', ok: false }]);
+  assert.deepEqual(readLine('gemini', '{"type":"tool_result","tool_id":"a","status":"error"}'), [{ kind: 'step-end', id: 'a', ok: false }, { kind: 'tool-end', id: 'a', ok: false }]);
 });

@@ -11,12 +11,15 @@ import type { GitHubApi } from '../roles/github.ts';
 import { fetchSnapshot } from './github-org.ts';
 import { hire } from './hiring.ts';
 import { ghOnboardSeam, onboard, onboardingOf, parseRepoGrant, type OnboardSeam } from './onboard.ts';
-import { actingEmployee, employees, importSnapshot, PROFILES, type Permission, type Profile } from './people.ts';
+import { suggestDepartment } from './department-list.ts';
+import { departmentName } from './departments.ts';
+import { tree } from './scopes.ts';
+import { actingEmployee, employees, importSnapshot, noAddress, PROFILES, setDriveAddress, type Permission, type Profile } from './people.ts';
 import { companyRecord } from './home.ts';
 
-export interface Details { department: string; position: string; authority: Profile }
+export interface Details { /** For a sync: the one for whoever no team decides, when `byTeam` is set. */ department: string; byTeam?: boolean; position: string; authority: Profile }
 export interface Invite extends Details { email: string; teams: string[]; repos: { repo: string; permission: Permission }[]; at: string }
-export interface SyncResult { teams: number; members: number; added: string[]; onboarded: string[]; waiting: string[]; skipped: { who: string; why: string }[] }
+export interface SyncResult { teams: number; members: number; added: string[]; /** Who was added, and in which department. */ placed: string[]; onboarded: string[]; waiting: string[]; skipped: { who: string; why: string }[] }
 
 const invitesFile = (root: string): string => companyRecord(root, 'invites.json');
 export const invitesOf = (root: string): Invite[] => readRecord<{ invites: Invite[] }>(invitesFile(root), { invites: [] }).invites;
@@ -47,7 +50,7 @@ export function syncOrg(root: string, org: string, by: string, defaults: Details
   for (const m of pages<{ id: number; login: string }>(api, `orgs/${org}/members`)) logins[m.login.toLowerCase()] = m.id;
   importSnapshot(root, { ...snap, logins });
 
-  const result: SyncResult = { teams: snap.teams.length, members: Object.keys(logins).length, added: [], onboarded: [], waiting: [], skipped: [] };
+  const result: SyncResult = { teams: snap.teams.length, members: Object.keys(logins).length, added: [], placed: [], onboarded: [], waiting: [], skipped: [] };
   const kept = invitesOf(root);
   const used = new Set<string>();
   const teamsOf = (githubId: number): string[] => snap.teams.filter((t) => t.members.includes(githubId)).map((t) => t.slug);
@@ -59,11 +62,12 @@ export function syncOrg(root: string, org: string, by: string, defaults: Details
     const email = profile?.email?.trim() || '';
     const invite = email ? kept.find((i) => i.email.toLowerCase() === email.toLowerCase()) : undefined;
     if (invite) used.add(invite.email);
-    const d = invite ?? defaults;
+    const d = invite ?? { ...defaults, department: (defaults.byTeam ? suggestDepartment(tree(root).departments, { teams: teamsOf(githubId) })?.id : undefined) ?? defaults.department };
     const id = employees(root).some((e) => e.id === login) ? `${login}-gh` : login;
     try {
       hire(root, { id, githubId, login, email: email || `${githubId}+${login}@users.noreply.github.com`, department: d.department, position: d.position, authority: d.authority }, { as: by });
       result.added.push(id);
+      result.placed.push(`${id} in ${departmentName(root, d.department)}`);
     } catch (e) { result.skipped.push({ who: login, why: (e as Error).message }); continue; }
     const teams = invite?.teams.length ? invite.teams : teamsOf(githubId);
     if (teams.length || invite?.repos.length) onboardOne(root, id, by, { teams, repos: invite?.repos ?? [] }, seam, result);
@@ -74,6 +78,9 @@ export function syncOrg(root: string, org: string, by: string, defaults: Details
     const teams = teamsOf(e.githubId);
     if (teams.length) onboardOne(root, e.id, by, { teams, repos: [] }, seam, result);
   }
+  // One person joined with a private address and one invitation is open: most likely theirs. An owner says yes before anything is shared with it.
+  const hidden = result.added.filter((id) => noAddress(employees(root).find((e) => e.id === id)?.email ?? '')), open = kept.filter((i) => !used.has(i.email));
+  if (hidden.length === 1 && open.length === 1) try { setDriveAddress(root, hidden[0]!, open[0]!.email, 'their invitation', false); } catch { /* it belongs to someone else here */ }
   if (used.size) writeJsonAtomic(invitesFile(root), { invites: kept.filter((i) => !used.has(i.email)) });
   return result;
 }
@@ -105,4 +112,4 @@ export function inviteByEmail(root: string, org: string, email: string, by: stri
 }
 
 export const syncLine = (r: SyncResult): string =>
-  `${r.teams} team${r.teams === 1 ? '' : 's'} and ${r.members} member${r.members === 1 ? '' : 's'} read. Added ${r.added.length}${r.added.length ? ` (${r.added.join(', ')})` : ''}, onboarded ${r.onboarded.length}${r.waiting.length ? `, waiting: ${r.waiting.join(' | ')}` : ''}${r.skipped.length ? `. Not done: ${r.skipped.map((s) => `${s.who} (${s.why})`).join(' | ')}` : ''}.`;
+  `${r.teams} team${r.teams === 1 ? '' : 's'} and ${r.members} member${r.members === 1 ? '' : 's'} read. Added ${r.added.length}${r.added.length ? ` (${r.placed.join(', ')})` : ''}, onboarded ${r.onboarded.length}${r.waiting.length ? `, waiting: ${r.waiting.join(' | ')}` : ''}${r.skipped.length ? `. Not done: ${r.skipped.map((s) => `${s.who} (${s.why})`).join(' | ')}` : ''}.`;

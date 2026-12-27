@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { authorityFor } from '../company/decisions.ts';
+import { sameDepartment } from '../company/department-list.ts';
 import { AUDITOR, hasRegistry, deciding } from '../company/people.ts';
 import { appendAudit } from '../hub/audit.ts';
 import { RoleStore, type Item } from '../roles/store.ts';
@@ -79,7 +80,7 @@ export function mayAnswer(root: string, plan: Plan | undefined, who: Who | undef
   const person = deciding(root, who.id);
   if (person.authority === AUDITOR || !needs.includes(person.authority)) return refuse(`${person.employee.id} is ${person.authority}`);
   const department = plan?.scope?.startsWith('department:') ? plan.scope.slice('department:'.length) : undefined;
-  if (department && person.authority !== 'company_owner' && person.department.toLowerCase() !== department.toLowerCase()) return refuse(`${person.employee.id} belongs to ${person.department}, and this post is for ${department}`);
+  if (department && person.authority !== 'company_owner' && !sameDepartment(person.department, department)) return refuse(`${person.employee.id} belongs to ${person.department}, and this post is for ${department}`);
   return { id: person.employee.id, authority: person.authority };
 }
 

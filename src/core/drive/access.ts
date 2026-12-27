@@ -4,12 +4,14 @@
  * file, read fresh at every check. A file the Drive shares only with certain people stays closed to everyone else, even
  * inside a folder the layout opens. Nothing is cached between checks, so a change on the Drive side counts at once.
  */
-import type { Employee } from '../company/people.ts';
+import { properName, sameDepartment } from '../company/department-list.ts';
+import { driveAddress, noAddress, type Employee } from '../company/people.ts';
+import { filePlaces } from './grants.ts';
 import type { DriveApi, DriveFile, DrivePermission } from './api.ts';
 import { FOLDER } from './api.ts';
 import type { DriveConfig, Expanded, Rule } from './layout.ts';
 
-export type Person = Pick<Employee, 'id' | 'email' | 'department' | 'authority' | 'status'> & {
+export type Person = Pick<Employee, 'id' | 'email' | 'department' | 'authority' | 'status' | 'drive'> & {
   /** The Google account this person proved is theirs, by signing in with it to connect the Drive. */
   account?: string;
 };
@@ -17,21 +19,22 @@ export type Person = Pick<Employee, 'id' | 'email' | 'department' | 'authority' 
 /** Whether the person passes a layout rule. Someone offboarded passes none. */
 export function passes(rule: Rule, p: Person, owner?: string): boolean {
   if (p.status === 'offboarded') return false;
-  const dept = p.department.toLowerCase();
   if (rule.everyone) return true;
+  if (rule.people?.includes(p.id)) return true;
   if (rule.profiles?.includes(p.authority)) return true;
-  if (rule.departments?.some((d) => d.toLowerCase() === dept)) return true;
-  if (rule.leadsOf?.some((d) => d.toLowerCase() === dept) && (p.authority === 'department_lead' || p.authority === 'company_owner')) return true;
+  if (rule.departments?.some((d) => sameDepartment(d, p.department))) return true;
+  if (rule.leadsOf?.some((d) => sameDepartment(d, p.department)) && (p.authority === 'department_lead' || p.authority === 'company_owner')) return true;
   if (rule.self && owner !== undefined && owner === p.id) return true;
   return false;
 }
 
 /** Whether the Drive itself shares the file with the person: to them, to their domain, to anyone, or to a group they are in. */
 export function driveShares(perms: DrivePermission[], p: Person, groups: DriveConfig['groups'] = {}): boolean {
-  const email = p.email.toLowerCase(), mine = [email, ...(p.account ? [p.account.toLowerCase()] : [])];
-  const domain = email.split('@')[1] ?? '';
+  // An address waiting for an owner's approval counts for nothing yet.
+  const mine = [...new Set([driveAddress(p), noAddress(p.email) ? undefined : p.email.toLowerCase(), p.account?.toLowerCase()].filter((x): x is string => Boolean(x)))];
+  const domains = mine.map((m) => m.split('@')[1] ?? '');
   return perms.some((x) => x.type === 'anyone'
-    || (x.type === 'domain' && x.domain?.toLowerCase() === domain)
+    || (x.type === 'domain' && domains.includes(x.domain?.toLowerCase() ?? '-'))
     || (x.type === 'user' && mine.includes(x.emailAddress?.toLowerCase() ?? ''))
     || (x.type === 'group' && Boolean(x.emailAddress && (groups[x.emailAddress.toLowerCase()] ?? groups[x.emailAddress] ?? []).includes(p.id))));
 }
@@ -68,11 +71,19 @@ export async function mayOpenFile(api: DriveApi, layout: Expanded[], config: Dri
   const folder = (id: string): Promise<DriveFile | undefined> => { const had = look.folders?.get(id); if (had) return had; const f = api.file(id); look.folders?.set(id, f); return f; };
   let entry: Expanded | undefined = entryOf(layout, config, file.id);
   let at: DriveFile | undefined = file;
+  const chain = [file.id];
   for (let hops = 0; !entry && at && hops < 20; hops++) {
     const up: string | undefined = at.parents[0];
     if (!up) break;
+    chain.push(up);
     entry = entryOf(layout, config, up);
     if (!entry) at = await folder(up);
+  }
+  // Given on the file itself, or on a folder above it that is not of the structure.
+  const alone = filePlaces(config).filter((f) => chain.includes(f.key.slice(5))).find((f) => passes(write ? f.write : f.read, p));
+  if (alone && entry) {
+    const ok = driveShares(file.permissions ?? await api.permissions(file.id), p, config.groups);
+    return ok ? { ok: true, why: `it was given to ${describe(write ? alone.write : alone.read)}`, entry: entry.key } : { ok: false, why: 'it was given to them, and the Drive does not share it with them yet', entry: entry.key };
   }
   if (!entry) {
     if (!look.outside || write || p.status === 'offboarded') return { ok: false, why: 'it is outside every folder the company mapped for OneCrew' };
@@ -103,12 +114,13 @@ export async function index(api: DriveApi, layout: Expanded[], config: DriveConf
 }
 
 /** A rule in words, for the layout listing and a refusal. */
-export function describe(rule: Rule): string {
+export function describe(rule: Rule, nameOf: (department: string) => string = properName): string {
   const parts: string[] = [];
   if (rule.everyone) return 'everyone';
   if (rule.self) parts.push('the person it belongs to');
-  if (rule.departments?.length) parts.push(`the ${rule.departments.join(', ')} department${rule.departments.length > 1 ? 's' : ''}`);
-  if (rule.leadsOf?.length) parts.push(`${rule.leadsOf.join(' and ')} lead${rule.leadsOf.length > 1 ? 's' : ''}`);
+  if (rule.people?.length) parts.push(rule.people.join(', '));
+  if (rule.departments?.length) parts.push(`the ${rule.departments.map(nameOf).join(', ')} department${rule.departments.length > 1 ? 's' : ''}`);
+  if (rule.leadsOf?.length) parts.push(`${rule.leadsOf.map(nameOf).join(' and ')} lead${rule.leadsOf.length > 1 ? 's' : ''}`);
   if (rule.profiles?.length) parts.push(rule.profiles.map((x) => x.replace(/_/g, ' ')).join(', '));
   return parts.length ? parts.join(', ') : 'no one';
 }

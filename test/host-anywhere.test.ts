@@ -84,6 +84,26 @@ test('a computer that watches for events leaves the server\'s assistants to the 
   assert.ok(api.asked.some((p) => p.startsWith('repos/acme/shop/')));
 });
 
+test('the releases of every repository come together, drafts only to who may see them, and one that fails hides no other', async () => {
+  const root = tmp();
+  person(root, 'dev', 2, 'employee');
+  importSnapshot(root, { version: 1, org: 'acme', importedAt: 'x', teams: [{ slug: 'eng', members: [2], repos: [{ repo: 'acme/shop', permission: 'write' }, { repo: 'acme/docs', permission: 'read' }, { repo: 'acme/gone', permission: 'read' }] }] });
+  const nodes = [{ tagName: 'v2', isDraft: true, createdAt: 'b' }, { tagName: 'v1', name: 'One', isDraft: false, publishedAt: 'a' }];
+  const gh: Gh = async (_m, path, body) => {
+    if (path !== 'graphql') throw new Error(`HTTP 403 ${path}`);
+    const q = (body as { query: string }).query, data: Record<string, unknown> = {};
+    for (const m of q.matchAll(/(r\d+):repository\(owner:"acme",name:"(\w+)"\)/g)) { if (m[2] === 'gone') throw new Error('Could not resolve to a Repository'); data[m[1]!] = { url: `https://github.com/acme/${m[2]}`, isArchived: false, releases: { totalCount: 2, nodes } }; }
+    return { data };
+  };
+  const g = new GitHubWork({ root, gh }), r = (await g.released(resolve(root, 'dev')!)) as { repos: { repo: string; problem?: string; releases: { tag: string }[] }[] };
+  const of = (n: string) => r.repos.find((x) => x.repo === `acme/${n}`)!;
+  assert.deepEqual([of('shop').releases.map((x) => x.tag), of('docs').releases.map((x) => x.tag)], [['v2', 'v1'], ['v1']]);
+  assert.match(of('gone').problem!, /Could not resolve/);
+  const places = await g.deployments(resolve(root, 'dev')!, 'acme/shop') as { problem?: string; environments: unknown[] };
+  assert.deepEqual(places.environments, []);
+  assert.match(places.problem!, /does not let this server read the environments and deployments of acme\/shop/);
+});
+
 test('on GitHub each person reaches their own repositories, changes only those they may write to, and is named', async () => {
   const root = tmp();
   person(root, 'boss', 1, 'company_owner'); person(root, 'dev', 2, 'employee'); person(root, 'aud', 3, 'auditor');

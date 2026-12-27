@@ -14,7 +14,7 @@ import { onecrewEntry } from '../entry.ts';
 import { chatAccounts } from '../chat/agent.ts';
 import { readSettings, type Pack } from '../roles/pack.ts';
 import { makeReady, type Answers } from '../roles/ready.ts';
-import { connectRunner, packsAt, placeRole, setConnection, switchRole, type Where } from '../roles/service.ts';
+import { connectRunner, packsAt, placeRole, setConnection, scheduleRole, switchRole, type Where } from '../roles/service.ts';
 import { isDue, nextSlot, parseCadence } from '../schedule/schedule.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
 
@@ -100,6 +100,13 @@ export class Assistants {
     placeRole(this.w, name, SERVER_RUNNER);
     this.mark(name, 'firstSeen');
     return `${pack.title} is on and runs on this server.`;
+  }
+
+  /** A new time counts from now on: one that already passed today does not start a run at once. */
+  schedule(name: string, at: string): string {
+    const said = scheduleRole(this.w, name, at);
+    this.mark(name, 'lastRun');
+    return said;
   }
 
   connect(name: string, on: boolean): string {

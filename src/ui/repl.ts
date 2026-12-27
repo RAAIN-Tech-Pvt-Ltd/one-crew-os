@@ -200,8 +200,9 @@ export async function runConsole(client: Client, opts: { autoDash: boolean; open
     };
     const result = await runDash(client, dashIo);
     inDash = false;
-    status = await client.call<StatusView>('status');
+    // Before anything is asked of the service: that it went away is one reason to start again.
     if (result === 'quit' || result === 'relaunch') { relaunch = result === 'relaunch'; finish(); return; }
+    status = await client.call<StatusView>('status');
     quick(status, (t) => process.stdout.write(t + '\n'));
     openLine();
   };

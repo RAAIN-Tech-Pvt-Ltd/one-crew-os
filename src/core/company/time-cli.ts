@@ -6,8 +6,8 @@ import { verified } from './people.ts';
 import { withRecords, type RecordKind } from './records.ts';
 import { clockIn, clockOut, correctSession, decideWeek, localDate, localTime, minutesOf, mondayOf, openSession, pendingFor, sessionsOf, submitWeek, weekOf, weekRecord, weeksIn, type Clock, type Session } from './time.ts';
 
-export const TIME_HELP = `onecrew clockin [--project <name>] --as <id>     start a session now
-onecrew clockout --as <id>                        end the open session now
+export const TIME_HELP = `onecrew clockin [--project <name>]                start a session now, as whoever is signed in
+onecrew clockout                                  end the open session now
 onecrew timesheet [--week YYYY-MM-DD] [--for <id>] --as <id> [--json]   a week's sessions and hours
 onecrew timesheet submit [--week YYYY-MM-DD] --as <id>                  send a week for approval
 onecrew timesheet approve <id> [--week YYYY-MM-DD] --as <id>
@@ -16,13 +16,15 @@ onecrew timesheet correct <session> [--in HH:MM] [--out HH:MM] --reason "..." --
 onecrew timesheet pending --as <id>               weeks waiting for your approval
 onecrew timesheet status --as <id>                whether you are clocked in
 
-Times come from this computer's clock, and each session records its time zone; a week runs Monday to Sunday there.
---as must be an active employee in the registry. A week is approved by the person's manager, or by a company owner,
+Without --as you are who you signed in as, on your company's server when this computer is connected to one (onecrew
+host connect), else on GitHub. --as <id> names somebody by hand, in this workspace's own records.
+Times come from the clock of where they are kept, and each session records its time zone; a week runs Monday to Sunday there.
+It must be an active employee in the registry. A week is approved by the person's manager, or by a company owner,
 or by a department lead of their department (.onecrew/company/authority.json can change who), never by its owner.
 A correction keeps the old time, who changed it and why, and sends an approved week back for approval. Records are
 kept where the storage plan says (SQLite under the onecrew data folder by default), never in the repository.`;
 
-export interface Io { home?: string; env?: NodeJS.ProcessEnv; now?: Date; tz?: string; api?: GitHubApi }
+export interface Io { home?: string; env?: NodeJS.ProcessEnv; now?: Date; tz?: string; api?: GitHubApi; /** Whose clock it is, for the answer; this computer's when not said. */ clock?: string }
 
 type Result = { lines: string[]; code: number };
 const fail = (text: string): Result => ({ lines: [text], code: 1 });
@@ -64,7 +66,7 @@ export function timeCommand(verb: 'clockin' | 'clockout' | 'timesheet', args: st
     const me = verified(root, proveActor(root, flags['--as'], io.api ?? ghApi))!.employee.id;
     if (verb === 'clockin') {
       const s = withRecords(root, TIME, (st) => clockIn(st, me, clock, flags['--project']), records);
-      return { lines: [`clocked in at ${localTime(new Date(s.in), s.tz)} (${s.tz}, this computer's clock)${s.project ? ` on ${s.project}` : ''}. Session ${s.id}`], code: 0 };
+      return { lines: [`clocked in at ${localTime(new Date(s.in), s.tz)} (${s.tz}, ${io.clock ?? "this computer's clock"})${s.project ? ` on ${s.project}` : ''}. Session ${s.id}`], code: 0 };
     }
     if (verb === 'clockout') {
       const s = withRecords(root, TIME, (st) => clockOut(st, me, clock), records);

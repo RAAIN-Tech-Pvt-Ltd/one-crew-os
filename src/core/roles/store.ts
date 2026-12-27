@@ -14,9 +14,10 @@ import { withLock } from '../lock.ts';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import { workspacePaths } from '../paths.ts';
 import { ROLE_NAME, type Output, type Pack } from './pack.ts';
+import { SEVERITIES, type Severity } from './severity.ts';
+import { covers, pausable, pauseFor, pauseWords, type Pause, type PauseScope } from './pause.ts';
 
-export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'] as const;
-export type Severity = (typeof SEVERITIES)[number];
+export { SEVERITIES, type Severity };
 export const rank = (s: Severity): number => SEVERITIES.indexOf(s);
 
 export interface Evidence { source: string; ref: string; /** The words the finding rests on, as read: untrusted text. */ quote?: string }
@@ -66,7 +67,8 @@ export interface Item {
   message?: string;
   /** A briefing's lines, or the question a role asks. */
   text?: string[];
-  status: 'open' | 'approving' | 'done' | 'rejected' | 'failed' | 'read';
+  /** `paused`: held by a pause a person set (pause.ts), and open again when it ends. */
+  status: 'open' | 'approving' | 'done' | 'rejected' | 'failed' | 'read' | 'paused';
   createdAt: number;
   updatedAt: number;
   reason?: string;
@@ -87,7 +89,12 @@ const answeredBy = (who?: Answerer): Partial<Item> => (who ? { by: who.by, ...(w
 
 export interface RunLog { at: number; role: string; trigger: string; outcome: 'ok' | 'failed' | 'refused'; reason?: string; findings: number; spent: number }
 
-interface State { findings: Finding[]; items: Item[]; next: { F: number; I: number } }
+interface State { findings: Finding[]; items: Item[]; next: { F: number; I: number; P?: number }; pauses?: Pause[] }
+
+/** An item nobody has answered: open, held back, or not sent. */
+export const unanswered = (i: Pick<Item, 'status'>): boolean => i.status === 'open' || i.status === 'failed' || i.status === 'paused';
+
+const heldBy = (s: State, i: Item): Pause | undefined => (pausable(i) ? s.pauses?.find((p) => covers(p, { finding: s.findings.find((f) => f.id === i.findingId), role: i.role, title: i.title, severity: i.severity })) : undefined);
 
 /**
  * What a run returns. `brief` is a report's lines; `questions` need a person's answer. A finding goes to the roles in
@@ -206,9 +213,17 @@ export class RoleStore {
     const s = readRecord<State>(this.file, { findings: [], items: [], next: { F: 1, I: 1 } });
     // An approval this program stopped in the middle of. It may have been sent or not, so a person looks, rather than nobody seeing it again.
     for (const i of s.items) if (i.status === 'approving' && Date.now() - i.updatedAt > SENDING_MS) Object.assign(i, { status: 'failed', result: 'OneCrew OS stopped while this was being sent. Look whether it is there before you approve it again' });
+    // A pause that is over lets go of what it held.
+    if (s.pauses?.length) s.pauses = s.pauses.filter((p) => p.until === undefined || p.until > Date.now());
+    for (const i of s.items) if (i.status === 'paused' && !heldBy(s, i)) i.status = 'open';
     return s;
   }
-  save(s: State): void { writeJsonAtomic(this.file, s); }
+  /** Every write passes here, so nothing a pause covers is left open, whichever way it came in. */
+  save(s: State): void {
+    if (s.pauses?.length) for (const i of s.items) if (i.status === 'open' && heldBy(s, i)) i.status = 'paused';
+    writeJsonAtomic(this.file, s);
+  }
+  pauses(): Pause[] { return this.load().pauses ?? []; }
   /** Runs a read, a change and a save while no other command or the background service can change the Inbox. */
   alone<T>(fn: () => T): T { return withLock(`${this.file}.lock`, fn); }
   log(entry: RunLog): void { mkdirSync(this.dir, { recursive: true }); appendFileSync(join(this.dir, 'runs.jsonl'), `${JSON.stringify(entry)}\n`); }
@@ -329,7 +344,7 @@ export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' 
     const out = output as RunOutput;
     const route = o.route ?? ((n: readonly string[]): string[] => [...n]);
     const changed: Finding[] = [];
-    const openItem = (f: Finding, to?: string): Item | undefined => s.items.find((i) => i.findingId === f.id && i.to === to && (i.status === 'open' || i.status === 'failed'));
+    const openItem = (f: Finding, to?: string): Item | undefined => s.items.find((i) => i.findingId === f.id && i.to === to && unanswered(i));
     const upsert = (f: Finding, kind: ItemKind, to?: string): void => {
       const it = openItem(f, to);
       if (it) Object.assign(it, { kind, title: f.title, severity: f.severity, updatedAt: now, status: 'open' });
@@ -352,6 +367,8 @@ export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' 
       const to = [...new Set([...addressed, ...route(o.watchers?.(r.kind) ?? [])])].filter((x) => x !== pack.name);
       const fields = { title: r.title.trim(), detail: (r.detail ?? '').trim(), evidence: r.evidence, severity: r.severity, confidence: r.confidence ?? 0.5, ...(r.proposal ? { proposal: r.proposal } : {}), ...(to.length ? { to } : {}), ...(r.re ? { re: r.re } : {}) };
       const old = s.findings.find((f) => f.fingerprint === fp);
+      const held = s.pauses?.find((p) => covers(p, { finding: r, role: pack.name, title: r.title, severity: r.severity }));
+      if (held) held.held++;
       if (!old) {
         const f: Finding = { id: `F-${pad(s.next.F++)}`, fingerprint: fp, role: pack.name, subject: r.subject, kind: r.kind, ...fields, status: 'new', firstSeen: now, lastSeen: now, seen: 1, history: [], level: 'roles' };
         s.findings.push(f);
@@ -375,7 +392,7 @@ export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' 
     }
     const role = pack.name;
     const note = (title: string, text: string[], kind: ItemKind, to?: string): void => {
-      const it = s.items.find((i) => i.role === role && i.kind === kind && !i.findingId && i.title === title && i.to === to && i.status === 'open');
+      const it = s.items.find((i) => i.role === role && i.kind === kind && !i.findingId && i.title === title && i.to === to && (i.status === 'open' || i.status === 'paused'));
       if (it) Object.assign(it, { text, updatedAt: now });
       else s.items.push({ id: `I-${pad(s.next.I++)}`, kind, role, title, severity: 'info', text, status: 'open', createdAt: now, updatedAt: now, ...(to ? { to } : {}) });
     };
@@ -404,7 +421,9 @@ export function recordRun(store: RoleStore, pack: Pick<Pack, 'name' | 'outputs' 
 export function addNote(store: RoleStore, role: string, title: string, text: string[], now = Date.now()): Item {
   return store.alone(() => {
     const s = store.load();
-    let it = s.items.find((i) => i.role === role && i.kind === 'notify' && !i.findingId && !i.to && i.title === title && i.status === 'open');
+    let it = s.items.find((i) => i.role === role && i.kind === 'notify' && !i.findingId && !i.to && i.title === title && (i.status === 'open' || i.status === 'paused'));
+    const held = s.pauses?.find((p) => covers(p, { role, title, severity: 'medium' }));
+    if (held) held.held++;
     if (it) Object.assign(it, { text, updatedAt: now });
     else { it = { id: `I-${pad(s.next.I++)}`, kind: 'notify', role, title, severity: 'medium', text, status: 'open', createdAt: now, updatedAt: now }; s.items.push(it); }
     store.save(s);
@@ -418,6 +437,40 @@ export function addNote(store: RoleStore, role: string, title: string, text: str
  */
 export function inbox(store: RoleStore, all = false, role?: string): Item[] {
   return store.items().filter((i) => i.to === role && (all || i.status === 'open' || i.status === 'failed')).sort((a, b) => rank(b.severity) - rank(a.severity) || b.updatedAt - a.updatedAt);
+}
+
+/** Pauses an item and, by its scope, everything like it; what is open now and covered leaves the Inbox at once. */
+export function pause(store: RoleStore, id: string, o: { scope?: PauseScope; ms?: number | undefined; now?: number; who?: Answerer | undefined } = {}): { pause: Pause; held: number } {
+  return store.alone(() => {
+    const now = o.now ?? Date.now(), s = store.load(), it = s.items.find((i) => i.id === id);
+    if (!it) throw new Error(`no Inbox item ${id}`);
+    if (it.status !== 'open' && it.status !== 'failed') throw new Error(`${id} is already ${it.status}`);
+    if (!pausable(it) || it.to) throw new Error(`${id} waits for an answer, so it cannot be paused`);
+    const what = pauseFor(o.scope ?? 'same', it, s.findings.find((f) => f.id === it.findingId));
+    if (!what) throw new Error(`${id} cannot be paused that widely: it does not say which repository it is about, or that is the same as pausing only this`);
+    // Pausing the same thing again only changes for how long.
+    s.pauses = (s.pauses ?? []).filter((p) => pauseWords(p) !== pauseWords(what));
+    s.next.P ??= 1;
+    const p: Pause = { id: `P-${s.next.P++}`, ...what, severity: it.severity, at: now, held: 0, ...(o.who ? { by: o.who.by } : {}), ...(o.ms !== undefined ? { until: now + o.ms } : {}) };
+    s.pauses.push(p);
+    if (it.status === 'failed') it.status = 'open';
+    const covered = s.items.filter((i) => i.status === 'open' && !i.to && heldBy(s, i)).length;
+    store.save(s);
+    return { pause: p, held: covered };
+  });
+}
+
+/** Ends a pause. What it held is in the Inbox again. */
+export function resume(store: RoleStore, id: string): { pause: Pause; back: number } {
+  return store.alone(() => {
+    const s = store.load(), p = s.pauses?.find((x) => x.id === id);
+    if (!p) throw new Error(`no pause ${id}`);
+    const before = s.items.filter((i) => i.status === 'paused' && !i.to);
+    s.pauses = s.pauses!.filter((x) => x !== p);
+    for (const i of s.items) if (i.status === 'paused' && !heldBy(s, i)) i.status = 'open';
+    store.save(s);
+    return { pause: p, back: before.filter((i) => i.status === 'open').length };
+  });
 }
 
 /** Hands an approved item to where it goes. Returns what was made there; throws with the reason when it cannot. */
@@ -568,7 +621,7 @@ export function mergeRemote(store: RoleStore, data: unknown, now = Date.now()): 
       if (r.level === 'person' || local.level === undefined) local.level = r.level ?? 'person';
       // One open item per reader: a person's, and one per role the note went to.
       for (const it of remoteOpen) {
-        if (s.items.some((i) => i.findingId === local!.id && i.to === it.to && (i.status === 'open' || i.status === 'failed'))) continue;
+        if (s.items.some((i) => i.findingId === local!.id && i.to === it.to && unanswered(i))) continue;
         s.items.push({ id: `I-${pad(s.next.I++)}`, kind: it.kind, role: it.role, title: it.title, severity: it.severity, findingId: local.id, status: 'open', createdAt: now, updatedAt: now, ...(it.to ? { to: it.to } : {}) });
         counted.items++;
       }

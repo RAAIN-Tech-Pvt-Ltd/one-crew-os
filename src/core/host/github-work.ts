@@ -114,10 +114,39 @@ export class GitHubWork {
   async releases(p: Resolved, name: unknown): Promise<object> {
     const repo = this.allowed(p, name);
     const [all, about] = await Promise.all([this.read<Row[]>(`repos/${repo}/releases?per_page=30`), this.read<Row>(`repos/${repo}`)]);
+    const branch = cut(about.default_branch, 100), last = all.find((x) => x.draft !== true);
+    // How far the main branch is past the last release; a tag that is gone answers nothing.
+    const since = last ? await this.read<Row>(`repos/${repo}/compare/${encodeURIComponent(String(last.tag_name))}...${encodeURIComponent(branch)}?per_page=1`).catch(() => undefined) : undefined;
     return {
-      branch: cut(about.default_branch, 100),
+      branch, ...(since ? { ahead: Number(since.ahead_by ?? 0), changes: `https://github.com/${repo}/compare/${encodeURIComponent(String(last!.tag_name))}...${encodeURIComponent(branch)}` } : {}),
       releases: all.filter((x) => x.draft !== true || this.inside(p, repo)).map((x) => ({ id: Number(x.id), tag: cut(x.tag_name, 100), name: cut(x.name || x.tag_name), draft: x.draft === true, prerelease: x.prerelease === true, by: cut(x.author?.login, 60), at: cut(x.published_at ?? x.created_at, 30), notes: cut(x.body, 4000), url: link(x.html_url) })),
     };
+  }
+
+  /** The last releases of every repository of this person, so a page has them all without choosing one first. */
+  async released(p: Resolved): Promise<object> {
+    const mine = this.repos(p), out: object[] = [];
+    const part = async (some: { repo: string }[]): Promise<void> => {
+      const q = some.map((r, i) => { const [o, n] = r.repo.split('/'); return `r${i}:repository(owner:${JSON.stringify(o)},name:${JSON.stringify(n)}){url isArchived releases(first:5,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{tagName name url publishedAt createdAt isDraft isPrerelease author{login}}} refs(refPrefix:"refs/tags/",first:1,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){totalCount nodes{name}}}`; }).join(' ');
+      try {
+        const d = ((await this.gh('POST', 'graphql', { query: `query{${q}}` })) as Row).data ?? {};
+        some.forEach((r, i) => {
+          const x = d[`r${i}`] as Row | null;
+          if (!x) { out.push({ repo: r.repo, releases: [], problem: 'GitHub does not show it to this server' }); return; }
+          const seen = ((x.releases?.nodes ?? []) as Row[]).filter((y) => y.isDraft !== true || this.inside(p, r.repo));
+          out.push({ repo: r.repo, url: link(x.url), archived: x.isArchived === true, count: Number(x.releases?.totalCount ?? 0), releases: seen.map((y) => ({ tag: cut(y.tagName, 100), name: cut(y.name || y.tagName), url: link(y.url), at: cut(y.publishedAt ?? y.createdAt, 30), by: cut(y.author?.login, 60), draft: y.isDraft === true, prerelease: y.isPrerelease === true })), ...(x.refs?.nodes?.[0] ? { tag: cut(x.refs.nodes[0].name, 100), tags: Number(x.refs.totalCount) } : {}) });
+        });
+      } catch (e) {
+        if (some.length > 1) for (const r of some) await part([r]);
+        else out.push({ repo: some[0]!.repo, releases: [], problem: cut((e as Error).message, 200) });
+      }
+    };
+    const key = `#released ${p.employee.id} ${mine.map((r) => r.repo).join(' ')}`, have = this.kept.get(key);
+    if (have && this.now() - have.at < KEEP_MS) return have.value as Promise<object>;
+    const value = (async () => { for (let i = 0; i < mine.length; i += 20) await part(mine.slice(i, i + 20)); return { repos: out }; })();
+    this.kept.set(key, { at: this.now(), value });
+    value.catch(() => this.kept.delete(key));
+    return value;
   }
 
   /** The products and projects of this person with their repositories: open work, the last check, the last release. */
@@ -179,10 +208,12 @@ export class GitHubWork {
   /** Each environment GitHub knows, with what was last deployed there and how it ended. */
   async deployments(p: Resolved, name: unknown): Promise<object> {
     const repo = this.allowed(p, name);
-    const [envs, all] = await Promise.all([this.read<Row>(`repos/${repo}/environments`), this.read<Row[]>(`repos/${repo}/deployments?per_page=50`)]);
+    // The two are given to an app apart, so what one of them says is shown without the other.
+    const refused: string[] = [], or = <T>(ask: Promise<T>, none: T, what: string): Promise<T> => ask.catch((e: Error) => { if (!/404|not found/i.test(e.message)) refused.push(what); return none; });
+    const [envs, all] = await Promise.all([or(this.read<Row>(`repos/${repo}/environments`), {} as Row, 'environments'), or(this.read<Row[]>(`repos/${repo}/deployments?per_page=50`), [] as Row[], 'deployments')]);
     const known = (envs.environments ?? []) as Row[];
     const names = [...new Set([...known.map((e) => cut(e.name, 100)), ...all.map((d) => cut(d.environment, 100))])].slice(0, 10);
-    return { environments: await Promise.all(names.map(async (n) => {
+    return { ...(refused.length ? { problem: `GitHub does not let this server read the ${refused.join(' and ')} of ${repo}. An organization owner opens the company app's permissions on GitHub, gives it read access to Actions, Environments and Deployments, and accepts the change.` } : {}), environments: await Promise.all(names.map(async (n) => {
       const approval = ((known.find((e) => e.name === n)?.protection_rules ?? []) as Row[]).some((r) => r.type === 'required_reviewers');
       // GitHub lists the newest first.
       const d = all.find((x) => x.environment === n);

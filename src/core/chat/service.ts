@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRecord, writeJsonAtomic } from '../state.ts';
-import { answererFor, type Answerer } from './agent.ts';
+import { answererFor, reporterFor, type Answerer } from './agent.ts';
 import { apartReader } from './apart.ts';
 import { employees } from '../company/people.ts';
 import { preferences } from '../company/preferences.ts';
@@ -39,6 +39,8 @@ export interface Exchange {
   /** The same places by the number the answer gives them. */
   cites?: Record<string, { ref: string; url?: string }>;
   notes?: string[];
+  /** A scheduled report left for the person's own computer: it is in no conversation. */
+  report?: true;
   /** Kept only until the question is answered. */
   prompt?: string;
   refs?: string[];
@@ -49,6 +51,8 @@ export interface Exchange {
   pid?: number;
 }
 export type ChatEntry = Omit<Exchange, 'prompt' | 'refs' | 'urls' | 'heldUntil' | 'pid'>;
+/** A report from what one person may read. `own`: their own computer wrote it, so it cost the company nothing. */
+export interface Written { text: string; sources: string[]; notes: string[]; costUsd?: number; own?: boolean }
 export interface Talk { id: string; title: string; at: number; count: number }
 /** One thing the chat is doing or did for a question, in words. */
 export interface Step { text: string; done: boolean }
@@ -135,6 +139,7 @@ export interface ChatOptions extends GatherOptions {
   drive?: () => DriveSource | undefined;
   /** Replaced in tests. */
   answerer?: () => Answerer | undefined;
+  reportWaitMs?: number;
   clock?: () => number;
 }
 
@@ -185,7 +190,7 @@ export class ChatService {
   /** A person's conversations, the latest first. */
   talks(who: string | undefined): Talk[] {
     const all = new Map<string, Talk>();
-    for (const e of this.load(who)) { const id = e.talk ?? FIRST, t = all.get(id); all.set(id, { id, title: t?.title ?? e.question.replace(/\s+/g, ' ').slice(0, 80), at: e.at, count: (t?.count ?? 0) + 1 }); }
+    for (const e of this.load(who)) { if (e.report) continue; const id = e.talk ?? FIRST, t = all.get(id); all.set(id, { id, title: t?.title ?? e.question.replace(/\s+/g, ' ').slice(0, 80), at: e.at, count: (t?.count ?? 0) + 1 }); }
     return [...all.values()].sort((a, b) => b.at - a.at);
   }
 
@@ -218,14 +223,14 @@ export class ChatService {
     if (!agent && !this.o.server) throw new Error('no coding agent is connected to answer. Connect one on the Agents page, or run: onecrew account add claude --here');
     const talks = this.talks(who), talk = at.talk === 'new' || (!at.talk && !talks.length) ? `T-${randomBytes(5).toString('hex')}` : at.talk ?? talks[0]!.id;
     if (at.talk && at.talk !== 'new' && !talks.some((t) => t.id === at.talk)) throw new Error('that conversation is not here any more');
-    const mine = this.load(who).filter((e) => (e.talk ?? FIRST) === talk), cut = at.instead ? mine.findIndex((e) => e.id === at.instead) : mine.length;
+    const mine = this.load(who).filter((e) => !e.report && (e.talk ?? FIRST) === talk), cut = at.instead ? mine.findIndex((e) => e.id === at.instead) : mine.length;
     if (cut < 0) throw new Error('that question is not here any more');
     this.within(who);
     const earlier = mine.slice(0, cut), gone = new Set(mine.slice(cut).map((e) => e.id)), found = this.find(who, q, earlier);
     // Someone unnamed is only possible where there is no registry, and then nothing says which files are theirs.
     const asker = found.who === undefined ? undefined : employees(this.o.root).find((x) => x.id === found.who);
     let drive: DriveSource | undefined;
-    try { drive = asker && (this.o.drive ?? (() => connectedDrive(this.o.root)))(); } catch (err) { found.notes.push(`Google Drive: ${(err as Error).message}`); }
+    try { drive = this.driveFor(asker); } catch (err) { found.notes.push(`Google Drive: ${(err as Error).message}`); }
     const e: Exchange = { id: `Q-${randomBytes(5).toString('hex')}`, talk, at: this.now(), question: q, ...(manner.as ? { as: manner.as.title, role: as! } : {}), state: 'thinking', pid: process.pid };
     const run: Running = { state: 'thinking', text: '', steps: [], rev: 1, gen: 0, stop: new AbortController(), wake: new Set() };
     const files = drive && asker ? (words: string): Promise<DriveFound> => searchDrive(drive!, asker, words, undefined, apartReader) : undefined;
@@ -241,6 +246,39 @@ export class ChatService {
       .catch((err: Error) => this.settle(who, e.id, { error: err.message }))
       .finally(() => { run.state = this.load(who).find((x) => x.id === e.id)?.state ?? 'failed'; for (const s of run.steps) s.done = true; this.tell(run); this.running.delete(e.id); });
     return { id: e.id, talk, state: 'thinking', done };
+  }
+
+  private driveFor(asker: ReturnType<typeof employees>[number] | undefined): DriveSource | undefined { return asker && (this.o.drive ?? (() => connectedDrive(this.o.root)))(); }
+
+  /**
+   * Writes a report about `task` from what this person may read now: records, documents, GitHub and Drive. With no agent
+   * on a server it waits for the person's own computer, as a question does.
+   */
+  async report(who: string | undefined, task: string): Promise<Written> {
+    const found = this.find(who, task, []), notes = new Set(found.notes), manner = this.manner(who, undefined);
+    const asker = found.who === undefined ? undefined : employees(this.o.root).find((x) => x.id === found.who);
+    const attempt = async <T>(what: string, f: () => Promise<T> | undefined): Promise<T | undefined> => { try { return await f(); } catch (e) { notes.add(`${what}: ${(e as Error).message}`); return undefined; } };
+    const [g, d] = await Promise.all([
+      attempt('GitHub', () => (this.o.gh && found.github.length ? searchGitHub({ gh: this.o.gh, repos: found.github, all: found.all, ...(found.login ? { login: found.login } : {}) }, task, { home: this.o.home, now: this.now() }) : undefined)),
+      attempt('Google Drive', () => { const drive = this.driveFor(asker); return drive && asker ? searchDrive(drive, asker, task, undefined, apartReader) : undefined; }),
+    ]);
+    for (const n of [...(g?.notes ?? []), ...(d?.notes ?? [])]) notes.add(n);
+    // What is counted and listed on GitHub comes first here: a report is about how things stand, a question about what is written.
+    const evidence = fit([...(g?.evidence ?? []), ...(d?.evidence ?? []), ...found.evidence]), prompt = promptFor(task, evidence, [], manner), refs = evidence.map((e) => e.ref);
+    const given = this.o.answerer?.(), ask = this.o.answerer ? given && (async (p: string): Promise<{ text: string; costUsd?: number }> => ({ text: await given(p) })) : reporterFor(this.o.root, this.o.home, this.o.server === true);
+    const done = (text: string, more: Partial<Written> = {}): Written => ({ text: text.trim().slice(0, 20_000), sources: named(text, refs), notes: [...notes], ...more });
+    if (ask) { const r = await ask(prompt); if (!r.text.trim()) throw new Error('the agent wrote nothing'); return done(r.text, r.costUsd !== undefined ? { costUsd: r.costUsd } : {}); }
+    if (!this.o.server) throw new Error('no coding agent is connected to write it. Connect one on the Agents page, or run: onecrew account add claude --here');
+    const id = `Q-${randomBytes(5).toString('hex')}`, end = Date.now() + (this.o.reportWaitMs ?? WAIT_MS);
+    this.save(who, [...this.load(who), { id, at: this.now(), question: task, report: true, state: 'waiting', refs, prompt }]);
+    try {
+      for (;;) {
+        const e = this.load(who).find((x) => x.id === id);
+        if (e?.state === 'answered') return done(e.answer ?? '', { own: true, sources: e.sources ?? [] });
+        if (!e || e.state !== 'waiting' || Date.now() > end) throw new Error(e?.state === 'failed' && e.answer ? e.answer : 'the company has no AI account for reports, and your own computer was not connected to write it');
+        await new Promise((ok) => setTimeout(ok, Math.min(1_000, this.o.reportWaitMs ?? 1_000)));
+      }
+    } finally { this.save(who, this.load(who).filter((x) => x.id !== id)); }
   }
 
   /** A short question after another is about what that one named, so its words count too. */
@@ -334,7 +372,7 @@ export class ChatService {
   view(who: string | undefined, talk?: string): ChatEntry[] {
     const all = this.load(who), now = this.now();
     for (const e of all) if ((e.state === 'waiting' || e.state === 'thinking') && !this.running.has(e.id) && (now - e.at > WAIT_MS || (e.state === 'thinking' && e.pid !== undefined && (e.pid === process.pid || !isAlive(e.pid))))) this.settle(who, e.id, { error: e.state === 'waiting' ? 'No computer of yours answered. Open OneCrew OS on your computer, connect it to this server, and ask again.' : 'OneCrew OS stopped before the answer was written. Ask again.' });
-    return this.load(who).filter((e) => !talk || (e.talk ?? FIRST) === talk).map(({ prompt: _p, refs: _r, urls: _u, heldUntil: _h, pid: _i, ...e }) => e);
+    return this.load(who).filter((e) => !e.report && (!talk || (e.talk ?? FIRST) === talk)).map(({ prompt: _p, refs: _r, urls: _u, heldUntil: _h, pid: _i, ...e }) => e);
   }
 
   /** A file an answer names that has no address of its own, read again now and only while this person may read it. */
@@ -357,7 +395,7 @@ export class ChatService {
 
   /** Forgets one conversation, or all of them. */
   clear(who: string | undefined, talk?: string): void {
-    for (const e of this.load(who)) if ((!talk || (e.talk ?? FIRST) === talk) && (e.state === 'thinking' || e.state === 'waiting')) this.stop(who, e.id);
-    this.save(who, talk ? this.load(who).filter((e) => (e.talk ?? FIRST) !== talk) : []);
+    for (const e of this.load(who)) if (!e.report && (!talk || (e.talk ?? FIRST) === talk) && (e.state === 'thinking' || e.state === 'waiting')) this.stop(who, e.id);
+    this.save(who, this.load(who).filter((e) => e.report || (talk !== undefined && (e.talk ?? FIRST) !== talk)));
   }
 }

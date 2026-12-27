@@ -10,7 +10,7 @@ export type RepoCall = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', pat
 export const LEVELS = ['none', 'read', 'triage', 'write', 'maintain', 'admin'] as const;
 export type Level = typeof LEVELS[number];
 const WIRE: Record<Exclude<Level, 'none'>, string> = { read: 'pull', triage: 'triage', write: 'push', maintain: 'maintain', admin: 'admin' };
-const above = (l: Level, than: Level): boolean => LEVELS.indexOf(l) > LEVELS.indexOf(than);
+export const above = (l: Level, than: Level): boolean => LEVELS.indexOf(l) > LEVELS.indexOf(than);
 const REPO = /^[A-Za-z\d][A-Za-z\d-]{0,38}\/[\w.-]{1,100}$/, NAME = /^[\w-]{1,100}$/;
 
 export interface TeamAccess { team: string; level: Level; people: string[] }
@@ -23,17 +23,19 @@ export interface RepoAccess {
   /** What each member of the organization gets on every repository; undefined when GitHub does not tell this sign-in. */
   everyone?: Level;
   findings: Finding[];
+  /** GitHub does not let this sign-in read a repository's teams: they are shown as last brought up to date. */
+  partial?: boolean;
 }
 
 type Row = Record<string, any>;
-const levelOf = (r: Row): Level => {
+export const levelOf = (r: Row): Level => {
   const n = r.role_name ?? r.permission, named = n === 'pull' ? 'read' : n === 'push' ? 'write' : n;
   if ((LEVELS as readonly string[]).includes(named)) return named as Level;
   // A role the organization made itself: what it can do at most is in the flags.
   const p = r.permissions ?? {};
   return p.admin ? 'admin' : p.maintain ? 'maintain' : p.push ? 'write' : p.triage ? 'triage' : 'read';
 };
-async function all(call: RepoCall, path: string): Promise<Row[]> {
+export async function all(call: RepoCall, path: string): Promise<Row[]> {
   const out: Row[] = [];
   for (let page = 1; page <= 10; page++) {
     const got = (await call('GET', `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`)) as Row[];
@@ -47,18 +49,26 @@ const nameOf = (root: string, id: number): string => resolve(root, id)?.employee
 /** Those whose place in the company lets them change its records. */
 const runs = (root: string, id: number): boolean => { const a = resolve(root, id)?.authority; return a === 'company_owner' || a === 'system_administrator'; };
 
+/** What GitHub answers when the company's app was not given what it needs. */
+export const refused = (e: unknown): boolean => /403|not accessible by integration|admin rights/i.test((e as Error).message);
+/** The teams that reach a repository, from the last time the people were brought up to date. */
+export const keptTeams = (root: string, repo: string): { slug: string; permission: Level }[] => (snapshot(root)?.teams ?? []).flatMap((t) => { const g = t.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase()); return g ? [{ slug: t.slug, permission: g.permission }] : []; });
+/** Where an organization owner gives the company's app what it is missing. */
+export const appNeeds = (app: { owner: string; slug: string }): string => `An organization owner opens https://github.com/organizations/${app.owner}/settings/apps/${app.slug}/permissions, sets Administration to "Read and write" for the repository and for the organization, saves, and accepts it in the email or under Installed GitHub Apps.`;
+
 export async function readAccess(root: string, repo: string, company: string | undefined, call: RepoCall): Promise<RepoAccess> {
   if (!REPO.test(repo)) throw new Error(`'${repo}' is not a repository as owner/name`);
   const org = repo.split('/')[0]!, snap: OrgSnapshot | undefined = snapshot(root);
+  let partial = false;
   const [r, teams, direct, everyone] = await Promise.all([
-    call('GET', `repos/${repo}`) as Promise<Row>, all(call, `repos/${repo}/teams`), all(call, `repos/${repo}/collaborators?affiliation=direct`),
+    call('GET', `repos/${repo}`) as Promise<Row>, all(call, `repos/${repo}/teams`).catch((e: unknown): Row[] => { if (!refused(e)) throw e; partial = true; return keptTeams(root, repo); }), all(call, `repos/${repo}/collaborators?affiliation=direct`),
     (call('GET', `orgs/${org}`) as Promise<Row>).then((o): Level | undefined => ((LEVELS as readonly string[]).includes(o.default_repository_permission) ? o.default_repository_permission as Level : undefined), () => undefined),
   ]);
   const out: RepoAccess = {
     repo, private: r.private === true, company: company?.toLowerCase() === repo.toLowerCase(),
     teams: teams.map((t) => ({ team: String(t.slug), level: levelOf(t), people: (snap?.teams.find((x) => x.slug === t.slug)?.members ?? []).map((id) => nameOf(root, id)) })),
     people: direct.map((u) => { const e = employees(root).find((x) => x.githubId === u.id); return { login: String(u.login), level: levelOf(u), ...(e ? { person: e.id } : {}) }; }),
-    ...(everyone ? { everyone } : {}), findings: [],
+    ...(everyone ? { everyone } : {}), ...(partial ? { partial } : {}), findings: [],
   };
   if (out.company) out.findings = findings(root, out, snap, direct);
   return out;
@@ -98,10 +108,10 @@ export function keepTeamAccess(root: string, repo: string, team: string, to: Lev
 
 const words = (l: Level): string => (l === 'none' ? 'no access' : l);
 /** GitHub's refusal, with the one place where an owner gives the company's app what it is missing. */
-function explained(e: unknown, app: { owner: string; slug: string } | undefined): Error {
+export function explained(e: unknown, app: { owner: string; slug: string } | undefined): Error {
   const m = (e as Error).message;
-  if (!/403|not accessible by integration|admin rights/i.test(m)) return e as Error;
-  return new Error(app ? `GitHub does not let your company's app change this yet. An organization owner opens https://github.com/organizations/${app.owner}/settings/apps/${app.slug}/permissions, sets Administration to "Read and write" for the repository and for the organization, saves, and accepts it in the email or under Installed GitHub Apps. Then try again.`
+  if (!refused(e)) return e as Error;
+  return new Error(app ? `GitHub does not let your company's app change this yet. ${appNeeds(app)} Then try again.`
     : `GitHub does not let this sign-in change it: it must belong to an owner of the organization. ${m}`);
 }
 

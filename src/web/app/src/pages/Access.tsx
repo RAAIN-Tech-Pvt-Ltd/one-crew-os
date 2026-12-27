@@ -1,13 +1,15 @@
 // Who can open what, and why: documents, repositories, the Drive, staff records and people who leave. The company owner decides here.
 import { useEffect, useState, type ReactNode } from 'react';
-import { DatabaseBackup, FileText, FolderInput, FolderTree, HardDrive, KeyRound, LogOut, RefreshCw, ShieldCheck, Undo2, UserRound, Users } from 'lucide-react';
+import { DatabaseBackup, FileText, FolderInput, FolderTree, HardDrive, KeyRound, Lock, LogOut, RefreshCw, ShieldCheck, Undo2, UserRound, Users } from 'lucide-react';
 import { act, can, get, onHost, useApi, when } from '../api.ts';
 import { ErrorState, Loader, LoadingState, Notice, PageHeader, perform, Section } from '../components/app.tsx';
 import { Box, Row, Rows } from '../components/box.tsx';
 import { FormAction } from '../components/forms.tsx';
 import { Link } from '../components/Link.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
+import { Accounts, AllRepos, DriveFolders, MyAccess, Requests, Suggestions, untilField, type More } from '../components/AccessMore.tsx';
 import { RepoAccess } from '../components/RepoAccess.tsx';
+import { ALL, fromPaths, Tree } from '../components/Tree.tsx';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Field, Input, NativeSelect } from '../components/ui/input.tsx';
@@ -40,51 +42,68 @@ function Holds({ p, you }: { p: Person; you?: boolean }) {
   </div>;
 }
 
+const inside = (path: string, folder: string): boolean => folder === '' || path === folder || path.startsWith(`${folder}/`);
+const LEVELS = [{ value: 'view', label: 'View: read, search and download' }, { value: 'edit', label: 'Edit: also change it and add documents' }, { value: 'manage', label: 'Manage: also move it and decide who else may open it' }];
+
+/** The company's folders on the left, and beside them who opens the chosen one and what can be done with it. */
 function Documents({ d, reload }: { d: Data; reload: () => void }) {
-  // Everything, and everyone, are chosen on purpose: neither is what the form begins with.
-  const at = [...d.folders].sort((a, b) => Number(a === '') - Number(b === '')).map((f) => ({ value: f, label: place(f) })), to = [...d.to].sort((a, b) => Number(a.value === 'everyone') - Number(b.value === 'everyone'));
-  return <Box icon={FileText} title="Who may open the company's documents" about="Nobody but the company owner opens a document until a rule here allows it. A rule counts for everything inside the folder, in the web app, the terminal, search and the chat."
-    action={d.decides && at.length ? <FormAction action="access-give" confirm label="Give access" variant="default" icon={KeyRound} title="Give access" submit="Give access" onDone={reload} fields={[
-      { name: 'path', label: 'Folder or file', kind: 'select', options: at }, { name: 'to', label: 'Who', kind: 'select', options: to },
-      { name: 'level', label: 'What they may do', kind: 'select', options: [{ value: 'view', label: 'View' }, { value: 'edit', label: 'View and edit' }, { value: 'manage', label: 'Edit, move, and decide who else may' }] },
-      { name: 'until', label: 'Last day', kind: 'date', hint: 'Leave empty for no end' }]} /> : null}>
-    {d.rules.length ? <Rows>{[...d.rules].sort((a, b) => a.path.localeCompare(b.path)).map((r) => <Row key={r.id} name={`${place(r.path)}: ${r.words}`} note={`By ${r.by} on ${day(r.at)}${r.until ? `. ${r.over ? 'Ended' : 'Until'} ${r.until}` : ''}`}>
-      <Badge variant={r.over ? 'warning' : 'secondary'}>{r.over ? 'Ended' : LEVEL_WORDS[r.level]}</Badge>
-      {r.mayEnd && can('access-end') ? <Button size="sm" variant="ghost" onClick={() => void perform(() => act('access-end', { id: r.id, confirm: true }), reload)}>End<span className="sr-only"> {r.words} on {place(r.path)}</span></Button> : null}</Row>)}</Rows>
-      : <p className="text-sm text-muted-foreground">No rules yet: only the company owner opens documents.</p>}
-    {d.apart.length ? <Section title="Kept apart" level={3}><p className="text-sm text-muted-foreground">Rules on the folders above do not reach these.</p><Rows>{d.apart.map((x) => <Row key={x} name={x}>{d.owner ? <Button size="sm" variant="ghost" onClick={() => void perform(() => act('access-apart', { path: x, on: false, confirm: true }), reload)}>Stop<span className="sr-only"> keeping {x} apart</span></Button> : null}</Row>)}</Rows></Section> : null}
-    {d.decides && at.length ? <div className="flex flex-wrap gap-2">
-      <FormAction action="access-apart" confirm extra={{ on: true }} label="Keep a folder apart" size="sm" icon={ShieldCheck} title="Keep a folder apart" submit="Keep apart" onDone={reload} description="For a private folder inside an open one, such as payroll inside finance. Only rules on the folder itself, or on something in it, count." fields={[{ name: 'path', label: 'Folder or file', kind: 'select', options: at.filter((x) => x.value) }]} />
-      <Move folders={at.filter((x) => x.value)} done={reload} />
-    </div> : null}
+  const [chosen, setChosen] = useState<string>(ALL), paths = [...new Set([...d.folders, ...d.rules.map((r) => r.path), ...d.apart])].filter(Boolean).sort();
+  const nodes = fromPaths(paths, 'All company documents'), at = nodes.some((n) => n.id === chosen) ? chosen : ALL, path = at === ALL ? '' : at, name = path.split('/').at(-1) || 'All company documents';
+  const manages = d.decides && d.folders.includes(path), to = [...d.to].sort((a, b) => Number(a.value === 'everyone') - Number(b.value === 'everyone'));
+  // Rules from above stop at the nearest private folder on the way.
+  const wall = d.apart.filter((x) => inside(path, x)).sort((a, b) => b.length - a.length)[0], reaches = d.rules.filter((r) => inside(path, r.path) && (wall === undefined || inside(r.path, wall)));
+  const here = reaches.filter((r) => r.path === path), above = reaches.filter((r) => r.path !== path), below = d.rules.filter((r) => r.path !== path && inside(r.path, path)), apart = d.apart.includes(path);
+  const rule = (r: Rule) => <Row key={r.id} name={r.words.charAt(0).toUpperCase() + r.words.slice(1)} note={`${r.path === path ? '' : `Given on ${place(r.path)}. `}By ${r.by} on ${day(r.at)}${r.until ? `. ${r.over ? 'Ended' : 'Until'} ${r.until}` : ''}`}>
+    <Badge variant={r.over ? 'warning' : 'secondary'}>{r.over ? 'Ended' : LEVEL_WORDS[r.level]}</Badge>
+    {r.mayEnd && can('access-end') ? <FormAction action="access-end" confirm extra={{ id: r.id }} label={<>End<span className="sr-only"> {r.words} on {place(r.path)}</span></>} size="sm" variant="ghost" icon={LogOut} title={`End this for ${r.words}?`} submit="End it" onDone={reload} description={`They no longer open ${place(r.path)} by this rule. Another rule may still let them.`} fields={[]} /> : null}</Row>;
+  return <Box icon={FileText} title="Who may open the company's documents" about="Nobody but the company owner opens a document until you allow it. Access to a folder counts for everything inside it, in the web app, the terminal, search and the chat.">
+    <div className="grid gap-4 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <Tree nodes={nodes} label="Company documents" value={at} onSelect={setChosen} className="max-h-[32rem] content-start overflow-y-auto rounded-lg border p-2" side={(n) => { const p = n.id === ALL ? '' : n.id, n2 = d.rules.filter((r) => r.path === p && !r.over).length; return <>{d.apart.includes(p) ? <Badge variant="warning"><Lock className="size-3" aria-hidden />Private</Badge> : null}{n2 ? <Badge variant="secondary">{n2} rule{n2 === 1 ? '' : 's'}</Badge> : null}</>; }} />
+      <div className="grid content-start gap-4 rounded-lg border p-4">
+        <div className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 flex-1 break-words font-medium">{name}{path.includes('/') ? <span className="block text-xs font-normal text-muted-foreground">{path}</span> : null}</h3>
+          {manages ? <FormAction key={path} action="access-give" confirm extra={{ path }} label="Give access" variant="default" size="sm" icon={KeyRound} title={`Give access to ${name}`} submit="Give access" onDone={reload} description={path ? 'It counts for everything inside it too.' : 'This opens every company document, finance and people too, except private folders. Choose one folder on the left to open only that.'} fields={[
+            { name: 'to', label: 'Who', kind: 'select', options: to }, { name: 'level', label: 'What they may do', kind: 'select', options: LEVELS }, untilField()]} /> : null}</div>
+        <Section title="Who opens it" level={3}>{reaches.length ? <Rows>{[...here, ...above].map(rule)}</Rows> : <p className="text-sm text-muted-foreground">Only the company owner.</p>}
+          {below.length ? <p className="text-xs text-muted-foreground">Folders inside it have {below.length} more rule{below.length === 1 ? '' : 's'} of their own.</p> : null}</Section>
+        {manages && path ? <Section title="This folder" level={3}><ul className="grid gap-3 text-sm">
+          <li className="flex flex-wrap items-center gap-3"><Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden /><p className="min-w-40 flex-1">{apart ? 'Private: people who open the folders above do not open this one.' : 'People who open the folder above open this one too. Make it private to stop that, as for payroll inside finance.'}</p>
+            {apart ? <FormAction action="access-apart" confirm extra={{ path, on: false }} label="Stop keeping it private" size="sm" icon={ShieldCheck} title={`Stop keeping ${name} private?`} submit="Let them in" onDone={reload} description="Everyone who may open the folders above it can then open this one too." fields={[]} />
+              : <FormAction action="access-apart" confirm extra={{ path, on: true }} label="Make private" size="sm" icon={ShieldCheck} title={`Make ${name} private?`} submit="Make it private" onDone={reload} description={above.length ? `These lose it, because they have it through a folder above: ${above.map((r) => r.words).join(', ')}. Those with access to ${name} itself keep it.` : `From now on, access to a folder above it does not open ${name}. Only people given access to ${name} itself, and the owner, open it.`} fields={[]} />}</li>
+          <li className="flex flex-wrap items-start gap-3"><FolderInput className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden /><p className="min-w-40 flex-1">Give it another place or name. Links to it, and who may open it, follow. You see every file first.</p><Move key={path} from={path} folders={d.folders} done={() => { setChosen(ALL); reload(); }} /></li>
+        </ul></Section> : null}
+      </div>
+    </div>
   </Box>;
 }
 
 interface MovePlan { from: string; to: string; files: { from: string; to: string }[]; links: string[]; settings: string[]; clash: string[]; hash: string }
-function Move({ folders, done }: { folders: { value: string; label: string }[]; done: () => void }) {
-  const [open, setOpen] = useState(false), [from, setFrom] = useState(folders[0]?.value ?? ''), [to, setTo] = useState(''), [plan, setPlan] = useState<MovePlan | null>(null), [error, setError] = useState('');
-  if (!open) return <Button size="sm" variant="outline" onClick={() => setOpen(true)}><FolderInput />Move or rename a folder</Button>;
-  const look = async () => { setError(''); setPlan(null); try { setPlan(await get<MovePlan>(`document-move?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)); } catch (e) { setError((e as Error).message); } };
+function Move({ from, folders, done }: { from: string; folders: string[]; done: () => void }) {
+  const up = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : ALL, was = from.split('/').at(-1)!;
+  const [open, setOpen] = useState(false), [into, setInto] = useState(up), [name, setName] = useState(was), [plan, setPlan] = useState<MovePlan | null>(null), [error, setError] = useState('');
+  if (!open) return <Button size="sm" variant="outline" onClick={() => setOpen(true)}><FolderInput />Move or rename</Button>;
+  const to = `${into === ALL ? '' : `${into}/`}${name.trim()}`, look = async () => { setError(''); setPlan(null); try { setPlan(await get<MovePlan>(`document-move?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)); } catch (e) { setError((e as Error).message); } };
+  const places = fromPaths(folders.filter((f) => f && !inside(f, from) && !/\.[a-z0-9]{1,5}$/i.test(f)), 'All company documents');
   return <div className="grid w-full gap-3 rounded-lg border p-3">
-    <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="Folder or file" htmlFor="move-from"><NativeSelect id="move-from" value={from} onChange={(e) => { setFrom(e.target.value); setPlan(null); }}>{folders.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}</NativeSelect></Field>
-      <Field label="Its new place and name" htmlFor="move-to"><Input id="move-to" value={to} placeholder="company/policies" onChange={(e) => { setTo(e.target.value); setPlan(null); }} /></Field>
-    </div>
+    <Field label="Name" htmlFor="move-name"><Input id="move-name" value={name} onChange={(e) => { setName(e.target.value); setPlan(null); }} /></Field>
+    <div className="grid gap-2"><p className="text-sm font-medium">In which folder</p><Tree nodes={places} label="Where it goes" value={into} onSelect={(x) => { setInto(x); setPlan(null); }} className="max-h-48 content-start overflow-y-auto rounded-lg border p-2" /></div>
+    <p className="break-words text-xs text-muted-foreground">{from} becomes {to}</p>
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     {plan ? <><Notice tone="info">{plan.files.length} file{plan.files.length === 1 ? '' : 's'} move, {plan.links.length} document{plan.links.length === 1 ? ' has its' : 's have their'} links put right, {plan.settings.length} setting{plan.settings.length === 1 ? '' : 's'} follow. Nothing is deleted.</Notice>
       <pre tabIndex={0} aria-label="What moves" className="max-h-52 overflow-auto rounded-lg border bg-muted/50 p-3 text-xs">{plan.files.map((f) => `${f.from}  to  ${f.to}`).join('\n')}</pre>
       {plan.clash.length ? <Notice>Already there: {plan.clash.join(', ')}. Choose another name.</Notice> : null}</> : null}
-    <div className="flex flex-wrap gap-2">{plan && !plan.clash.length ? <Button size="sm" onClick={() => void perform(() => act('document-move', { from: plan.from, to: plan.to, hash: plan.hash, confirm: true }), () => { setOpen(false); setPlan(null); done(); })}>Approve and move</Button> : <Button size="sm" disabled={!to.trim()} onClick={() => void look()}>Show what moves</Button>}<Button size="sm" variant="ghost" onClick={() => { setOpen(false); setPlan(null); }}>Cancel</Button></div>
+    <div className="flex flex-wrap gap-2">{plan && !plan.clash.length ? <Button size="sm" onClick={() => void perform(() => act('document-move', { from: plan.from, to: plan.to, hash: plan.hash, confirm: true }), () => { setOpen(false); setPlan(null); done(); })}>Approve and move</Button> : <Button size="sm" disabled={!name.trim() || to === from} onClick={() => void look()}>Show what moves</Button>}<Button size="sm" variant="ghost" onClick={() => { setOpen(false); setPlan(null); }}>Cancel</Button></div>
   </div>;
 }
 
-function People({ d, reload }: { d: Data; reload: () => void }) {
+function People({ d, m, reload }: { d: Data; m: More | undefined; reload: () => void }) {
   const [id, setId] = useState(d.me), data = useApi<Person>(`access-person?id=${encodeURIComponent(id)}`);
   return <>
     <Box icon={UserRound} title="What one person can open" about="Everything OneCrew knows they reach, and what gives it to them.">
       <Field label="Person" htmlFor="access-person"><NativeSelect id="access-person" className="max-w-md" value={id} onChange={(e) => setId(e.target.value)}>{d.people?.map((x) => <option key={x} value={x}>{x}</option>)}</NativeSelect></Field>
       <Loader loaded={data}>{(p) => <Holds p={p} />}</Loader>
     </Box>
+    {m ? <Suggestions m={m} only={(x) => x.person === id} title={`Suggested for ${id}`} reload={() => { reload(); data.reload(); }} /> : null}
+    {m ? <Accounts m={m} reload={reload} /> : null}
     <Box icon={LogOut} title="Someone is leaving" about="It takes an approval. Then their open work passes on, their GitHub teams, repositories, Drive folders, rules and jobs end, and each is asked again to be sure."
       action={d.owner ? <FormAction action="offboard-start" confirm label="Start" icon={LogOut} title="Someone is leaving" submit="Start" onDone={reload} description="Nothing ends yet: this makes a decision that waits for an approval." fields={[{ name: 'id', label: 'Who leaves', kind: 'select', options: (d.people ?? []).filter((x) => x !== d.me) }, { name: 'transferTo', label: 'Their open work passes to', kind: 'select', options: [{ value: '', label: 'Nobody yet' }, ...(d.people ?? []).map((x) => ({ value: x, label: x }))] }]} /> : null}>
       {d.leaving?.length ? <Rows>{d.leaving.map((x) => <Row key={x.id} name={x.id} note={x.ready ? `${x.decision} is approved` : `${x.decision ?? 'No decision'} waits for an approval`}>
@@ -109,7 +128,7 @@ function Drive() {
   if (!r) return <LoadingState />;
   if (r.connected === false) return <Box icon={HardDrive} title="Google Drive" about={about}><p className="text-sm text-muted-foreground">Not connected. <Link to="/connections" className="underline">Connect it on the Connections page</Link>.</p></Box>;
   const plan = r.plan, apply = async () => { if (plan) await perform(() => act('drive-apply', { hash: plan.hash, places, close, confirm: true }), again); };
-  return <Box icon={FolderTree} title="Google Drive" about={about} action={<Button variant="outline" onClick={() => { setR(null); again(); }}><RefreshCw />Look again</Button>}>
+  return <Box icon={FolderTree} title="Put the Drive in order" about={about} action={<Button variant="outline" onClick={() => { setR(null); again(); }}><RefreshCw />Look again</Button>}>
     {working ? <Notice tone="info">{r.job!.what}. It takes a few minutes; you can leave this page.</Notice> : null}
     {r.job?.state === 'done' ? <Notice tone={r.job.failed?.length ? 'warning' : 'info'}>{r.job.said}{r.job.failed?.length ? <ul className="mt-1 list-disc pl-4">{r.job.failed.slice(0, 20).map((f) => <li key={f}>{f}</li>)}</ul> : null}</Notice> : null}
     {plan ? <>
@@ -157,17 +176,17 @@ function Checked({ d, reload }: { d: Data; reload: () => void }) {
 
 export function AccessPage() {
   const header = <PageHeader icon={KeyRound} title="Access" description="Who can open what in the company, and why." />;
-  if (!onHost) return <>{header}<OnlyOnServer what="Access" path="/access" /></>;
+  if (!onHost) return <>{header}<OnlyOnServer what="Access is" path="/access" /></>;
   return <>{header}<Read /></>;
 }
 function Read() {
-  const data = useApi<Data>('access');
+  const data = useApi<Data>('access'), more = useApi<More>(data.data?.sees ? 'access-more' : null), m = more.data, again = () => { data.reload(); more.reload(); };
   return <Loader loaded={data}>{(d) => <PageTabs label="Parts of access" tabs={[
-    { id: 'overview', label: 'Overview', content: () => <>{d.sees ? <Checked d={d} reload={data.reload} /> : null}<Box icon={UserRound} title="What you can open" about="And what gives it to you."><Holds p={d.mine} you /></Box></> },
+    { id: 'overview', label: 'Overview', content: () => <>{m ? <Requests m={m} reload={again} /> : null}{d.sees ? <Checked d={d} reload={again} /> : null}{m ? <Suggestions m={m} reload={again} /> : null}<MyAccess /><Box icon={UserRound} title="What you can open" about="And what gives it to you."><Holds p={d.mine} you /></Box></> },
     { id: 'documents', label: 'Documents', show: d.sees || d.decides, content: () => <Documents d={d} reload={data.reload} /> },
-    { id: 'people', label: 'People', show: d.sees, content: () => <People d={d} reload={data.reload} /> },
-    { id: 'github', label: 'GitHub', show: d.mine.runs, content: () => <RepoAccess /> },
-    { id: 'drive', label: 'Google Drive', show: d.owner, content: () => <Drive /> },
+    { id: 'people', label: 'People', show: d.sees, content: () => <People d={d} m={m} reload={again} /> },
+    { id: 'github', label: 'GitHub', show: d.mine.runs, content: () => <><AllRepos m={m} reload={again} />{m ? <Suggestions m={m} only={(x) => x.where === 'GitHub'} title="Suggested on GitHub" reload={again} /> : null}<RepoAccess people={m?.accounts.map((x) => x.id) ?? []} changed={more.reload} /></> },
+    { id: 'drive', label: 'Google Drive', show: d.owner, content: () => <>{m?.drive ? <><DriveFolders m={m} to={d.to} reload={again} /><Suggestions m={m} only={(x) => x.where === 'Google Drive'} title="Suggested in the Drive" reload={again} /></> : null}<Drive /></> },
     { id: 'staff', label: 'Staff records', show: d.sees, content: () => <Staff d={d} reload={data.reload} /> },
   ]} />}</Loader>;
 }

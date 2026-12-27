@@ -4,6 +4,7 @@
  * change files only when the person turned edits on for the session.
  */
 import type { Provider as CanonicalProvider } from '../capacity/accounts.ts';
+import { EDIT_MARK, planLines, saidLines, type Task } from './transcript.ts';
 
 /** The providers the pane can drive; the same `Provider` type as the rest of the product, minus `other`. */
 export type PaneProvider = Exclude<CanonicalProvider, 'other'>;
@@ -30,12 +31,14 @@ export type PaneEvent =
   | { kind: 'session'; id: string; model?: string; commands?: string[] }
   | { kind: 'text'; text: string; sub?: boolean }
   /** `id` is the provider's own id for the call, when it gives one: the end of the call is matched to it. */
-  | { kind: 'tool'; name: string; detail: string; sub?: boolean; id?: string; /** The call that started the sub-agent making this one. */ parent?: string }
+  | { kind: 'tool'; name: string; detail: string; sub?: boolean; id?: string; /** The call that started the sub-agent making this one. */ parent?: string; /** Lines an edit takes out and puts in, each led by - or +. */ edit?: string[] }
   /** A sub-agent was started: its name, and the model the agent named for that call, when it named one. */
   | { kind: 'subagent'; name: string; model?: string }
-  | { kind: 'tool-end'; id: string; ok: boolean; /** What the tool gave back, for providers that send it. */ output?: string }
+  | { kind: 'tool-end'; id: string; ok: boolean; /** What the tool gave back, for providers that send it. */ output?: string; /** How long it took, when the provider says so. */ ms?: number }
+  /** What the agent thought before it answered, when its program shows that. */
+  | { kind: 'thought'; text: string }
   /** The agent's own task list, as it last wrote it; a provider that has none never sends this. */
-  | { kind: 'plan'; tasks: { title: string; status: 'pending' | 'in_progress' | 'completed' }[]; sub?: boolean }
+  | { kind: 'plan'; tasks: Task[]; sub?: boolean }
   | { kind: 'error'; text: string }
   | { kind: 'done' }
   | { kind: 'delta'; text: string }
@@ -49,10 +52,35 @@ export type PaneEvent =
 
 type Json = Record<string, unknown>;
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** What a call was given, in a line: the file, the command, what was looked for and where. */
 const short = (v: unknown): string => {
   const o = (v ?? {}) as Json;
-  return (text(o.file_path) || text(o.command) || text(o.pattern) || text(o.description) || text(o.prompt) || '').split('\n')[0]!.slice(0, 300);
+  const place = text(o.path) || text(o.dir_path) || text(o.directory);
+  const looked = text(o.pattern) || text(o.query);
+  const said = text(o.file_path) || text(o.filePath) || text(o.absolute_path) || text(o.notebook_path) || text(o.command) || (looked && place ? `${looked} in ${place}` : looked)
+    || text(o.url) || place || text(o.skill) || text(o.description) || text(o.prompt) || text(o.name) || (Object.values(o).find((x): x is string => typeof x === 'string' && x.trim() !== '') ?? '');
+  const lines = said.trim().split('\n');
+  return `${lines[0]!.trimEnd().slice(0, 300)}${lines.length > 1 && text(o.command) ? ' …' : ''}`;
 };
+
+const MOST_EDIT = 14;
+/** The lines an edit changes, without those it leaves as they were at its start and end; a long one is cut and says so. */
+export function editLines(input: unknown): string[] {
+  const o = (input ?? {}) as Json, edits = Array.isArray(o.edits) ? o.edits as Json[] : [o];
+  const patch = text(o.patchText) || text(o.patch);
+  const all = patch ? patch.split('\n').filter((l) => /^[+-](?![+-]{2} )/.test(l)).map((l) => `${l[0]} ${l.slice(1).replace(/\r$/, '').slice(0, 200)}`) : edits.flatMap((e) => {
+    const old = e.old_string ?? e.oldString;
+    const was = text(old).split('\n'), now = (old === undefined ? text(o.content) : text(e.new_string ?? e.newString)).split('\n');
+    while (was.length && now.length && was[0] === now[0]) { was.shift(); now.shift(); }
+    while (was.length && now.length && was.at(-1) === now.at(-1)) { was.pop(); now.pop(); }
+    const lead = (sign: string, l: string[]): string[] => (l.length === 1 && !l[0] ? [] : l.map((x) => `${sign} ${x.replace(/\r$/, '').slice(0, 200)}`));
+    return [...lead('-', was), ...lead('+', now)];
+  });
+  return all.length > MOST_EDIT ? [...all.slice(0, MOST_EDIT - 1), `  … ${all.length - MOST_EDIT + 1} more lines`] : all;
+}
+
+const EDITS = /^(edit|multiedit|write|write_file|replace|patch|apply_patch)$/i;
+const editOf = (tool: string, input: unknown): { edit?: string[] } => { const edit = EDITS.test(tool) ? editLines(input) : []; return edit.length ? { edit } : {}; };
 
 /** The sub-agent a tool call starts, for the programs that start one with a tool of its own. */
 function startsAgent(tool: string, input: unknown): PaneEvent[] {
@@ -67,11 +95,12 @@ function resultText(content: unknown): string {
   return Array.isArray(content) ? content.filter((b): b is Json => (b as Json)?.type === 'text').map((b) => text(b.text)).join('\n') : '';
 }
 
-/** The tasks of a TodoWrite call, kept to the three states that tool has. */
-function todos(input: unknown): Extract<PaneEvent, { kind: 'plan' }>['tasks'] {
+const PLANS = /^(todowrite|write_todos)$/i;
+/** The tasks of a call that writes the agent's list, kept to three states; one that was given up is no longer listed. */
+function todos(input: unknown): Task[] {
   const list = ((input ?? {}) as Json).todos;
   if (!Array.isArray(list)) return [];
-  return list.flatMap((t: Json) => (text(t.content) ? [{ title: text(t.content).slice(0, 200), status: t.status === 'completed' ? 'completed' as const : t.status === 'in_progress' ? 'in_progress' as const : 'pending' as const }] : [])).slice(0, 50);
+  return list.filter((t: Json) => t.status !== 'cancelled').flatMap((t: Json) => (text(t.content) || text(t.description) ? [{ title: (text(t.content) || text(t.description)).slice(0, 200), status: t.status === 'completed' ? 'completed' as const : t.status === 'in_progress' ? 'in_progress' as const : 'pending' as const }] : [])).slice(0, 50);
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
@@ -99,6 +128,37 @@ function windowsOf(info: Json): PaneEvent[] {
 /** Whether a shell command runs tests or checks. */
 export const isTestCommand = (command: string): boolean => /\b(test|tests|pytest|jest|vitest|rspec|check)\b/i.test(command) && !/\b(git|grep|cat|ls)\b/.test(command.split(/\s+/)[0] ?? '');
 
+/** A command as the person would type it, without the shell Codex runs it in. */
+const typed = (command: string): string => { const m = /^\S*(?:bash|zsh|sh)(?:\.exe)?"? -l?c (['"]?)([\s\S]*)\1$/.exec(command) ?? /^"?\S*(?:powershell|pwsh)(?:\.exe)?"?(?: -\w+)*? -Command (['"]?)([\s\S]*)\1$/i.exec(command); return m ? m[2]! : command; };
+
+/** What Codex says of one thing it does, when it starts and when it ends; `ended` adds how it went. */
+function codexItem(item: Json, ended: boolean): PaneEvent[] {
+  const id = text(item.id), kind = text(item.type), key = id ? { id } : {};
+  const failed = item.status === 'failed' || item.status === 'declined' || Boolean(item.error);
+  const over = (ok: boolean, output = ''): PaneEvent[] => (ended && id ? [{ kind: 'tool-end', id, ok, ...(output ? { output } : {}) }] : []);
+  if (kind === 'agent_message') return ended ? [{ kind: 'text', text: text(item.text) }] : [];
+  if (kind === 'reasoning') return ended && text(item.text) ? [{ kind: 'thought', text: text(item.text) }] : [];
+  if (kind === 'error') return ended ? [{ kind: 'error', text: text(item.message) }] : [];
+  if (kind === 'todo_list') {
+    const items = Array.isArray(item.items) ? item.items as Json[] : [], doing = items.findIndex((t) => !t.completed);
+    return items.length ? [{ kind: 'plan', tasks: items.map((t, i): Task => ({ title: text(t.text).slice(0, 200), status: t.completed ? 'completed' : i === doing && !ended ? 'in_progress' : 'pending' })).slice(0, 50) }] : [];
+  }
+  if (kind === 'command_execution') {
+    const command = typed(text(item.command)), detail = short({ command }), ok = typeof item.exit_code === 'number' ? item.exit_code === 0 : !failed;
+    const tests = ended && isTestCommand(detail) && typeof item.exit_code === 'number';
+    return [{ kind: 'tool', name: 'command', detail, ...key }, ...(tests ? [{ kind: 'step-id' as const, id: id || detail, command: detail }, { kind: 'step-end' as const, id: id || detail, ok }] : []), ...over(ok, text(item.aggregated_output))];
+  }
+  if (kind === 'file_change') {
+    // What changed is known once it is done, one step to a file.
+    if (!ended) return [];
+    const changes = Array.isArray(item.changes) ? item.changes as Json[] : [];
+    return changes.flatMap((c, i): PaneEvent[] => [{ kind: 'tool', name: c.kind === 'add' ? 'Write' : c.kind === 'delete' ? 'Delete' : 'Edit', detail: text(c.path), ...(id ? { id: `${id}/${i}` } : {}) }, ...(id ? [{ kind: 'tool-end' as const, id: `${id}/${i}`, ok: !failed }] : [])]);
+  }
+  if (kind === 'web_search') return ended || text(item.query) ? [{ kind: 'tool', name: 'WebSearch', detail: text(item.query), ...key }, ...over(!failed)] : [];
+  if (kind === 'mcp_tool_call') return [{ kind: 'tool', name: `mcp__${text(item.server) || 'server'}__${text(item.tool) || 'tool'}`, detail: short(item.arguments), ...key }, ...over(!failed, text((item.error as Json | undefined)?.message) || resultText((item.result as Json | undefined)?.content))];
+  return ended ? [{ kind: 'tool', name: text(item.tool) || kind || 'step', detail: short({ prompt: item.prompt }), ...key }, ...startsAgent(text(item.tool), item), ...over(!failed)] : [];
+}
+
 /** One line of a provider's output. A line that is not JSON is the program speaking for itself, and is shown. */
 export function readLine(provider: PaneProvider, line: string): PaneEvent[] {
   if (!line.trim()) return [];
@@ -118,7 +178,7 @@ export function readLine(provider: PaneProvider, line: string): PaneEvent[] {
       const filled = sub ? 0 : num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
       const context: PaneEvent[] = filled ? [{ kind: 'context', used: filled }] : [];
       return [...context, ...(((e.message as Json | undefined)?.content ?? []) as Json[]).flatMap((c): PaneEvent[] => (
-        c.type === 'text' ? [{ kind: 'text', text: text(c.text), sub }] : c.type === 'tool_use' ? [{ kind: 'tool', name: text(c.name), detail: short(c.input), sub, ...(text(c.id) ? { id: text(c.id) } : {}), ...(sub && text(e.parent_tool_use_id) ? { parent: text(e.parent_tool_use_id) } : {}) }, ...startsAgent(text(c.name), c.input), ...(text(c.name).toLowerCase() === 'todowrite' && !sub ? [{ kind: 'plan' as const, tasks: todos(c.input) }] : []), ...(isTestCommand(short(c.input)) ? [{ kind: 'step-id' as const, id: text(c.id), command: short(c.input), ...(sub ? { sub } : {}) }] : [])] : []))];
+        c.type === 'text' ? [{ kind: 'text', text: text(c.text), sub }] : c.type === 'thinking' && !sub && text(c.thinking).trim() ? [{ kind: 'thought', text: text(c.thinking) }] : c.type === 'tool_use' ? [{ kind: 'tool', name: text(c.name), detail: short(c.input), sub, ...editOf(text(c.name), c.input), ...(text(c.id) ? { id: text(c.id) } : {}), ...(sub && text(e.parent_tool_use_id) ? { parent: text(e.parent_tool_use_id) } : {}) }, ...startsAgent(text(c.name), c.input), ...(PLANS.test(text(c.name)) && !sub ? [{ kind: 'plan' as const, tasks: todos(c.input) }] : []), ...(isTestCommand(short(c.input)) ? [{ kind: 'step-id' as const, id: text(c.id), command: short(c.input), ...(sub ? { sub } : {}) }] : [])] : []))];
     }
     if (type === 'stream_event') {
       const d = ((e.event as Json | undefined)?.delta ?? {}) as Json;
@@ -137,8 +197,12 @@ export function readLine(provider: PaneProvider, line: string): PaneEvent[] {
     if (type === 'tool_use') {
       const state = (part.state ?? {}) as Json;
       const detail = short(state.input);
-      return [{ kind: 'tool', name: text(part.tool), detail }, ...startsAgent(text(part.tool), state.input), ...(isTestCommand(detail) ? [{ kind: 'step-id' as const, id: text(part.id), command: detail }, { kind: 'step-end' as const, id: text(part.id), ok: state.status !== 'error' }] : [])];
+      const id = text(part.callID) || text(part.id), time = (state.time ?? {}) as Json, ok = state.status !== 'error', took = num(time.end) - num(time.start);
+      const output = text(state.output) || text(state.error);
+      const ended: PaneEvent[] = id ? [{ kind: 'tool-end', id, ok, ...(output ? { output } : {}), ...(num(time.start) && took > 0 ? { ms: took } : {}) }] : [];
+      return [{ kind: 'tool', name: text(part.tool), detail, ...editOf(text(part.tool), state.input), ...(id ? { id } : {}) }, ...startsAgent(text(part.tool), state.input), ...(PLANS.test(text(part.tool)) ? [{ kind: 'plan' as const, tasks: todos(state.input) }] : []), ...ended, ...(isTestCommand(detail) ? [{ kind: 'step-id' as const, id: text(part.id), command: detail }, { kind: 'step-end' as const, id: text(part.id), ok: state.status !== 'error' }] : [])];
     }
+    if (type === 'reasoning') return text(part.text).trim() ? [{ kind: 'thought', text: text(part.text) }] : [];
     if (type === 'step_finish') {
       const t = (part.tokens ?? {}) as Json;
       const cache = (t.cache ?? {}) as Json;
@@ -148,16 +212,7 @@ export function readLine(provider: PaneProvider, line: string): PaneEvent[] {
     if (type === 'error') return [{ kind: 'error', text: text(((e.error as Json | undefined)?.data as Json | undefined)?.message) || text((e.error as Json | undefined)?.message) || text((e.error as Json | undefined)?.name) }];
   } else if (provider === 'codex') {
     if (type === 'thread.started') return [{ kind: 'session', id: text(e.thread_id) }];
-    if (type === 'item.completed') {
-      const item = (e.item ?? {}) as Json;
-      if (item.type === 'agent_message') return [{ kind: 'text', text: text(item.text) }];
-      if (item.type === 'command_execution') {
-        const command = text(item.command).slice(0, 100);
-        return [{ kind: 'tool', name: 'command', detail: command }, ...(isTestCommand(command) && typeof item.exit_code === 'number' ? [{ kind: 'step-id' as const, id: command, command }, { kind: 'step-end' as const, id: command, ok: item.exit_code === 0 }] : [])];
-      }
-      if (item.type === 'error') return [{ kind: 'error', text: text(item.message) }];
-      return [{ kind: 'tool', name: text(item.type), detail: '' }, ...startsAgent(text(item.tool), item)];
-    }
+    if (type === 'item.started' || type === 'item.updated' || type === 'item.completed') return codexItem((e.item ?? {}) as Json, type === 'item.completed');
     if (type === 'turn.completed') {
       const u = (e.usage ?? {}) as Json;
       return [...used(Math.max(0, num(u.input_tokens) - num(u.cached_input_tokens)), num(u.output_tokens), num(u.cached_input_tokens), 0), { kind: 'done' }];
@@ -166,22 +221,33 @@ export function readLine(provider: PaneProvider, line: string): PaneEvent[] {
     if (type === 'turn.started' || type.startsWith('item.')) return [];
   } else {
     if (type === 'init') return [{ kind: 'session', id: text(e.session_id) }];
-    if (type === 'message') return e.role === 'assistant' ? [{ kind: 'text', text: text(e.content) }] : [];
+    if (type === 'message') return e.role === 'assistant' ? [{ kind: e.delta === true ? 'delta' : 'text', text: text(e.content) }] : [];
     if (type === 'tool_use') {
       const detail = short(e.parameters);
-      return [{ kind: 'tool', name: text(e.tool_name), detail }, ...startsAgent(text(e.tool_name), e.parameters), ...(isTestCommand(detail) ? [{ kind: 'step-id' as const, id: text(e.tool_id), command: detail }] : [])];
+      return [{ kind: 'tool', name: text(e.tool_name), detail, ...editOf(text(e.tool_name), e.parameters), ...(text(e.tool_id) ? { id: text(e.tool_id) } : {}) }, ...startsAgent(text(e.tool_name), e.parameters), ...(PLANS.test(text(e.tool_name)) ? [{ kind: 'plan' as const, tasks: todos(e.parameters) }] : []), ...(isTestCommand(detail) ? [{ kind: 'step-id' as const, id: text(e.tool_id), command: detail }] : [])];
     }
     if (type === 'error') return [{ kind: 'error', text: text(e.message) }];
-    if (type === 'result') return [{ kind: 'done' }];
-    if (type === 'tool_result') return [{ kind: 'step-end', id: text(e.tool_id), ok: e.status !== 'error' }];
+    if (type === 'result') {
+      const s = (e.stats ?? {}) as Json, cached = num(s.cached);
+      return [...used(Math.max(0, num(s.input_tokens) - cached), num(s.output_tokens), cached, 0), ...(e.status === 'error' ? [{ kind: 'error' as const, text: text((e.error as Json | undefined)?.message) || 'the reply failed' }] : []), { kind: 'done' }];
+    }
+    if (type === 'tool_result') {
+      const ok = e.status !== 'error', output = text(e.output) || text((e.error as Json | undefined)?.message);
+      return [{ kind: 'step-end', id: text(e.tool_id), ok }, { kind: 'tool-end', id: text(e.tool_id), ok, ...(output ? { output } : {}) }];
+    }
   }
   return [{ kind: 'unknown', type }];
 }
 
+const MOST_THOUGHT = 60;
+/** An event as the transcript keeps it. What the agent says is told apart from what is said about it. */
 export function showEvent(e: PaneEvent): string[] {
-  if (e.kind === 'text') return e.text.split('\n').map((l) => (e.sub ? `    ${l}` : l));
-  if (e.kind === 'tool') return [`${e.sub ? '    ' : ''}> ${e.name} ${e.detail}`.trimEnd()];
-  if (e.kind === 'error') return [`! ${e.text}`];
+  if (e.kind === 'text') return e.sub ? e.text.split('\n').map((l) => `    ${l}`) : saidLines(e.text);
+  // The list itself is shown in place of the call that wrote it.
+  if (e.kind === 'tool') return PLANS.test(e.name) && !e.sub ? [] : [`${e.sub ? '    ' : ''}> ${e.name} ${e.detail}`.trimEnd(), ...(e.sub ? [] : (e.edit ?? []).map((l) => `${EDIT_MARK}${l}`))];
+  if (e.kind === 'plan') return e.sub ? [] : planLines(e.tasks);
+  if (e.kind === 'thought') { const all = e.text.split('\n').filter((l) => l.trim()); return [...all.slice(0, MOST_THOUGHT), ...(all.length > MOST_THOUGHT ? [`… ${all.length - MOST_THOUGHT} more lines`] : [])].map((l) => `∴ ${l.trim()}`); }
+  if (e.kind === 'error') return e.text.split('\n').filter((l) => l.trim()).slice(0, 12).map((l) => `! ${l}`);
   if (e.kind === 'denied') return [`! ${e.tool} was not allowed. To allow it: allow ${e.tool}, then ask again`];
   return [];
 }

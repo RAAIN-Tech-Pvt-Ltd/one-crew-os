@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { composeServices, discoverServices, procfileServices } from '../src/core/services/discover.ts';
 import { linesOf, serviceOf, splitTarget } from '../src/core/services/streams.ts';
-import { barRows, tabsLine, type ServiceStatus } from '../src/core/services/bar.ts';
+import { barRows, type ServiceStatus } from '../src/core/services/bar.ts';
 import { servicePanel } from '../src/core/services/panel.ts';
 
 const COMPOSE = `# comment
@@ -66,15 +66,10 @@ test('the status bar keeps every service whichever tab is open', () => {
     { name: 'worker', state: 'running', health: 'down', restarts: 2, lastError: 'exit 1' },
     { name: 'gateway', state: 'stopped', port: 8080 },
   ];
-  const names = st.map((s) => s.name);
   const bar = barRows(st, 80);
   assert.equal(bar.length, 3);
   assert.match(bar[0]!, /api\s+running\s+:8787\s+up/);
   assert.match(bar[1]!, /^! worker.*restarts 2\s+exit 1/);
-  for (const tab of [undefined, 'api', 'worker', 'gateway']) {
-    assert.match(tabsLine(names, tab, 80), tab ? new RegExp(`\\[${tab}\\]`) : /\[all\]/);
-    assert.deepEqual(barRows(st, 80), bar, 'the bar does not change with the tab');
-  }
   assert.ok(barRows(st, 20).every((r) => r.length <= 20));
 });
 
@@ -88,8 +83,8 @@ test('the service panel keeps every service in its bar whichever tab is open, an
   assert.equal(all.bar.length, 3);
   assert.match(all.bar[0]!, /api .*:8787 +up/);
   assert.match(all.bar[2]!, /^! gateway/, 'a port that does not answer is marked');
-  assert.equal(all.tabs.startsWith('[all]'), true);
-  assert.match(one.tabs, /\[worker\]/);
+  assert.equal(all.active, undefined);
+  assert.equal(one.active, 'worker');
   assert.deepEqual(one.lines, ['worker | w']);
   assert.equal(all.lines.length, 4);
   assert.equal(servicePanel(defs, true, probe, out, 'nope', 100)!.active, undefined, 'an unknown tab is the merged one');

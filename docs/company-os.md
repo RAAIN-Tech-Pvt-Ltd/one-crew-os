@@ -116,8 +116,8 @@ These GitHub calls are tested against a stand-in for GitHub, not yet against a r
 Lee records hours and asks for leave; Dana approves both.
 
 ```
-onecrew clockin --project app --as me
-onecrew clockout --as me
+onecrew clockin --project app
+onecrew clockout
 onecrew timesheet submit --as me
 onecrew hr leave request --from 2026-12-24 --to 2026-12-26 --kind annual --reason "family visit" --as me
 ```

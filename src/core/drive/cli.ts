@@ -8,7 +8,8 @@ import type { DriveApi } from './api.ts';
 import { describe, index, mayOpen, passes, type Person } from './access.ts';
 import { setUp, writeSheet } from './company-drive.ts';
 import { GoogleDrive } from './google.ts';
-import { depthOf, expand, readConfig, writeConfig, type DriveConfig, type Expanded } from './layout.ts';
+import { companyLayout, structureOf } from './grants.ts';
+import { depthOf, readConfig, writeConfig, type DriveConfig, type Expanded } from './layout.ts';
 import { StandInDrive } from './standin.ts';
 import { companyFile } from '../company/home.ts';
 
@@ -34,7 +35,7 @@ export function connect(root: string, _config: DriveConfig, env: NodeJS.ProcessE
 /** The company Drive with its layout, once a folder is mapped; nothing when the company has set none up. */
 export function driveOf(root: string, env: NodeJS.ProcessEnv = process.env): { api: DriveApi; config: DriveConfig; layout: Expanded[] } | undefined {
   const config = readConfig(root);
-  return Object.keys(config.folders).length ? { api: connect(root, config, env), config, layout: expand(employees(root), config.departments) } : undefined;
+  return Object.keys(config.folders).length ? { api: connect(root, config, env), config, layout: companyLayout(root, config) } : undefined;
 }
 
 export function person(root: string, who: string | undefined): Person {
@@ -50,7 +51,7 @@ export async function driveCommand(args: string[], root: string, out: (t: string
   try {
     const config = readConfig(root);
     const people = employees(root);
-    const layout = expand(people, config.departments);
+    const layout = structureOf(root, config);
     if (sub === 'layout') {
       const p = flag(args, 'as') ? person(root, flag(args, 'as')) : undefined;
       for (const e of layout) {

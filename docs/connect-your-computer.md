@@ -112,7 +112,27 @@ Then open **Releases** on the server.
 
 ## What the server can see
 
-Your files, code and agent sign-ins stay on your computer. If you allow runs, the server also gets what the Test and release
+Your files, code and agent sign-ins stay on your computer. While you are signed in and OneCrew runs, it sends by itself:
+
+| Sent | Who sees it |
+| --- | --- |
+| names, counts and states of your projects and agent runs | whoever may see those projects in the company |
+| the titles in your Inbox | you |
+| your agent conversations, notes and rules, with secrets masked | you, on the **Agents** page |
+| clocking in and out, also what you did offline, with its own time | you and whoever approves your week |
+
+Whoever runs the server machine can read its disk. Connecting turns the conversations on; turn them off, or all of it:
+
+```
+onecrew host sync conversations off
+onecrew host sync off
+```
+
+`onecrew host sync` says when it last worked and what still waits. **Server** in the web app has the same switches.
+Conversations already kept are deleted on the server's **Agents** page. `onecrew host conversations` lists them, and
+`onecrew host conversations open 1` carries one on at another computer.
+
+If you allow runs, the server also gets what the Test and release
 page shows. If your computer answers a chat question, the answer goes to the server so you can read it there.
 
 ## If something goes wrong

@@ -7,13 +7,55 @@ accounts you signed in to, and what it keeps arrives as a draft pull request wit
 
 ## Start from a ready-made job
 
+In the web app open **Scheduled jobs**, **Templates**. There are over sixty, for every department: a week in short, open invoices,
+unanswered customers, a release summary, failing tests to fix. **For you** shows the ones for your department.
+
+| Press | To |
+| --- | --- |
+| **Use it** | add it as it is; it asks only what it cannot know, such as a customer's name |
+| **Customize** | change its name, time, limit, repository or words first |
+| **Try it once** | run it now, once; it leaves only a report |
+
+There are two kinds that people use most. A **report** reads the records, documents, Drive files and GitHub work you may open, writes
+what you asked for, and changes nothing. A **coding agent** works on a repository and leaves a report or a draft pull request.
+
+In a terminal:
+
 ```
-onecrew schedule template list
+onecrew schedule template list --for finance
+onecrew schedule template use <name> --answer customer="Acme Ltd" --at "weekly mon 08:00"
 onecrew schedule add fix-tests --template fix-failing-tests --at "daily 02:00"
 ```
 
 Each template says what it does, how much it may spend and whether it changes anything. `report-only` keeps nothing, which
 makes it a safe first run.
+
+## Change a job you have
+
+On **Your jobs**, **Edit** changes everything about a job, and counts from its next run. **Pause** can end by itself on a day. **More**
+copies it, saves it as a template, takes back the last change, or removes it. **Changes** lists what was changed, and brings a removed
+job back. If someone else changed the job while you had it open, your change is refused so that theirs is not lost.
+
+```
+onecrew schedule edit my-week --at "weekly fri 15:00"
+onecrew schedule pause my-week --until 2027-01-05
+onecrew schedule undo my-week
+```
+
+A computer that was off at the time runs the job once when it is back. `--missed skip` waits for the next time instead.
+
+## Share a template
+
+**Save as template** keeps a job of yours to start others from. Write a word in braces, such as `{customer}`, where it should ask. You can
+keep it for yourself or share it with a department or everyone; from someone who does not lead the department it waits for a yes. You can
+lock its task, time, limit or what it leaves. When its words change, people with a job made from it are offered the new ones. A template
+that holds a password or an email address is not shared.
+
+## Reports on a company server
+
+The server writes them, also while your computer is off, with the company's AI account. An owner sets the most one person's reports may
+cost in a month under **Settings**, **Assistants**; it is $5 until then, and 0 switches them off. A company without an AI account can
+still use them: your own computer writes them while it is connected.
 
 ## Describe your own
 

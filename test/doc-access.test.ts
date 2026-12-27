@@ -73,7 +73,7 @@ test('a rule opens a part for a role, department, team or person, until its last
   assert.throws(() => keepApart(root, p('fin'), 'finance/payroll', false), /may not change/);
   assert.throws(() => giveAccess(root, ana, { path: '../x', to: 'everyone', level: 'view' }), /not a folder or file/);
   assert.throws(() => giveAccess(root, ana, { path: 'finance', to: 'person:nobody', level: 'view' }), /is not a role, department, team or person/);
-  endAccess(root, ana, readDocAccess(root).rules.find((r) => r.to === 'department:Finance')!.id);
+  endAccess(root, ana, readDocAccess(root).rules.find((r) => r.to === 'department:finance')!.id);
   assert.deepEqual(paths(root, p('bo')).filter((x) => x.startsWith('finance')), ['finance/payroll/pay.md']);
   setStatus(root, 'bo', 'offboarding');
   assert.deepEqual(paths(root, p('bo')), [], 'someone leaving opens nothing');

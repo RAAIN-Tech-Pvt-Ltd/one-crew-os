@@ -4,10 +4,16 @@
  */
 
 export class LineEditor {
-  buffer = '';
+  private text = '';
+  /** Where the next character goes, counted from the start of the text. */
+  cursor = 0;
   private history: string[] = [];
   private at = 0;
   private draft = '';
+
+  get buffer(): string { return this.text; }
+  /** Replaces the text, with the cursor after it. */
+  set buffer(text: string) { this.put(text, text.length); }
 
   /** Whether an earlier line is on show, recalled with the arrows. */
   get recalling(): boolean { return this.at < this.history.length && this.buffer === this.history[this.at]; }
@@ -19,12 +25,41 @@ export class LineEditor {
     this.at = this.history.length;
   }
 
-  type(text: string): void {
-    this.buffer += text;
-  }
+  /** Puts text where the cursor is. */
+  type(text: string): void { this.put(this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor), this.cursor + text.length); }
 
-  backspace(): void {
-    this.buffer = this.buffer.slice(0, -1);
+  backspace(): void { const to = this.before(); this.put(this.text.slice(0, to) + this.text.slice(this.cursor), to); }
+  /** Removes the character under the cursor. */
+  del(): void { this.put(this.text.slice(0, this.cursor) + this.text.slice(this.after()), this.cursor); }
+
+  left(): void { this.cursor = this.before(); }
+  right(): void { this.cursor = this.after(); }
+  /** To the start of this word, or of the one before. */
+  wordLeft(): void { this.cursor = this.text.slice(0, this.cursor).replace(/\S+\s*$|\s+$/, '').length; }
+  wordRight(): void { this.cursor += /^\s*\S*/.exec(this.text.slice(this.cursor))![0].length; }
+  /** To the start and the end of the line the cursor is on. */
+  home(): void { this.cursor = this.text.slice(0, this.cursor).lastIndexOf('\n') + 1; }
+  end(): void { const at = this.text.indexOf('\n', this.cursor); this.cursor = at < 0 ? this.text.length : at; }
+  dropWord(): void { const from = this.cursor; this.wordLeft(); this.put(this.text.slice(0, this.cursor) + this.text.slice(from), this.cursor); }
+  /** Removes what stands before the cursor on its line. */
+  dropLine(): void { const from = this.cursor; this.home(); this.put(this.text.slice(0, this.cursor) + this.text.slice(from), this.cursor); }
+
+  private cleared = '';
+  /** Empties the text; `yank` brings it back. */
+  clear(): void { this.cleared = this.text; this.put('', 0); }
+  yank(): void { if (this.cleared) this.type(this.cleared); }
+
+  private put(text: string, cursor: number): void { this.text = text; this.cursor = cursor; }
+  // A character of two code units, such as an emoji, is one step.
+  private before(): number { return this.cursor - ([...this.text.slice(0, this.cursor)].at(-1)?.length ?? 0); }
+  private after(): number { return this.cursor + ([...this.text.slice(this.cursor, this.cursor + 2)][0]?.length ?? 0); }
+
+  /** Moves the cursor a line up or down in a text of several lines; false when it is on the first or last one. */
+  private line(by: -1 | 1): boolean {
+    const lines = this.text.split('\n'), above = this.text.slice(0, this.cursor).split('\n'), at = above.length - 1, to = lines[at + by];
+    if (to === undefined) return false;
+    this.cursor = lines.slice(0, at + by).reduce((n, l) => n + l.length + 1, 0) + Math.min(to.length, above[at]!.length);
+    return true;
   }
 
   /** Returns the line and remembers it (once, when repeated). */
@@ -38,12 +73,14 @@ export class LineEditor {
   }
 
   up(): void {
+    if (this.line(-1)) return;
     if (!this.at) return;
     if (this.at === this.history.length) this.draft = this.buffer;
     this.buffer = this.history[--this.at] as string;
   }
 
   down(): void {
+    if (this.line(1)) return;
     if (this.at >= this.history.length) return;
     this.at++;
     this.buffer = this.at === this.history.length ? this.draft : (this.history[this.at] as string);

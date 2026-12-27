@@ -10,6 +10,7 @@ import { fixLine, hintsFor } from './hints.ts';
 import { table, type Action, type Hit, type Seg } from './table.ts';
 import { workTable } from './workview.ts';
 import type { JobsKpi } from '../core/schedule/overview.ts';
+import { dayCommands, dayLine, type DayAnswer } from '../core/company/day.ts';
 
 /** Where the work stands: open items and the latest commits. */
 export interface Overview {
@@ -21,6 +22,8 @@ export interface Overview {
   inbox?: InboxLine[];
   /** Why the Inbox could not be read; shown in its place rather than an empty Inbox. */
   inboxError?: string;
+  /** The person's own working day, for somebody who works for a company here. */
+  day?: DayAnswer | undefined;
   /** The repository has never been set up, so its standards, rules and companions are off. */
   notSetUp?: boolean;
 }
@@ -94,8 +97,8 @@ export function homeRows(s: StatusView, accounts: { id: string; provider: string
   const ordered = [...tasks.filter((t) => t.status !== 'ready'), ...tasks.filter((t) => t.status === 'ready')];
   const workRows = (n: number): HomeRow[] => workTable(ordered.slice(0, n).map((t) => ({ ...t, title: clean(t.title) })), width);
   // A command with a <placeholder> is put in the input up to it, for the person to finish.
-  const commandRows = (list: [string, string][]): HomeRow[] => table([{ head: 'COMMAND', width: 24 }, { head: 'WHAT IT DOES' }],
-    list.map(([c, d]) => ({ cells: [c, d], actions: [{ label: 'use', command: c.replace(/<.*$/, '') }], command: c.replace(/<.*$/, '') })), width);
+  const commandRows = (list: [string, string][], ready: (c: string) => boolean = () => false): HomeRow[] => table([{ head: 'COMMAND', width: 24 }, { head: 'WHAT IT DOES' }],
+    list.map(([c, d]) => ({ cells: [c, d], actions: [ready(c) ? { label: 'run', command: c, run: true } : { label: 'use', command: c.replace(/<.*$/, '') }], command: c.replace(/<.*$/, '') })), width);
   const fixes = projects.filter((x) => x.kind === 'failed').map((x): HomeRow => ({ text: `  fix ${x.p.name}:  ${x.e?.note ? `${x.e.note}.  ` : ''}${fixLine(hintsFor(x.e, x.p.name))}`, color: 'yellow' }));
 
   const summary: HomeRow = { text: `${count('running')} running   ${count('failed')} failed   ${count('stopped')} stopped`, color: count('failed') ? 'red' : 'green' };
@@ -109,13 +112,18 @@ export function homeRows(s: StatusView, accounts: { id: string; provider: string
       ? [title(`Inbox: ${items.length} item${items.length === 1 ? '' : 's'} for you`),
         ...table([{ head: 'ITEM', width: 6 }, { head: 'SEVERITY', width: 9 }, { head: 'ROLE', width: 18 }, { head: 'WHAT' }],
           items.slice(0, INBOX_SHOWN).map((i) => ({ color: tone(i.severity), cells: [i.id, i.severity, i.role, clean(i.title)], actions: [{ label: 'show', command: `inbox show ${i.id}`, run: true }] })), width),
-        { text: `  ${fitParts([...(items.length > INBOX_SHOWN ? [`${items.length - INBOX_SHOWN} more: inbox`] : []), 'inbox approve <item> acts', 'inbox reject <item> --reason "<why>" dismisses'], width - 3)}`, color: 'darkgray' },
+        { text: `  ${fitParts([...(items.length > INBOX_SHOWN ? [`${items.length - INBOX_SHOWN} more: inbox`] : []), 'inbox approve <item> acts', 'inbox reject <item> --reason "<why>" dismisses', 'inbox pause <item> stops it coming back for a week'], width - 3)}`, color: 'darkgray' },
         gap]
       : [];
   // Said in the deck too: the notice printed before it opened is hidden behind it, and gone once the screen clears.
   const setupRows: HomeRow[] = overview.notSetUp ? [{ text: fitParts(['This repository is not set up yet, so standards, rules and companions are off', 'setup walks you through it', 'init takes the defaults'], width - 1), color: 'yellow' }, gap] : [];
+  const day = overview.day;
+  const dayRows: HomeRow[] = !day ? [] : 'problem' in day ? [title('Your day'), { text: `  ${clean(day.problem)}`, color: 'yellow' }, gap]
+    : [title(fitParts([`Your day: ${dayLine(day.day)}`], width - 1)), ...commandRows([...dayCommands(day.day), ['next', 'what to do next, and why'], ['history', 'find a past chat with an agent']], (c) => !c.includes('<')), gap];
   const rows: HomeRow[] = [...setupRows, ...inboxRows, ...waiting.map((w): HomeRow => ({ text: `  ${w}`, color: 'yellow', project: 'agents' })), ...fixes];
   if (rows.length === setupRows.length) rows.push({ text: 'Nothing needs you right now. Roles you turn on report here: role list', color: 'green' });
+  // What a person does most days comes before everything that can wait.
+  if (dayRows.length) rows.splice(setupRows.length, 0, ...dayRows);
   const k = overview.automations;
   if (k && !k.total) rows.push(gap, title('Automations'), { text: '  No automations yet   ·   open Work > Scheduled jobs to start one from a template ›', color: 'gray', project: '+jobs' });
   if (k?.total) rows.push(gap, title('Automations'), { text: `  ${k.total} job${k.total === 1 ? '' : 's'}  ·  ${k.working} working  ·  ${k.waiting} waiting  ·  ${k.held} held back  ·  ${k.failed} failed  ·  ${k.paused} paused${k.notices ? `  ·  ${k.notices} new notice${k.notices === 1 ? '' : 's'}: schedule notices` : ''}  ·  Work > Scheduled jobs ›`, color: k.failed ? 'red' : k.working + k.waiting ? 'cyan' : 'gray', project: '+jobs' });

@@ -40,7 +40,7 @@ export const companyRecord = (root: string, name: string): string => ((STAFF as 
  * Who works here, what they were approved for and what they may open. Once a company server keeps these itself, they are
  * in its closed data folder and no longer in the repository, where everyone who can open it reads them.
  */
-export const STAFF = ['employees.json', 'github-org.json', 'decisions.json', 'hiring.json', 'invites.json', 'onboarding.json', 'authority.json', 'document-access.json', 'sign-in.json'] as const;
+export const STAFF = ['employees.json', 'github-org.json', 'decisions.json', 'hiring.json', 'invites.json', 'onboarding.json', 'authority.json', 'document-access.json', 'drive-access.json', 'access-requests.json', 'sign-in.json'] as const;
 const homes = new Map<string, string>();
 /** The data folder a server was started with, when it is not this account's own. */
 export const useStaffHome = (root: string, home: string): void => { homes.set(normalizeRoot(root), home); };

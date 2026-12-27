@@ -5,7 +5,8 @@ import { proveActor, SIGN_IN_OWNERS } from '../company/signin-rule.ts';
 import { SECRET_ENV, type Fetch } from '../delivery/services.ts';
 import { connect as connectDrive } from '../drive/cli.ts';
 import { GoogleDrive } from '../drive/google.ts';
-import { expand, readConfig } from '../drive/layout.ts';
+import { companyLayout } from '../drive/grants.ts';
+import { readConfig } from '../drive/layout.ts';
 import { parseFlags } from '../flags.ts';
 import { appendAudit, readAudit } from '../hub/audit.ts';
 import { dataHome } from '../paths.ts';
@@ -47,7 +48,7 @@ export function connectors(root: string, io: Omit<ConnectorIO, 'out'> = {}): Con
   const env = io.env ?? process.env, config = readConfig(root), drive = connectDrive(root, config, env), slack = allowed(root).slack;
   const token = slack && secretNamed(slack.secretEnv, env, () => io.secrets ?? secretStore(io.home ?? dataHome(), env));
   return [
-    driveConnector(drive, expand(employees(root), config.departments), config, drive instanceof GoogleDrive ? drive.account : ''),
+    driveConnector(drive, companyLayout(root, config), config, drive instanceof GoogleDrive ? drive.account : ''),
     slackConnector(token, io.fetch ?? fetch, slack ? `its token ${slack.secretEnv} is missing (onecrew social secret set ${slack.secretEnv})` : 'a company owner allows it with onecrew company connector connect slack'),
   ];
 }

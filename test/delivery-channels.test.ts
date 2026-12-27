@@ -140,8 +140,9 @@ test('the real mail conversation signs in only over an encrypted connection', { 
     const port = await new Promise<string>((ok) => p.stdout.once('data', (d: Buffer) => ok(d.toString().trim())));
     return { port: Number(port), log };
   };
-  // The stand-in rewrites its log as it goes, so a read can catch it half written; that read counts as nothing seen yet.
-  const seen = (log: string): { cmd?: string; arg?: string; line?: string; secure: boolean }[] => { try { return JSON.parse(readFileSync(log, 'utf8')); } catch { return []; } };
+  // The stand-in rewrites its log as it goes, so a read can catch it half written; what was read whole before counts then.
+  const whole = new Map<string, { cmd?: string; arg?: string; line?: string; secure: boolean }[]>();
+  const seen = (log: string): { cmd?: string; arg?: string; line?: string; secure: boolean }[] => { try { whole.set(log, JSON.parse(readFileSync(log, 'utf8'))); } catch { /* half written, or not there yet */ } return whole.get(log) ?? []; };
   const until = async (log: string, done: (e: { cmd?: string }[]) => boolean) => { for (let i = 0; i < 40 && !done(seen(log)); i++) await new Promise((ok) => setTimeout(ok, 50)); };
   const send = (port: number, secure: boolean, pass = 'hunter2'): ReturnType<SmtpSend> => smtpSync({ host: 'localhost', port, secure, user: 'crew@acme.test', pass, from: 'crew@acme.test', to: ['dana@acme.test', 'lee@acme.test'], data: emailData(mail, msg(), 'hello'), ca });
 

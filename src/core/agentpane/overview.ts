@@ -2,7 +2,8 @@
  * What OneCrew OS itself tracked about every agent account: usage from its own ledger, the limits each provider last
  * reported, and the audit trail. A provider's own account screen is a different thing: `/usage` in an account asks it.
  */
-import { basename, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { AgentOpsStore } from '../agentops/store.ts';
 import { readWindow } from '../capacity/window.ts';
@@ -10,6 +11,7 @@ import { priceRecords } from '../ledger/claude-transcript.ts';
 import { totalTokens, type UsageRecord } from '../ledger/record.ts';
 import { LedgerStore } from '../ledger/store.ts';
 import type { Color } from '../../ui/ansi.ts';
+import { SCHEDULE_FILE } from '../schedule/file.ts';
 import { automationSummary, overview as automationOverview } from '../schedule/overview.ts';
 import { PaneStore } from './sessions.ts';
 import { stateOf } from './suggest.ts';
@@ -59,6 +61,32 @@ export async function overviewRows(root: string, accounts: readonly { id: string
   const put = (text: string, color: Color = 'gray') => rows.push({ text, color });
   const cols = (c: string[]) => [c[0]!.padEnd(16), c[1]!.padEnd(8), c[2]!.padEnd(10), c[3]!.padEnd(10), c[4]!.padEnd(15), c[5]!.padEnd(15), c[6]!].join(' ');
 
+  const automations = (): void => {
+    try {
+      for (const [i, r] of automationSummary(automationOverview(root, store.home, now)).entries()) {
+        if (i === 0) put('');
+        put(r.text, i === 0 ? 'cyan' : r.state === 'failed' ? 'red' : r.state === 'waiting' ? 'yellow' : r.state === 'running' ? 'green' : 'gray');
+      }
+    } catch (err) { put(`automations could not be read: ${(err as Error).message}`, 'red'); }
+  };
+
+  // With nothing connected and nothing used, a page of empty figures says less than how to start.
+  if (!accounts.length && !month.length) {
+    put('Connect a coding agent to start', 'cyan');
+    put('');
+    put(' Claude Code     account add claude');
+    put(' OpenAI Codex    account add codex');
+    put(' Gemini CLI      account add gemini');
+    put(' OpenCode        account add opencode');
+    put('');
+    put(' Type one of these, or click + Add account above. You sign in with the agent itself, in this window.', 'darkgray');
+    put(' A sign-in already on this computer can be used as it is: put --here after the command.', 'darkgray');
+    put('');
+    put(' Then type what you want done and press Enter. It only reads your files until you press Shift+Tab.', 'darkgray');
+    // Work that runs by itself is shown whether or not an account is connected here.
+    if (existsSync(join(root, SCHEDULE_FILE))) automations();
+    return rows;
+  }
   put('Usage and audit tracked by OneCrew OS on this computer', 'cyan');
   put(cols([' account', 'program', 'session', 'week', 'today', '7 days', '30 days']), 'darkgray');
   // An account that has usage but is no longer connected is still listed.
@@ -89,12 +117,7 @@ export async function overviewRows(root: string, accounts: readonly { id: string
   put(`Budgets (USD)         day ${b.dayUsd ?? 'none'} · task ${b.taskUsd ?? 'none'} · run ${b.runUsd ?? 'none'}   queued ${store.queue().filter((j) => j.state === 'waiting').length}`);
   if (read.skipped) put(`${read.skipped} ledger line(s) could not be read`, 'yellow');
 
-  try {
-    for (const [i, r] of automationSummary(automationOverview(root, store.home, now)).entries()) {
-      if (i === 0) put('');
-      put(r.text, i === 0 ? 'cyan' : r.state === 'failed' ? 'red' : r.state === 'waiting' ? 'yellow' : r.state === 'running' ? 'green' : 'gray');
-    }
-  } catch (err) { put(`automations could not be read: ${(err as Error).message}`, 'red'); }
+  automations();
   put('');
   put('Audit, latest first', 'cyan');
   const audit = store.auditEntries().slice(-8).reverse();

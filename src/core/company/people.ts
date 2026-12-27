@@ -32,6 +32,8 @@ export interface Employee {
   authority: Profile;
   /** Who they are in a chat service, by that service's own id, so an answer given there can be theirs. */
   contact?: Contact;
+  /** The Google account they open the company Drive with, when it is not their email here. It counts once an owner approved it. */
+  drive?: { email: string; by: string; at: string; approved?: string };
   /** The approved hiring decision that added them; absent for the people added before the first company owner. */
   decision?: string;
   /** Who added them, verified against the registry. */
@@ -95,6 +97,23 @@ export function setContact(root: string, id: string, contact: Contact): Employee
 
 /** The active employee a chat service's id belongs to, or undefined. */
 export const employeeByContact = (root: string, ch: Channel, id: string): Employee | undefined => (id ? employees(root).find((e) => e.status === 'active' && e.contact?.[ch]?.toLowerCase() === id.toLowerCase()) : undefined);
+
+/** An address GitHub made up for someone who keeps theirs private. Nothing can be sent to it or shared with it. */
+export const noAddress = (email: string): boolean => /@(users\.)?noreply\.github\.com$/i.test(email);
+/** The address the Drive shares with, or undefined when none is known. */
+export const driveAddress = (e: Pick<Employee, 'email' | 'drive'>): string | undefined => (e.drive?.approved ? e.drive.email : noAddress(e.email) ? undefined : e.email.toLowerCase());
+
+/** Says which Google account someone uses for the Drive. From anyone but an owner it waits for one, because files are shared with it. */
+export function setDriveAddress(root: string, id: string, email: string, by: string, approved: boolean, now = Date.now()): Employee {
+  const r = read(root), e = r.employees.find((x) => x.id === id), at = email.trim().toLowerCase();
+  if (!e || e.status !== 'active') throw new Error(`no active employee ${id}`);
+  if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(at) || at.length > 254 || noAddress(at)) throw new Error(`'${email}' is not an address Google Drive can share with`);
+  const other = r.employees.find((x) => x.id !== id && x.status !== 'offboarded' && (x.email.toLowerCase() === at || x.drive?.email === at));
+  if (other) throw new Error(`that address belongs to ${other.id}`);
+  const next: Employee = { ...e, drive: { email: at, by, at: new Date(now).toISOString(), ...(approved ? { approved: by } : {}) } };
+  writeJsonAtomic(regFile(root), { ...r, employees: r.employees.map((x) => (x.id === id ? next : x)) });
+  return next;
+}
 
 /** Where a person sits: their department, position and who they report to. An empty manager means no one. */
 export function setPlace(root: string, id: string, o: { department?: string; position?: string; manager?: string }): Employee {

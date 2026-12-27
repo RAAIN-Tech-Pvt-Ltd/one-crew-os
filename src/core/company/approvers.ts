@@ -4,6 +4,7 @@
  * anyone, any other listed profile only within the person's own department. Being signed in is never enough.
  */
 import { authorities } from './decisions.ts';
+import { sameDepartment } from './department-list.ts';
 import { deciding, employees, type Employee, type Resolved } from './people.ts';
 
 export type Approvable = 'timesheet' | 'leave';
@@ -23,7 +24,7 @@ export function mayApprove(root: string, approverId: string | undefined, personI
   if (approver.employee.id === person.id) throw new Error(`refused: nobody approves their own ${what}; ${person.manager ? `${person.manager}, their manager,` : 'their manager or a department lead'} can`);
   if (person.manager === approver.employee.id) return { approver, person, because: `${approver.employee.id} is ${person.id}'s manager` };
   const profiles = authorities(root).table[action] ?? [];
-  if (profiles.includes(approver.authority) && (approver.authority === 'company_owner' || approver.department === person.department)) {
+  if (profiles.includes(approver.authority) && (approver.authority === 'company_owner' || sameDepartment(approver.department, person.department))) {
     return { approver, person, because: `${approver.employee.id} is ${approver.authority}${approver.authority === 'company_owner' ? '' : ` of ${approver.department}`}` };
   }
   throw new Error(`refused: ${approver.employee.id} (${approver.authority}, ${approver.department}) may not approve ${person.id}'s ${what}. Approvers are their manager${person.manager ? ` (${person.manager})` : ''}, or ${profiles.join(' or ') || 'nobody the authority table names'}${profiles.some((p) => p !== 'company_owner') ? ` of ${person.department}` : ''}`);

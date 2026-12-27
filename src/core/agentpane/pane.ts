@@ -3,6 +3,7 @@
  * top; each account has its own sessions; the repository's context is shared by all of them. Slash commands are run
  * here when the product can do them, and typed into the account's own window when only the program can.
  */
+import { displayWidth } from '../../ui/ansi.ts';
 import { RunStore } from '../runs/store.ts';
 import { basename, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -21,9 +22,9 @@ import { capacities } from '../agentops/runner.ts';
 import { choiceFor, forbiddenProviders } from '../routing/policy.ts';
 import { parseRoute } from '../routing/route.ts';
 import { walk } from '../routing/walk.ts';
-import { askedLines, PaneStore, SESSION_MODES, type PaneSection, type PaneSession } from './sessions.ts';
+import { askedLines, PaneStore, SCREEN_LINES, SESSION_MODES, type PaneSection, type PaneSession } from './sessions.ts';
 import { ALLOWABLE, changed } from './session-set.ts';
-import { showTranscript, type Shown, type Span } from './markdown.ts';
+import { showTranscript, type Shown, type Span, wrapSpans } from './markdown.ts';
 import { fitOpencode } from './opencode.ts';
 import { history, listOutside, type Outside } from './external.ts';
 import { heldOutside, listChats, type Chat } from './history.ts';
@@ -40,7 +41,9 @@ import { chipStrip } from '../../ui/strip.ts';
 import { porcelainPath, sessionDiffLines } from './board.ts';
 import { CARD_SETTLES_MS, drawCard, offers, questionOf, type Card, type Question } from './card.ts';
 import { inOrder, sessionCells, windowed, type Cell, type ListedOutside, type ListedSession } from './list.ts';
+import { conversation, type Entry } from './conversation.ts';
 import { foldQuestions, foldSteps } from './steps.ts';
+import { arrange as readable, isSaid, taskOf, tookOf, toolName } from './transcript.ts';
 
 /** The slash commands that start with what is typed, for the account's provider; all of them when only `/` is typed. */
 export function slashMatches(provider: PaneProvider, typed: string, width: number, reported: readonly string[] = []): string {
@@ -50,7 +53,7 @@ export function slashMatches(provider: PaneProvider, typed: string, width: numbe
   return text.length > width ? `${text.slice(0, Math.max(0, width - 1))}…` : text;
 }
 
-export const PANE_HELP = 'Ctrl+K commands · / agent · ! shell · @ files · Alt+↑↓ sessions · Alt+I details';
+export const PANE_HELP = 'Shift+Tab edits  ·  / commands  ·  @ files  ·  ! shell  ·  Alt+Enter new line  ·  Alt+N new  ·  Alt+↑↓ sessions  ·  Alt+I details';
 
 /** The model a session runs and how hard it thinks: what the program reported, else what was chosen. */
 export const modelOf = (s: Pick<PaneSession, 'model' | 'effort' | 'activeModel' | 'routed'>): string => `model ${s.activeModel ?? s.model ?? s.routed?.model ?? 'default'} · thinking ${s.effort ?? s.routed?.effort ?? 'default'}`;
@@ -115,6 +118,8 @@ export const CONTEXT = '+context';
 export const HISTORY = '+history';
 export interface Account { id: string; provider: string; own?: boolean; name?: string; plan?: string; signedOut?: boolean }
 /** One row of the screen: the list of sessions, the conversation, and the details of the open session. */
+/** What was said, whole, and where the part on screen starts in it: text is selected from it past the edge of the screen. */
+export interface TalkText { rows: readonly Shown[]; top: number; head: number; seen: number }
 export interface PaneRow { nav?: Cell; left: string; spans?: Span[]; mine?: boolean; /** The run of steps this row opens. */ fold?: number; info?: Cell }
 export interface BoxRow { text: string; color: 'gray' | 'darkgray' | 'cyan' | 'yellow' | 'green' }
 
@@ -133,6 +138,9 @@ export function wrapLine(line: string, width: number): string[] {
 }
 
 export interface Strip { text: string; under: string; active: { from: number; to: number }; hits: { id: string; from: number; to: number }[] }
+
+/** The width from which the button of the session list has words. */
+const WORDS_FROM = 140;
 
 /** One cell per program in the tabs: a terminal cannot draw their logos. The name is in the account's details. */
 export const ICONS: Record<string, string> = { claude: '✻', codex: '◎', gemini: '✦', opencode: '▣' };
@@ -163,15 +171,20 @@ export function pickAccount(typed: string, accounts: readonly Account[]): Accoun
 /** The accounts, numbered, for a question that has to know which. */
 export const accountLines = (accounts: readonly Account[]): string[] => accounts.map((a, i) => ` ${i + 1}. ${accountName(a)}${a.signedOut ? ' (not signed in)' : ''}`);
 
-/** The accounts as a row of tabs with a line under it, heavy below the open one; where a click on each lands (1 based). */
-export function accountStrip(accounts: Account[], active: string, width: number, hidden = false, order: readonly string[] = []): Strip {
+/**
+ * The accounts as a row of tabs with a line under it, heavy below the open one; where a click on each lands (1 based).
+ * `hidden` says whether the list of sessions is, for the button that shows or hides it; without it there is no button.
+ */
+export function accountStrip(accounts: Account[], active: string, width: number, hidden?: boolean, order: readonly string[] = []): Strip {
   return chipStrip(arrange([
+    // First, above the list itself: the end of the row is cut off when there are many accounts. Without room for its
+    // words it is the sign alone, so it does not push the others off.
+    ...(hidden === undefined ? [] : [{ id: '+sessions', label: width < WORDS_FROM ? '☰' : hidden ? '☰ Show sessions' : '☰ Hide sessions' }]),
     { id: OVERVIEW, label: 'Overview' },
     { id: CONTEXT, label: 'Context' },
     { id: HISTORY, label: 'History' },
-    ...accounts.map((a) => ({ id: a.id, label: `${a.id === active ? '●' : '○'} ${accountName(a)}${a.signedOut ? ' · not signed in' : ''}` })),
+    ...accounts.map((a) => ({ id: a.id, label: `${a.id === active ? '●' : '○'} ${accountName(a)}${a.signedOut ? ' · signed out' : ''}` })),
     { id: '+add', label: '+ Add account' },
-    ...(hidden ? [{ id: '+sessions', label: '☰ Sessions' }] : []),
   ], (t) => t.id, order, lockedChip), active, width);
 }
 
@@ -199,10 +212,15 @@ const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '�
 
 /** What is happening while a request runs: how long, and the step it is on. */
 export function activity(lines: readonly string[], since: number, now: number): string {
-  const from = lines.map((l) => l.startsWith('you> ')).lastIndexOf(true);
-  const steps = lines.slice(from + 1).filter((l) => /^ *> /.test(l));
-  const doing = steps.length ? `${steps.at(-1)!.trim().slice(2)}` : lines.slice(from + 1).some((l) => l.trim() && !l.startsWith('     ')) ? 'writing' : 'thinking';
-  return `${SPIN[Math.floor(now / 120) % SPIN.length]} ${Math.max(0, Math.round((now - since) / 1000))}s · ${steps.length ? `step ${steps.length}: ` : ''}${doing}`;
+  const said = lines.slice(lines.map((l) => l.startsWith('you> ')).lastIndexOf(true) + 1);
+  const steps = said.filter((l) => /^ *> [A-Za-z_]/.test(l)), last = said.findLast((l) => l.trim() && !/^(⎿ |±|☰)/.test(l)) ?? '';
+  // A step that has ended is over: the agent is reading what it gave back.
+  const over = /^⎿\d+ /.test(last), step = steps.at(-1)?.trim().slice(2) ?? '';
+  const [name = '', ...about] = step.split(' ');
+  const doing = !last || last.startsWith('     ') || over ? 'thinking' : /^ *> /.test(last) ? `${toolName(name)} ${about.join(' ')}`.trimEnd() : steps.length && !isSaid(last) && !/^\w/.test(last) ? 'working' : 'writing';
+  const plan = readable(said).flatMap((l) => taskOf(l) ?? []), at = plan.findIndex((t) => t.status === 'in_progress');
+  const progress = plan.length ? ` · task ${at < 0 ? plan.filter((t) => t.status === 'completed').length : at + 1} of ${plan.length}${at < 0 ? ' done' : `: ${plan[at]!.title}`}` : '';
+  return `${SPIN[Math.floor(now / 120) % SPIN.length]} ${tookOf(Math.max(0, now - since)) || '0s'} · ${steps.length ? `step ${steps.length} · ` : ''}${doing}${progress}`;
 }
 
 export interface InputBox {
@@ -219,8 +237,27 @@ export interface InputBox {
   notice?: boolean;
 }
 
-/** The rows of the input: the box, then the line under it. */
+/** The rows of the input with one line typed: the box, then the line under it. */
 export const INPUT_ROWS = 4;
+/** A longer text grows the box this far, then scrolls inside it. */
+export const MOST_INPUT = 8;
+
+/** The typed text as rows no wider than `room`, and the row and column the cursor is on. */
+export function inputLines(typed: string, room: number, cursor = typed.length): { rows: string[]; row: number; column: number } {
+  const rows = [''];
+  let row = 0, column = 0, at = 0, wide = 0;
+  for (const ch of typed) {
+    const w = ch === '\n' ? 0 : displayWidth(ch);
+    if (ch !== '\n' && wide + w > room) { rows.push(''); wide = 0; }
+    if (at === cursor) { row = rows.length - 1; column = wide; }
+    if (ch === '\n') { rows.push(''); wide = 0; } else { rows[rows.length - 1] += ch; wide += w; }
+    at += ch.length;
+  }
+  if (cursor >= at) { row = rows.length - 1; column = wide; }
+  if (rows.length <= MOST_INPUT) return { rows, row, column };
+  const top = Math.max(0, Math.min(rows.length - MOST_INPUT, row - MOST_INPUT + 1));
+  return { rows: rows.slice(top, top + MOST_INPUT), row: row - top, column };
+}
 
 /** The hints under the input, whole: those that do not fit are left out from the end, and a lone long one ends with an ellipsis. */
 export function hintLine(text: string, width: number): string {
@@ -230,16 +267,21 @@ export function hintLine(text: string, width: number): string {
 }
 
 /** The one input of the deck, the same on every tab: a rounded box whose title says what Enter does there. */
-export function inputFrame(typed: string, width: number, o: InputBox): { rows: BoxRow[]; column: number } {
+export function inputFrame(typed: string, width: number, o: InputBox, cursor?: number): { rows: BoxRow[]; column: number; row: number } {
   const inner = Math.max(20, width - 4);
   const room = inner - 2;
-  const shown = typed.length > room - 1 ? `…${typed.slice(-(room - 2))}` : typed;
+  const text = inputLines(typed, room - 1, cursor);
   const edge = o.edge ?? 'cyan';
+  const line = (l: string, i: number): BoxRow => {
+    const t = typed ? l : o.hint.slice(0, room - 1);
+    return { text: `│ ${i ? ' ' : '>'} ${t}${' '.repeat(Math.max(0, room - 1 - displayWidth(t)))}│`, color: typed ? 'gray' : 'darkgray' };
+  };
   return {
-    column: 5 + shown.length,
+    column: 5 + text.column,
+    row: text.row,
     rows: [
       { text: `╭${titled(o.title, o.right ?? '', inner)}╮`, color: edge },
-      { text: `│ > ${(shown || o.hint).slice(0, room - 1).padEnd(room - 1)}│`, color: typed ? 'gray' : 'darkgray' },
+      ...text.rows.map(line),
       { text: `╰${'─'.repeat(inner)}╯`, color: edge },
       { text: hintLine(` ${o.below}`, width), color: o.notice ? 'yellow' : 'darkgray' },
     ],
@@ -247,8 +289,8 @@ export function inputFrame(typed: string, width: number, o: InputBox): { rows: B
 }
 
 /** The input on an account's tab: what is typed there goes to that account. */
-export function inputBox(typed: string, width: number, account: string, session: Pick<PaneSession, 'id' | 'provider' | 'edits' | 'model' | 'effort' | 'activeModel' | 'commands' | 'context' | 'limit'>, busy: boolean, notice?: string, detailed = false, question = false, card = false): { rows: BoxRow[]; column: number } {
-  const mode = `${session.edits ? 'may edit files' : 'read only'}${busy ? ' · answering, stop ends it' : ''}`;
+export function inputBox(typed: string, width: number, account: string, session: Pick<PaneSession, 'id' | 'provider' | 'edits' | 'model' | 'effort' | 'activeModel' | 'commands' | 'context' | 'limit'>, busy: boolean, notice?: string, detailed = false, question = false, card = false, cursor?: number): { rows: BoxRow[]; column: number; row: number } {
+  const mode = `${session.edits ? 'may edit files' : 'read only'}${busy ? ' · answering, Esc stops it' : ''}`;
   return inputFrame(typed, width, {
     title: question ? 'answer' : card ? 'waiting for your answer above' : `ask ${account}${detailed ? '' : ` · ${modelOf(session)}`}`,
     // With the account's details beside the conversation, its usage is there and not on the box.
@@ -258,7 +300,7 @@ export function inputBox(typed: string, width: number, account: string, session:
     below: notice ?? (typed.startsWith('/') ? slashMatches(session.provider, typed, width - 2, session.commands) : `${mode}  |  ${PANE_HELP}`),
     notice: Boolean(notice),
     edge: busy || card ? 'yellow' : 'cyan',
-  });
+  }, cursor);
 }
 
 /** Opens the program's own screen in a separate window, only when `window` is typed; the product stays where it is. */
@@ -326,7 +368,7 @@ const DECK_VERBS = ['home', 'tab', 'focus', 'use', 'help', 'quit', 'exit', 'down
 /** Settings and views of a session: typed with a `/` in the message box, they are answered by the pane. */
 const PANE_VERBS = ['session', 'sessions', 'edits', 'continue', 'allow', 'tests', 'sub', 'diff', 'note', 'window', 'stop', 'details', 'steps'];
 /** The slash commands the pane answers itself, whatever program is behind the tab. */
-const HERE = ['/help', '/clear', '/new', '/delete', '/resume', '/model', '/kind', '/mode', '/handover', '/effort', '/thinking', '/status', '/permissions', '/review', '/plan-with', '/implement-with', '/review-with', '/stages', '/staged', '/usage', '/login', '/logout'];
+const HERE = ['/help', '/clear', '/new', '/delete', '/resume', '/model', '/kind', '/mode', '/handover', '/switch', '/copy', '/effort', '/thinking', '/status', '/permissions', '/review', '/plan-with', '/implement-with', '/review-with', '/stages', '/staged', '/usage', '/login', '/logout'];
 
 /** Where a line of the message box goes: to the agent, to the pane, or to OneCrew's own commands. */
 export interface BoxLine { to: 'agent' | 'pane' | 'deck'; line: string }
@@ -426,9 +468,33 @@ export class AgentPane {
     if (this.doomed !== wanted.id) { this.doomed = wanted.id; return `delete ${wanted.id} "${wanted.title}"? Ask again to confirm: click "yes, delete", or type session delete ${wanted.id}`; }
     this.doomed = undefined;
     this.store.remove(wanted.id);
-    this.chosen.delete(account);
-    this.sub = 0;
+    if (this.chosen.get(account) === wanted.id) { this.chosen.delete(account); this.sub = 0; }
     return `deleted ${wanted.id}; ${wanted.resume ? 'it is no longer listed here (the program keeps its own record of the conversation)' : 'nothing else was removed'}`;
+  }
+
+  /** A click on the cross of a row: asks first, in the list itself. */
+  askDelete(what: string): void { this.doomed = what; }
+
+  /** The yes under a row that was asked about. */
+  async deleteAsked(client: Pick<Client, 'call'>): Promise<string> {
+    const what = this.doomed;
+    if (!what) return 'nothing is waiting to be deleted';
+    if (what.startsWith('outside:')) { this.doomed = undefined; this.store.hide(what.slice(8)); return 'taken off this list; the program that holds the conversation keeps it'; }
+    const s = this.store.list().find((x) => x.id === what);
+    if (!s) { this.doomed = undefined; return 'that session was already deleted'; }
+    return this.remove(s.id, s.account, client);
+  }
+
+  /** Deletes every session not used for so many days, on the second ask; the open one and any at work stay. */
+  async removeOlder(days: number, account: string, client: Pick<Client, 'call'>): Promise<string> {
+    const running = (await client.call<{ entries: { name: string; state: string }[] }>('status')).entries.filter((e) => e.state === 'running').map((e) => e.name);
+    const old = this.store.list().filter((s) => s.id !== this.chosen.get(account) && this.store.used(s) && Date.now() - s.at > days * 86_400_000 && !running.includes(`agent:${s.id}`) && !this.live.has(s.id) && !pendingAsk(this.store, s.id));
+    if (!old.length) return `no session was left alone for more than ${days} days`;
+    const key = `older:${days}`;
+    if (this.doomed !== key) { this.doomed = key; return `delete ${old.length} session${old.length === 1 ? '' : 's'} not used for ${days} days? Type it again to confirm: session delete older ${days}d`; }
+    this.doomed = undefined;
+    for (const s of old) this.store.remove(s.id);
+    return `deleted ${old.length} session${old.length === 1 ? '' : 's'}`;
   }
 
   /** Takes back a delete that was asked for. */
@@ -546,12 +612,50 @@ export class AgentPane {
     const from = this.store.list().find((s) => s.id === which || s.id === `s${which}`);
     if (!from) return `no session ${which}: the Context tab lists every session`;
     if (from.account === account) { this.choose(from); return `${from.id} is a session of ${account}; opened it`; }
-    const made = this.store.create(provider, account);
-    const s: PaneSession = { ...made, title: `${from.title} (from ${from.id})`.slice(0, 48), from: from.id, edits: from.edits };
-    this.store.save(s);
-    this.store.say(s.id, [`carries on ${from.id} (${from.provider} · ${from.account}): a summary of it, what changed, its checks and the shared context go with your first request`]);
+    const s = this.store.carryOn(from, provider, account);
     this.choose(s);
     return `${s.id} carries on ${from.id}; type what to do next`;
+  }
+
+  /** The account a typed command went to, for the screen to follow. */
+  private moved?: Account;
+  takeMoved(): Account | undefined { const m = this.moved; this.moved = undefined; return m; }
+
+  /** Whether the accounts a new session can start with are listed under it. */
+  private starting_ = false;
+  /** The top row of the list: starts a session at once with one account, and asks which with more. */
+  askNew(account: string, provider: PaneProvider): void { if (this.accounts.length > 1) this.starting_ = !this.starting_; else this.fresh(account, provider); }
+  newWith(id: string): Account | undefined {
+    const to = this.accounts.find((a) => a.id === id);
+    this.starting_ = false;
+    if (to) this.fresh(to.id, to.provider as PaneProvider);
+    return to;
+  }
+
+  private copying: string | undefined;
+  /** What `/copy` found, for the screen to put on the clipboard; asked for once. */
+  takeCopy(): string | undefined { const t = this.copying; this.copying = undefined; return t; }
+  /** The agent's last reply as it wrote it, without its steps. */
+  lastReply(id: string): string {
+    const parts = conversation(this.store.transcript(id, SCREEN_LINES)), said = (e: Entry[]): string => e.flatMap((x) => (x.kind === 'said' ? [x.text] : [])).join('\n\n');
+    for (let end = parts.length; end > 0;) {
+      const from = parts.slice(0, end).findLastIndex((x) => x.kind === 'you');
+      const reply = said(parts.slice(from + 1, end));
+      // An answer of the screen itself, such as to `/status`, is not what the agent said.
+      if ((reply && !/^```text\n[\s\S]*\n```$/.test(reply)) || from < 0) return reply;
+      end = from;
+    }
+    return '';
+  }
+
+  /** `/switch <account>`: carries the open conversation on with another account. Says what to tell, and the account to show. */
+  moveTo(session: PaneSession, which: string): { said: string; to?: Account } {
+    const others = this.accounts.filter((a) => a.id !== session.account);
+    const to = others.find((a) => a.id === which) ?? others.find((a) => a.provider === which);
+    if (!to) return { said: others.length ? `/switch <account>: ${others.map((a) => a.id).join(', ')}` : 'connect another account first: + Add account' };
+    if (this.live.has(session.id) || this.starting.has(session.id) || this.busy(session.id, this.running)) return { said: `${session.id} is still answering; Esc stops it` };
+    if (!this.store.used(session)) { this.fresh(to.id, to.provider as PaneProvider); return { said: `new session with ${accountName(to)}`, to }; }
+    return { said: this.carryOn(session.id, to.id, to.provider as PaneProvider), to };
   }
 
   /** Where `continue free` reads accounts and the trust filter, and how it lists models; set apart in tests. */
@@ -663,7 +767,7 @@ export class AgentPane {
   lastRequest(id: string): string | null {
     const lines = this.store.transcript(id);
     const at = lines.map((l) => l.startsWith('you> ')).lastIndexOf(true);
-    if (at < 0 || !lines.slice(at).some((l) => l.includes('was not allowed'))) return null;
+    if (at < 0 || !lines.slice(at).some((l) => l.includes('was not allowed') || l.startsWith('-- refused: '))) return null;
     return this.lastAsked(id);
   }
 
@@ -687,15 +791,20 @@ export class AgentPane {
     this.running = running;
     const session = this.current(account, provider);
     const cols = this.layoutFor(width);
-    const room = Math.max(20, cols.talk);
+    // The last column stays free, so text never touches the edge of the screen or the line beside it.
+    const room = Math.max(20, cols.talk - 1);
     const subs = this.subAgents(session.id);
     const busy = this.busy(session.id, running);
-    const all = this.store.transcript(session.id);
-    const source = this.sub && subs[this.sub - 1] ? [`sub-agent ${this.sub}: ${subs[this.sub - 1]!.title}   (/sub off shows everything)`, ...subs[this.sub - 1]!.lines] : all;
-    const text = showTranscript(this.sub ? source : foldSteps(foldQuestions(source), this.steps, busy), room);
+    const all = this.store.transcript(session.id, SCREEN_LINES);
+    // The line being written is shown as it grows.
+    if (busy) all.push(...this.store.drafted(session.id));
+    const one = this.sub ? subs[this.sub - 1] : undefined;
+    const source = one ? [`sub-agent ${this.sub}: ${one.title}   (/sub off shows everything)`, ...one.lines.map((l) => l.replace(/^ {4}/, ''))] : all;
+    const text = [...this.conversationRows(source, Boolean(this.sub), busy, room)];
     const waited = this.waited.get(session.id);
     const doing = waited ? `${SPIN[Math.floor(Date.now() / 120) % SPIN.length]} ${Math.round((Date.now() - waited.since) / 1000)}s · waiting for ${waited.what}` : busy ? activity(source, session.at, Date.now()) : '';
     if (doing) text.push({ text: doing.slice(0, room), spans: [{ t: doing.slice(0, room), c: 'yellow' }] });
+    for (const w of this.store.waitingIn(session.id)) text.push(...wrapSpans([{ t: `‖ sent next: ${w.split('\n')[0]}`, c: 'darkgray' }], room, 2));
     // The session's own title stands apart from what was said in it, and stays while that scrolls.
     const name = session.title === 'new session' ? 'New session' : session.title;
     const named = `▌ ${name}`.slice(0, room);
@@ -704,8 +813,10 @@ export class AgentPane {
     const lines = Math.max(1, height - head.length - foot);
     this.mostBack = Math.max(0, text.length - lines);
     const end = Math.max(Math.min(lines, text.length), text.length - back);
+    const top = Math.max(0, end - lines);
+    this.talk = cols.talk && text.length ? { rows: text, top, head: head.length, seen: Math.min(lines, text.length - top) } : null;
     const empty: Shown[] = [`Ask ${PROVIDER_NAMES[provider]} for something: a fix, a test, a review, an explanation.`, session.edits ? 'It may edit files here.' : 'It only reads. To let it change files: /edits on', 'It is told this repository’s shared context, like every other session.'].flatMap((l) => wrapLine(l, room)).map((l) => ({ text: l, spans: [{ t: l, c: 'gray' }] }));
-    const body = cols.talk ? [...head, ...(text.length ? text.slice(Math.max(0, end - lines), end) : empty)] : [];
+    const body = cols.talk ? [...head, ...(text.length ? text.slice(top, end) : empty)] : [];
     this.detailsShown = cols.info > 0;
     const nav = cols.nav ? this.navCells(account, provider, session, cols.nav, height) : [];
     const info = cols.info ? this.infoCells(account, session, subs, cols.info, height) : [];
@@ -715,8 +826,19 @@ export class AgentPane {
     }));
   }
 
+  /** The conversation as it was last drawn, for selecting from; null when it is not on screen. */
+  talk: TalkText | null = null;
+  private drawn: { key: string; rows: Shown[] } = { key: '', rows: [] };
+  /** The rows of a conversation. It is drawn again only when something in it changed: the screen repaints far more often. */
+  private conversationRows(source: readonly string[], sub: boolean, busy: boolean, width: number): Shown[] {
+    const key = `${width}|${sub}|${busy}|${this.steps === 'all' ? 'all' : [...this.steps].join()}|${source.join('\n')}`;
+    if (this.drawn.key !== key) this.drawn = { key, rows: showTranscript(sub ? source : foldSteps(foldQuestions(readable(source)), this.steps, busy), width) };
+    return this.drawn.rows;
+  }
+
   private navCells(account: string, provider: PaneProvider, session: PaneSession, width: number, height: number): Cell[] {
-    const all = sessionCells(this.listing(account, session), this.listedOutside(account, provider), width, { now: Date.now(), folded: this.folded.has('outside'), fresh: !this.store.used(session) });
+    const all = sessionCells(this.listing(account, session), this.listedOutside(account, provider), width, { now: Date.now(), folded: this.folded.has('outside'), fresh: !this.store.used(session), ...(this.doomed ? { doomed: this.doomed } : {}),
+      accounts: this.accounts.map((a) => ({ id: a.id, icon: ICONS[a.provider] ?? '·', name: accountName(a), ...(a.id === account ? { here: true } : {}), ...(a.signedOut ? { signedOut: true } : {}) })), choosing: this.starting_ });
     if (this.follow) {
       const at = all.findIndex((c) => c.session === session.id);
       if (at >= 0 && (at < this.navTop + 1 || at > this.navTop + height - 3)) this.navTop = at - Math.floor(height / 2);
@@ -762,7 +884,7 @@ export class AgentPane {
       `model     ${this.modelName(account, session) ?? 'named after the first reply'}`,
       `thinking  ${session.effort ?? 'default'}`,
       `session   ${session.id} · ${session.edits ? 'may edit files' : 'read only'}`,
-      ...(session.from ? [`carries   ${session.from}`] : []),
+      ...(session.from && session.from !== session.id ? [`carries   ${session.from}`] : []),
     ];
   }
 
@@ -811,6 +933,8 @@ export class AgentPane {
     // Shown only once a route is set, so a session that never uses stages has no extra rows.
     if (session.stages) out.push(...head('Stages'), ...(['plan', 'implement', 'review'] as const).map((st) => row(`  ${st.padEnd(10)} ${session.stages?.[st] ?? 'automatic'}`)));
     out.push(...head(`Account · ${account || session.provider}`), ...this.details(account, session).map((t) => row(`  ${t}`)));
+    const others = this.accounts.filter((a) => a.id !== session.account);
+    if (others.length && this.store.used(session)) out.push(...head('Carry on with'), ...others.map((a) => row(`  ${ICONS[a.provider] ?? '·'} ${accountName(a)}`, { action: `move:${a.id}` })));
     if (this.store.used(session)) {
       out.push(...(this.doomed === session.id
         ? [...head(`Delete ${session.id} for good?`), row(`  [ yes, delete ${session.id} ]`, { c: 'red', action: 'delete' }), row('  [ no, keep it ]', { action: 'keep' })]
@@ -857,8 +981,14 @@ export class AgentPane {
     if (verb === 'details' && !rest.length) { this.toggle('info'); return ''; }
     if (verb === 'steps' && !rest.length) { this.toggleSteps(); return ''; }
     if (verb === 'session') {
+      const older = rest[0] === 'delete' && rest[1] === 'older' ? /^(\d{1,4})d?$/.exec(rest[2] ?? '') : null;
+      if (rest[1] === 'older') return older ? this.removeOlder(Number(older[1]), account, client) : 'session delete older <days>d';
       if (rest[0] === 'delete') return this.remove(rest[1] ?? session.id, account, client);
-      if (rest[0] === 'new') return `new session ${this.fresh(account, provider).id}`;
+      if (rest[0] === 'new') {
+        if (!rest[1]) return `new session ${this.fresh(account, provider).id}`;
+        const to = this.newWith(rest[1]);
+        return to ? `new session with ${accountName(to)}` : `no account is called ${rest[1]}: ${this.accounts.map((a) => a.id).join(', ')}`;
+      }
       const wanted = this.sessionsOf(account).find((s) => s.id === rest[0] || s.id === `s${rest[0]}`);
       if (!wanted) return `no session ${rest[0] ?? ''} in ${account}: session new, or session <number>`;
       this.choose(wanted);
@@ -893,7 +1023,7 @@ export class AgentPane {
     if (verb === 'diff') return sessionDiffLines(this.store, session.id, rest.length ? line.trim().slice(4).trim() : undefined).join('\n');
     if (verb === 'note' && rest.length) { this.store.note(rest.join(' ')); return 'noted: every session is told this, whatever its provider or account'; }
     if (verb === 'window' && !rest.length) { open(provider, client.root, undefined, accountEnv(account), session.resume); return `${provider}'s own screen for ${account} opened in a separate window`; }
-    if (verb === 'stop' && !rest.length) { await client.call('stop', { names: [job] }); clearAsk(this.store, session.id); new RunStore(this.store.root).cancelSession(session.id); return `stopped ${session.id}`; }
+    if (verb === 'stop' && !rest.length) { await client.call('stop', { names: [job] }); clearAsk(this.store, session.id); new RunStore(this.store.root).cancelSession(session.id); this.unsent = this.store.unwait(session.id).join('\n\n'); return `stopped ${session.id}`; }
     // Bare `usage` here means this account's usage, as the program itself reports it.
     if (line.trim() === 'usage') return this.slash('/usage', account, provider, session, client, open, run);
     // What OneCrew OS tracked is its own command, never a request to the agent.
@@ -940,11 +1070,26 @@ export class AgentPane {
     return this.send(request, this.store.list().find((s) => s.id === session.id)!, client);
   }
 
+  /** What waited to be sent when the reply was stopped; it goes back into the box. */
+  private unsent = '';
+  takeUnsent(): string { const t = this.unsent; this.unsent = ''; return t; }
+
+  /** Sends what waited in a session whose reply ended before it was picked up. */
+  async sendWaiting(client: Pick<Client, 'call' | 'root'>, running: readonly string[]): Promise<void> {
+    for (const s of this.store.list()) {
+      if (!this.store.waitingIn(s.id).length || this.busy(s.id, running) || pendingAsk(this.store, s.id) || s.handover || stateOf(this.store.transcript(s.id), false).state !== 'done') continue;
+      const waiting = this.store.unwait(s.id);
+      if (waiting.length) await this.send(waiting.join('\n\n'), s, client);
+    }
+  }
+
   /** Starts a request in a session's own process. */
   private async send(request: string, session: PaneSession, client: Pick<Client, 'call' | 'root'>): Promise<string> {
     const job = `agent:${session.id}`;
     const status = await client.call<{ entries: { name: string; state: string }[] }>('status');
-    if (this.starting.has(session.id) || status.entries.some((e) => e.name === job && e.state === 'running')) return `${session.id} is still answering; stop ends it`;
+    // What is typed while it answers waits its turn, and goes by itself when the reply ends.
+    if (this.starting.has(session.id) || status.entries.some((e) => e.name === job && e.state === 'running')) { this.store.wait(session.id, request); return ''; }
+    request = [...this.store.unwait(session.id), request].join('\n\n');
     this.starting.add(session.id);
     try {
       // Shown before the program has started, so what was typed is never out of sight.
@@ -988,7 +1133,7 @@ export class AgentPane {
     const name = cmd.toLowerCase();
     switch (name) {
       case '/help':
-        return `${PANE_HELP}\nHere: /clear  /resume [n]  /delete [n]  /model [name]  /kind [kind]  /mode [mode]  /handover <agent> [task]  /usage  /status  /permissions  /review  /login  /logout\n${provider}: ${VENDOR_COMMANDS[provider].join('  ')}`;
+        return `${PANE_HELP}\nHere: /clear  /resume [n]  /delete [n]  /model [name]  /kind [kind]  /mode [mode]  /handover <agent> [task]  /switch <account>  /copy  /usage  /status  /permissions  /review  /login  /logout\n${provider}: ${VENDOR_COMMANDS[provider].join('  ')}`;
       case '/clear': case '/new':
         return `new session ${this.fresh(account, provider).id} for ${account}`;
       case '/delete':
@@ -1019,6 +1164,8 @@ export class AgentPane {
         this.store.save(changed(session, { mode: args[0] }));
         return `${session.id}: ${args[0] === 'ask' ? 'a task that suits another agent waits for your yes' : args[0] === 'auto' ? 'a task that suits another agent is handed over and its result comes back' : 'every task stays on this agent and its model'}`;
       }
+      case '/copy': { const reply = this.lastReply(session.id); if (!reply) return 'there is no reply to copy yet'; this.copying = reply; return ''; }
+      case '/switch': { const r = this.moveTo(session, args[0] ?? ''); if (r.to) this.moved = r.to; return r.said; }
       case '/handover': return this.handOver(session, args, client);
       case '/effort': case '/thinking': {
         if (provider === 'gemini') return 'gemini has no thinking setting that can be set from here';

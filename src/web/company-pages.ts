@@ -14,7 +14,7 @@ import { approve, AUTHORITY, authorityFor, effective, hiresAlone, hiringApproval
 import { fetchSnapshot } from '../core/company/github-org.ts';
 import { inviteByEmail, syncLine, syncOrg } from '../core/company/github-sync.ts';
 import { hire } from '../core/company/hiring.ts';
-import { addDepartment, changeDepartment, departments, movePerson, removeDepartment } from '../core/company/departments.ts';
+import { addDepartment, addStandard, changeDepartment, departmentName, departments, misplaced, movePerson, removeDepartment, standardDepartments } from '../core/company/departments.ts';
 import { identity } from '../core/company/github-user.ts';
 import { ghOnboardSeam, onboard, onboardingOf, parseRepoGrant, type OnboardSeam } from '../core/company/onboard.ts';
 import { actingEmployee, employees, hasRegistry, importSnapshot, PROFILES, resolve, snapshot, type Profile } from '../core/company/people.ts';
@@ -22,6 +22,7 @@ import { companySettings, setCompanySetting } from '../core/company/settings.ts'
 import { proveActor, signInRequired } from '../core/company/signin-rule.ts';
 import { ghApi, type GitHubApi } from '../core/roles/github.ts';
 import type { WebAction } from './server.ts';
+import { suggestDepartment } from '../core/company/department-list.ts';
 import { movedLine, moveToCompany, recordsState } from '../core/company/home.ts';
 import { teamWork } from '../core/runs/team.ts';
 
@@ -37,9 +38,9 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
   const mover = (b: Record<string, unknown>): string | undefined => (signInRequired(root) || (typeof b.by === 'string' && b.by) ? actor(b).id : undefined);
   const optional = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
   const lines = (v: unknown): string[] => (typeof v === 'string' ? v.split(/[\n,]/).map((x) => x.trim()).filter(Boolean) : []);
-  const unlisted = (): { login: string; githubId: number; teams: string[] }[] => {
-    const snap = snapshot(root), known = new Set(employees(root).map((e) => e.githubId));
-    return Object.entries(snap?.logins ?? {}).filter(([, id]) => !known.has(id)).map(([login, githubId]) => ({ login, githubId, teams: snap!.teams.filter((t) => t.members.includes(githubId)).map((t) => t.slug) })).sort((a, b) => a.login.localeCompare(b.login));
+  const unlisted = (): { login: string; githubId: number; teams: string[]; /** Where their teams say they belong. */ department?: string }[] => {
+    const units = departments(root), snap = snapshot(root), known = new Set(employees(root).map((e) => e.githubId));
+    return Object.entries(snap?.logins ?? {}).filter(([, id]) => !known.has(id)).map(([login, githubId]) => ({ login, githubId, teams: snap!.teams.filter((t) => t.members.includes(githubId)).map((t) => t.slug) })).map((u) => { const s = suggestDepartment(units, u); return { ...u, ...(s ? { department: s.id } : {}) }; }).sort((a, b) => a.login.localeCompare(b.login));
   };
   /** What the forms on the People page offer: only values the actions below accept. */
   const choices = () => {
@@ -62,13 +63,15 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
         signInRequired: signInRequired(root),
         choices: choices(),
         departments: departments(root).map((d) => ({ id: d.id, name: d.name, ...(d.lead ? { lead: d.lead } : {}), people: d.people.map((p) => p.id), products: d.products })),
+        standard: standardDepartments(root),
+        misplaced: misplaced(root),
         // Members of the imported GitHub teams who are not in the registry yet: each is one step from being added and onboarded.
         unlisted: unlisted(),
         people: employees(root).map((e) => {
           const r = resolve(root, e.id);
           const ob = onboardingOf(root, e.id);
           return {
-            id: e.id, login: e.login, department: e.department, position: e.position, authority: e.authority, status: e.status,
+            id: e.id, login: e.login, department: departmentName(root, e.department), position: e.position, authority: e.authority, status: e.status,
             ...(e.manager ? { manager: e.manager } : {}),
             teams: r?.teams ?? [],
             access: r?.access ?? {},
@@ -109,7 +112,7 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
           }, { ...(by ? { as: by } : {}), ...(decision ? { decision } : {}) });
           // Teams and repositories chosen on the form: the person is invited to the organization and given them at once.
           const teams = Array.isArray(b.teams) ? b.teams.map(String) : [], repos = lines(b.repos).map(parseRepoGrant);
-          const said = `${e.id} is added as ${e.position} in ${e.department}${e.decision ? ` under ${e.decision}` : ''}.`;
+          const said = `${e.id} is added as ${e.position} in ${departmentName(root, e.department)}${e.decision ? ` under ${e.decision}` : ''}.`;
           if (!teams.length && !repos.length) return { said };
           const r = onboard(root, e.id, { as: actor(b).id, plan: { teams, repos } }, seam);
           return { said: `${said} ${r.done ? 'GitHub confirmed every grant.' : `Onboarding waits: ${r.waiting.join('; ')}.`}` };
@@ -124,6 +127,21 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
           const lead = optional(b.lead);
           const d = addDepartment(root, { name: text(b.name, 'a name'), ...(lead ? { lead } : {}), people: Array.isArray(b.people) ? b.people.map(String) : [] }, mover(b));
           return { said: `${d.name} is added${d.people.length ? ` with ${d.people.length} ${d.people.length === 1 ? 'person' : 'people'}` : ''}.` };
+        },
+      },
+      'departments-add': {
+        run: (b) => {
+          const added = addStandard(root, Array.isArray(b.departments) ? b.departments.map(String) : [], mover(b));
+          return { said: added.length ? `${added.join(', ')} ${added.length === 1 ? 'is' : 'are'} added.` : 'They are all there already.' };
+        },
+      },
+      // Each to the department their position or GitHub team points to, worked out again now.
+      'people-place': {
+        run: (b) => {
+          const by = mover(b), chosen = Array.isArray(b.people) ? b.people.map(String) : [], to = misplaced(root).filter((m) => chosen.includes(m.id));
+          if (!to.length) throw new Error('choose at least one person');
+          for (const m of to) movePerson(root, m.id, { department: m.to }, by);
+          return { said: `Moved: ${to.map((m) => `${m.id} to ${m.name}`).join(', ')}.` };
         },
       },
       'department-change': {
@@ -157,7 +175,7 @@ export function companyPagesApi(root: string, api: GitHubApi = ghApi, seam: Onbo
         confirm: true,
         run: (b) => {
           const org = text(b.org, 'the GitHub organization');
-          const r = syncOrg(root, org, actor(b).id, { department: text(b.department, 'a department'), position: text(b.position, 'a position'), authority: text(b.authority, 'an authority') as Profile }, api, seam);
+          const r = syncOrg(root, org, actor(b).id, { byTeam: b.byTeam === true, department: text(b.department, 'a department'), position: text(b.position, 'a position'), authority: text(b.authority, 'an authority') as Profile }, api, seam);
           return { said: syncLine(r) };
         },
       },

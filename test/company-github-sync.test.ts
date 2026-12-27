@@ -53,7 +53,7 @@ test('sync adds the members of the organization who are not in the registry, and
   assert.equal(lee.email, '2+lee@users.noreply.github.com', 'GitHub does not give the private address');
   assert.equal(lee.addedBy, 'dana');
   assert.equal(employees(root).find((e) => e.id === 'bo')!.email, 'bo@a.test', 'a public profile address is used');
-  assert.match(syncLine(r), /Added 2 \(bo, lee\), onboarded 1/);
+  assert.match(syncLine(r), /Added 2 \(bo in Eng, lee in Eng\), onboarded 1/);
   assert.deepEqual(syncOrg(root, 'acme', 'dana', details, api, seam).added, [], 'a second sync adds no one again');
 });
 

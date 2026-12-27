@@ -1,4 +1,8 @@
 /** `onecrew host`: run one onecrew for the whole company, and connect a person's own computer to it. */
+import { carryHere, talksOf, type Talk } from './conversations.ts';
+import { connectedAccounts } from '../agentpane/connect.ts';
+import { PaneStore } from '../agentpane/sessions.ts';
+import { setConversations, setSync, syncLine, syncOnce, syncView } from './sync.ts';
 import { VERSION } from '../daemon/supervisor.ts';
 import { settle } from '../update/job.ts';
 import { checkReleases } from '../update/releases.ts';
@@ -26,6 +30,9 @@ export const HOST_HELP = `onecrew host serve --origin https://<address>   on a s
       [--host <addr>] [--port <n>] [--cert <file> --key <file>] [--people <folder>] [--behind-proxy] [--no-terminal]   without a certificate it makes its own, for a proxy in front that has the public one
 onecrew host init [--from <owner/name>] [--company <name> --login <github user> --email <address> --client-id <id>]   on the server, name the company and its owner; the web page does the same with the setup code
 onecrew host status   whether this folder's company server is set up, and the server this computer is connected to
+onecrew host sync [now|on|off]   what this computer sends the company server by itself, and when it last did: names, counts and states of your work; clocking in offline is sent later
+onecrew host sync conversations on|off   whether your agent conversations and notes are kept there too, for you alone; connecting turns it on
+onecrew host conversations [open <number>]   your agent conversations on the server from every computer, and carrying one on here
 onecrew host connect https://<address>   connect this computer to your company's server, signing in with GitHub
 onecrew host runs [off|tests|all]   whether tests and release steps can be started on this computer from the company server: none, those before production, or every one
 onecrew host show [<page>] [<name>=<value>...] [--json]   what the company server holds, read from here as you: people, decisions, roles, inbox, runs, github-repos and more; without a page it lists them
@@ -60,6 +67,7 @@ export async function hostCommand(args: string[], root: string, out: (t: string)
     if (sub === 'connect') {
       const url = args[1];
       if (!url) { out(HOST_HELP); return 2; }
+      if (!syncView(home).conversations) out('Once connected, your agent conversations and notes are kept on that server too, for you alone. To keep them only here: onecrew host sync conversations off');
       const c = new ServerConnection(home, deps.http), r = await c.connect(url);
       out(r.code);
       await r.done;
@@ -68,6 +76,16 @@ export async function hostCommand(args: string[], root: string, out: (t: string)
     }
     if (sub === 'runs') { const now = ALLOWED[allows(home)]; out(args[1] ? setAllows(home, args[1]) : `${now[0]!.toUpperCase()}${now.slice(1)}. Change it: onecrew host runs ${ALLOWS.join('|')}`); return 0; }
     if (sub === 'show' || sub === 'do') return await there(sub, args.slice(1), home, out, deps);
+    if (sub === 'sync') {
+      const word = args[1];
+      if (word === 'conversations' && (args[2] === 'on' || args[2] === 'off')) { out(setConversations(home, args[2] === 'on')); return 0; }
+      if (word === 'on' || word === 'off') { out(setSync(home, word === 'on')); return 0; }
+      if (word === 'now') { out((await syncOnce(root, home, { ...(deps.http ? { http: deps.http } : {}), ...(deps.server ? { view: new CompanyView(home, deps.server) } : {}) })) ? 'Synced.' : 'There was nothing new to send.'); return 0; }
+      if (word !== undefined) { out(HOST_HELP); return 2; }
+      out(syncLine(syncView(home)));
+      return 0;
+    }
+    if (sub === 'conversations') return await talks(args.slice(1), root, home, out, deps);
     if (sub === 'disconnect') { await new ServerConnection(home, deps.http).disconnect(); out('This computer is no longer connected to a company server.'); return 0; }
     if (sub === 'init') return await init(args, root, home, out, deps);
     if (sub === 'restore') return await restore(args.slice(1), root, home, out, deps);
@@ -92,6 +110,26 @@ async function restore(args: string[], root: string, home: string, out: (t: stri
     out('Restored. Start the server again.');
     return 0;
   } finally { rl?.close(); }
+}
+
+/** The person's agent conversations on the server, and carrying one on here. */
+async function talks(args: string[], root: string, home: string, out: (t: string) => void, deps: HostDeps): Promise<number> {
+  const view = new CompanyView(home, deps.server), { conversations: all } = await view.take<{ conversations: ReturnType<typeof talksOf> }>('GET', 'read/my-conversations');
+  const listed = all.filter((t) => t.id !== 'notes');
+  if (!args.length) {
+    if (!listed.length) { out('No conversation of yours is on the server yet. onecrew host sync says what is sent.'); return 0; }
+    for (const [i, t] of listed.slice(0, 40).entries()) out(`${String(i + 1).padStart(3)}  ${new Date(t.at).toISOString().slice(0, 16).replace('T', ' ')}  ${t.computer} ${t.workspace}  ${t.title}`);
+    out('Carry one on here: onecrew host conversations open <number> [--account <name>]');
+    return 0;
+  }
+  const t = listed[Number(args[1]) - 1];
+  if (args[0] !== 'open' || !t) { out('onecrew host conversations [open <number> [--account <name>]]'); return 2; }
+  const accounts = connectedAccounts(), want = flag(args, 'account');
+  const account = want ? accounts.find((a) => a.id === want) : accounts.find((a) => a.provider === t.provider) ?? accounts[0];
+  if (!account) { out(want ? `No coding agent account is called ${want} here.` : 'Connect a coding agent on this computer first: onecrew account add'); return 1; }
+  const s = carryHere(new PaneStore(root, home), await view.take<Talk>('GET', `read/my-conversation?key=${encodeURIComponent(t.key)}`), { id: account.id, provider: account.provider as 'claude' });
+  out(`${s.id} carries on "${t.title}" with ${account.id}. Open the Agents tab and choose it, or type: session ${s.id.slice(1)}`);
+  return 0;
 }
 
 /** The company server's pages and actions, from this computer. */

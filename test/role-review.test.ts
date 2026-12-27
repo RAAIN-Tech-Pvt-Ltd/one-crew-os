@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { CHART, READERS } from '../src/core/roles/builtin.ts';
 import { weeklyReview, weeklyRoles, weekStart } from '../src/core/roles/review.ts';
+import { packsAt, scheduleRole } from '../src/core/roles/service.ts';
 import { limitsIn, recordRun, RoleStore, type RawFinding } from '../src/core/roles/store.ts';
 
 const temp = (): string => mkdtempSync(join(tmpdir(), 'role-review-'));
@@ -129,4 +130,16 @@ test('a company that sets decisions to 3 gets at most three decisions in each ro
   const cos = READERS['chief-of-staff']!({ root: temp(), settings: { connections: [], enabled: [], limits: { decisions: 3 } }, api: { call: () => ({}) }, now: friday, store, packs: [] });
   assert.match(cos.brief![0]!, /^Daily report: 3 decisions for you today\.$/);
   assert.match(cos.brief!.at(-1)!, /^2 more open in your Inbox/);
+});
+
+test('a company chooses when an assistant runs, and goes back to its own time', () => {
+  const w = { root: temp(), home: temp() }, of = () => packsAt(w).packs.find((p) => p.name === 'cto')!, usual = of().cadence;
+  assert.match(scheduleRole(w, 'cto', 'Weekly  Mon 07:30'), /runs weekly mon 07:30/);
+  assert.deepEqual([of().cadence, of().usual], ['weekly mon 07:30', usual ?? 'manual']);
+  scheduleRole(w, 'cto', 'manual');
+  assert.equal(of().cadence, undefined);
+  assert.throws(() => scheduleRole(w, 'cto', 'once 2027-01-05 09:00'), /runs again and again/);
+  assert.throws(() => scheduleRole(w, 'cto', 'whenever'));
+  scheduleRole(w, 'cto', 'usual');
+  assert.deepEqual([of().cadence, of().usual], [usual, undefined]);
 });

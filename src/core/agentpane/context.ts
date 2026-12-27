@@ -14,6 +14,7 @@ import { OPEN, type Item } from '../work/model.ts';
 import { renderHandoff } from '../work/render.ts';
 import type { WorkStore } from '../work/store.ts';
 import type { PaneSession, PaneStore } from './sessions.ts';
+import { unsaid } from './transcript.ts';
 
 export interface ContextPart { id: 'work' | 'handoff' | 'decisions' | 'notes' | 'sessions' | 'changes'; title: string; text: string }
 export interface WorkspaceContext { parts: ContextPart[]; text: string; hashes: Record<string, string> }
@@ -68,8 +69,8 @@ export function lastExchange(store: PaneStore, id: string): { asked: string; sai
   const lines = store.transcript(id, 400);
   const at = lines.map((l) => l.startsWith('you> ')).lastIndexOf(true);
   const asked = at < 0 ? '' : lines[at]!.slice(5).trim();
-  const said = lines.slice(at + 1).reverse().find((l) => l.trim() && !l.startsWith('  ') && !/^(>|-- |\? )/.test(l))?.trim() ?? '';
-  return { asked: asked.slice(0, 120), said: said.slice(0, 120) };
+  const said = lines.slice(at + 1).reverse().find((l) => l.trim() && !l.startsWith('  ') && !/^(>|-- |\? |[±⎿☰∴])/.test(l)) ?? '';
+  return { asked: asked.slice(0, 120), said: unsaid(said).trim().slice(0, 120) };
 }
 
 /** Every session of the repository, from every provider and account; `except` leaves out the one being told. */

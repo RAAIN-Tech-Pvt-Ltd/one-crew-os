@@ -1,4 +1,4 @@
-# Installs OneCrew OS from its public repository, then sets up a project step by step.
+# Installs OneCrew OS from its public repository, then offers to connect to a company server or set up a project.
 #   irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.ps1 | iex
 # $env:ONECREW_VERSION = 'X.Y.Z'   that release instead of the newest one (the main branch holds only releases)
 #   pinned: $env:ONECREW_VERSION = 'X.Y.Z'; irm https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/vX.Y.Z/install.ps1 | iex
@@ -74,6 +74,7 @@ $ErrorActionPreference = 'Stop'
             & $shim --version
             if (($env:PATH -split ';') -notcontains $bin) { Write-Host "Add $bin to your PATH to run: onecrew" }
             Write-Host "Next, in your project's folder: onecrew setup"
+            Write-Host 'Your company already has a OneCrew server? Connect instead, nothing to set up: onecrew host connect https://<its address>'
             Write-Host 'It offers to install a coding agent too, and does so only when you choose one.'
         } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
         return
@@ -116,7 +117,7 @@ $ErrorActionPreference = 'Stop'
     }
     Write-Host "       at $(& git -C $dir describe --tags --always)"
 
-    Write-Host '  3/3  installing the onecrew command, then setting up your project'
+    Write-Host '  3/3  installing the onecrew command'
     & node (Join-Path $dir 'scripts\setup\install.mjs')
     if ($LASTEXITCODE -ne 0) { throw "Setup stopped (exit $LASTEXITCODE). Run this again whenever you like; it carries on from the clone." }
 }

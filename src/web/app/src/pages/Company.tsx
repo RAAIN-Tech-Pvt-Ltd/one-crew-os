@@ -1,9 +1,10 @@
 // The company pages: People, Decisions, Reports, Role assistants, Runs and spend, and Connections.
 import { cadence, onDay, onEvent, roleName, startedBy } from '../words.ts';
+import { whenWords } from '../components/When.tsx';
 import { Unticked } from '../components/Unticked.tsx';
 import { Picks } from '../components/Picks.tsx';
 import { Fragment, useState, type ReactNode } from 'react';
-import { Activity, BookOpen, Bot, Check, CircleDollarSign, CircleDot, GitBranch, MessageCircle, Play, Plug, RefreshCw, ScrollText, Send, ShieldCheck, SlidersHorizontal, TriangleAlert, UserPlus, Users, X } from 'lucide-react';
+import { Activity, BookOpen, Bot, Building2, CalendarClock, Check, CircleDollarSign, CircleDot, GitBranch, MessageCircle, Play, Plug, RefreshCw, ScrollText, Send, ShieldCheck, SlidersHorizontal, TriangleAlert, UserPlus, Users, X } from 'lucide-react';
 import { act, can, onHost, useApi, when } from '../api.ts';
 import { cn } from '../lib/utils.ts';
 import { Badge, toneOf } from '../components/ui/badge.tsx';
@@ -35,8 +36,10 @@ const Avatar = ({ name }: { name: string }) => <span className="grid size-8 shri
 interface Choices { departments: string[]; authorities: string[]; needsDecision: boolean; /** Who adds people without waiting for a decision. */ alone?: string[]; /** How many people a hire needs. */ approvals?: 1 | 2; hiring: { id: string; title: string }[]; org?: string; teams: string[]; importedAt?: string }
 interface Person { decision?: string; id: string; login: string; position: string; department: string; authority: string; status: string; manager?: string; teams: string[]; access: Record<string, string>; heldBelow: string[]; onboarding?: { done: boolean; at?: string; by?: string; since?: string } }
 
-interface Unlisted { login: string; githubId: number; teams: string[] }
-interface PeopleData { people: Person[]; /** In the GitHub teams that were read, not in the registry yet. */ unlisted?: Unlisted[]; signInRequired: boolean; choices: Choices; departments?: Department[]; /** False on a company server for someone who may not add people. */ canManage?: boolean; /** On a company server: who is signed in, and whether they may change the hiring rule. */ me?: string; mayRule?: boolean }
+interface Unlisted { login: string; githubId: number; teams: string[]; /** Where their GitHub teams say they belong. */ department?: string }
+interface StandardDepartment { id: string; name: string; about: string; usual: boolean; there: boolean; folder: boolean }
+interface Misplaced { id: string; now: string; to: string; name: string; why: string }
+interface PeopleData { standard?: StandardDepartment[]; misplaced?: Misplaced[]; people: Person[]; /** In the GitHub teams that were read, not in the registry yet. */ unlisted?: Unlisted[]; signInRequired: boolean; choices: Choices; departments?: Department[]; /** False on a company server for someone who may not add people. */ canManage?: boolean; /** On a company server: who is signed in, and whether they may change the hiring rule. */ me?: string; mayRule?: boolean }
 /** `company_owner` and `external-communication` as a person would write them. */
 const plain = (id: string) => id.replace(/[_-]/g, ' ');
 const readable = (id: string) => plain(id).replace(/^./, (c) => c.toUpperCase());
@@ -65,7 +68,7 @@ function AddPerson({ d, label, variant, size, onDone, from, department }: { d: P
     { name: 'login', label: 'GitHub username', required: true, ...(from ? { value: from.login } : {}) },
     { name: 'email', label: 'Work email', kind: 'email', required: true, hint: 'Kept in the registry, and not shown on this page' },
     { name: 'position', label: 'Position', required: true, placeholder: 'Designer' },
-    departmentField(d, department),
+    departmentField(d, department ?? from?.department),
     { name: 'authority', label: 'Authority', kind: 'select', options: c.authorities.map((a) => ({ value: a, label: readable(a) })), value: 'employee', required: true, hint: 'What they may approve and reach' },
   ];
   if (c.teams.length) fields.push({ name: 'teams', label: 'GitHub teams', kind: 'checks', options: c.teams, hint: 'Invites them to the organization and adds them to these' }, { name: 'repos', label: 'Repositories of their own', kind: 'area', hint: 'One to a line, ending in read, triage, write, maintain or admin', placeholder: 'owner/name=write' });
@@ -82,8 +85,9 @@ function ReadTeams({ d, onDone }: { d: PeopleData; onDone: () => void }) {
 }
 
 /** What a person who comes in from GitHub is given: the same four answers whether they are synced or invited. */
-const detailFields = (d: PeopleData): FormField[] => [
-  departmentField(d),
+const detailFields = (d: PeopleData, sync = false): FormField[] => [
+  ...(sync ? [{ name: 'byTeam', label: 'Put each person in the department their GitHub team points to', kind: 'check' as const, value: true, hint: 'A person in the team backend goes to Engineering, for example' }] : []),
+  { ...departmentField(d), ...(sync ? { label: 'Department for everyone else' } : {}) },
   { name: 'position', label: 'Position', required: true, placeholder: 'Engineer' },
   { name: 'authority', label: 'Authority', kind: 'select', options: d.choices.authorities.map((a) => ({ value: a, label: readable(a) })), value: 'employee', required: true },
 ];
@@ -91,7 +95,19 @@ const detailFields = (d: PeopleData): FormField[] => [
 function SyncGitHub({ d, onDone }: { d: PeopleData; onDone: () => void }) {
   return <FormAction action="people-sync" confirm label="Sync with GitHub" icon={RefreshCw} title="Sync with GitHub" submit="Sync" onDone={onDone}
     description="Reads the organization, adds each member who is not here yet with the answers below, and onboards those whose teams are known. People already in their teams on GitHub change nothing there."
-    fields={[{ name: 'org', label: 'GitHub organization', required: true, value: d.choices.org ?? '' }, ...detailFields(d), ...byField(d.signInRequired)]} />;
+    fields={[{ name: 'org', label: 'GitHub organization', required: true, value: d.choices.org ?? '' }, ...detailFields(d, true), ...byField(d.signInRequired)]} />;
+}
+
+/** The departments a company usually has that this one does not, and people who seem to sit in the wrong one. */
+function Tidy({ d, onDone }: { d: PeopleData; onDone: () => void }) {
+  const missing = (d.standard ?? []).filter((s) => !s.there), usual = missing.filter((s) => s.usual), moves = d.misplaced ?? [];
+  if (!can('departments-add') || (!usual.length && !moves.length)) return null;
+  return <Card className="mb-6 grid gap-4 p-4">
+    {usual.length ? <div className="flex flex-wrap items-center gap-3"><div className="min-w-48 flex-1"><h2 className="font-medium">Set up your departments</h2><p className="text-sm text-muted-foreground">You do not have {usual.map((s) => s.name).join(', ')} yet. A department decides which Google Drive folders and documents its people open.</p></div>
+      <FormAction action="departments-add" label="Choose departments" variant="default" size="sm" icon={Building2} title="Set up your departments" submit="Add them" onDone={onDone} description="Each gets a folder in the company Drive. You can rename or close any of them later." fields={[{ name: 'departments', label: 'Departments', kind: 'checks', required: true, value: usual.map((s) => s.id), options: missing.map((s) => ({ value: s.id, label: `${s.name}: ${s.about}${s.folder ? '. Its Drive folder is there already' : ''}` })) }, ...byField(d.signInRequired)]} /></div> : null}
+    {moves.length ? <div className="flex flex-wrap items-center gap-3"><div className="min-w-48 flex-1"><h2 className="font-medium">{moves.length === 1 ? 'One person seems' : `${moves.length} people seem`} to belong in another department</h2><p className="text-sm text-muted-foreground">Judged from their position and GitHub teams. You choose who moves.</p></div>
+      <FormAction action="people-place" label="Look at them" size="sm" icon={Users} title="Move people to their department" submit="Move them" onDone={onDone} description="Their Google Drive folders follow. Their authority and GitHub access stay." fields={[{ name: 'people', label: 'People', kind: 'checks', required: true, value: moves.map((m) => m.id), options: moves.map((m) => ({ value: m.id, label: `${m.id}: from ${m.now} to ${m.name}, because ${m.why}` })) }, ...byField(d.signInRequired)]} /></div> : null}
+  </Card>;
 }
 
 function InviteByEmail({ d, onDone }: { d: PeopleData; onDone: () => void }) {
@@ -146,6 +162,7 @@ export function PeoplePage() {
             <StatCard label="Onboarding" value={onboarding} tone={onboarding ? 'warning' : undefined} />
             <StatCard label="Departments" value={units.length || new Set(all.map((p) => p.department)).size} />
           </Stats>
+          {d.canManage !== false ? <Tidy d={d} onDone={people.reload} /> : null}
           {d.canManage !== false && d.choices.needsDecision ? <HiringRule d={d} onDone={people.reload} /> : null}
           {d.canManage !== false && d.unlisted?.length ? <Card className="mb-6 grid gap-2 p-4"><div><h2 className="font-medium">In GitHub, not added here yet</h2><p className="text-sm text-muted-foreground">Read from {d.choices.org}'s teams. Sync with GitHub adds them all, or add one at a time.</p></div>
             <Listed items={d.unlisted} text={(u) => `${u.login} ${u.teams.join(' ')}`} label="GitHub members" size={8} loose>{(shown) => <div className="grid gap-2">{shown.map((u) => <div key={u.login} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2"><div><span className="font-medium">@{u.login}</span> <span className="text-sm text-muted-foreground">{u.teams.length ? u.teams.join(', ') : 'no team'}</span></div><AddPerson d={d} from={u} label="Add" variant="outline" onDone={people.reload} /></div>)}</div>}</Listed></Card> : null}
@@ -301,8 +318,8 @@ export function BriefingsPage() {
 
 // Role assistants ---------------------------------------------------------------------------------------------------
 
-interface Role { name: string; title: string; state: string; runner: string; cadence: string; events: string[]; origin: string; description: string; behind?: string; needs: string[]; /** What it still needs, given in one form. */ setup?: { connect: string[]; unbuilt: string[]; ask: ('repositories' | 'objectives' | 'finance')[] }; /** On a company server, for one that works through a coding agent: whether an agent is signed in there. */ agent?: boolean; /** It is on, and runs on a computer. */ elsewhere?: boolean; next?: number; custom?: { instructions?: string; account?: string; model?: string; effort?: string } }
-interface RolesData { roles: Role[]; refused: { path: string; errors: string[] }[]; limits: { error?: string; limits?: Record<string, number>; changed?: string[] }; /** Whether this computer starts scheduled work, where an assistant that is on needs it to. */ ticking?: boolean }
+interface Role { /** Its own time, when the company set another. */ usual?: string; name: string; title: string; state: string; runner: string; cadence: string; events: string[]; origin: string; description: string; behind?: string; needs: string[]; /** What it still needs, given in one form. */ setup?: { connect: string[]; unbuilt: string[]; ask: ('repositories' | 'objectives' | 'finance')[] }; /** On a company server, for one that works through a coding agent: whether an agent is signed in there. */ agent?: boolean; /** It is on, and runs on a computer. */ elsewhere?: boolean; next?: number; custom?: { instructions?: string; account?: string; model?: string; effort?: string } }
+interface RolesData { /** Whose clock the times go by. */ zone?: string; roles: Role[]; refused: { path: string; errors: string[] }[]; limits: { error?: string; limits?: Record<string, number>; changed?: string[] }; /** Whether this computer starts scheduled work, where an assistant that is on needs it to. */ ticking?: boolean }
 
 const ASKED = { repositories: 'the repositories it reads', objectives: 'what the company works toward', finance: 'your spending and monthly budget' };
 /** What an assistant does with each thing it uses. */
@@ -336,7 +353,7 @@ export function RolesPage() {
     <>
       <PageHeader icon={Bot} title="Assistants" description="The assistants that work for you: what each one reads, when it runs, and whether it is on." actions={
         <Picks label="Which assistants" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />} />
-      <Loader loaded={data}>{({ roles, refused, limits, ticking }) => {
+      <Loader loaded={data}>{({ roles, refused, limits, ticking, zone }) => {
         const on = roles.filter((r) => r.state === 'on').length;
         const needs = roles.filter((r) => r.state !== 'on' && r.setup).length;
         const shown = roles.filter((r) => filter === 'all' || (filter === 'on' ? r.state === 'on' : r.state !== 'on'));
@@ -348,7 +365,7 @@ export function RolesPage() {
             <Card key={r.name} className={cn('flex flex-col', r.state === 'on' && 'ring-1 ring-primary/25')}>
               <CardHeader><div className="flex items-start gap-3">
                 <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', r.state === 'on' ? 'bg-primary/12 text-primary' : 'bg-muted text-muted-foreground')}><Bot className="size-5" aria-hidden /></span>
-                <div className="min-w-0 flex-1"><CardTitle>{r.title}</CardTitle><CardDescription>{[cadence(r.cadence), ...r.events.map(onEvent)].join(', and ')}</CardDescription></div>
+                <div className="min-w-0 flex-1"><CardTitle>{r.title}</CardTitle><CardDescription>{[whenWords(r.cadence), ...r.events.map(onEvent)].join(', and ')}</CardDescription></div>
                 {r.state !== 'on' && r.setup ? <Badge variant="warning">{r.setup.unbuilt.length ? 'Not built yet' : 'Needs setup'}</Badge> : r.state !== 'on' && r.agent === false ? <Badge variant="warning">Needs an agent</Badge>
                   : <Switch checked={r.state === 'on'} disabled={!can('role')} aria-label={(r.state === 'on' ? 'Turn off ' : 'Turn on ') + r.title} onCheckedChange={(v) => void perform(() => act('role', { name: r.name, on: v }), data.reload)} />}
               </div></CardHeader>
@@ -361,6 +378,8 @@ export function RolesPage() {
                 <div className="flex flex-wrap gap-1">
                   {r.custom ? <FormAction action="role-custom" extra={{ name: r.name }} label="Customize" size="sm" variant="ghost" icon={SlidersHorizontal} title={`Customize ${r.title}`} submit="Save" onDone={data.reload} description="For everyone. It is added to what the assistant already does, and never loosens what it may read or write."
                     fields={[{ name: 'instructions', label: 'What the company asks of it', kind: 'area', value: r.custom.instructions ?? '', placeholder: 'We sell to small shops in Europe. Put customer risks first.' }, ...agentFields({ accounts: server?.chat?.accounts ?? [], models: server?.models, now: r.custom, any: 'Whichever has room', effort: true })]} /> : null}
+                  {can('role-schedule') ? <FormAction action="role-schedule" extra={{ name: r.name }} label="When it runs" size="sm" variant="ghost" icon={CalendarClock} title={`When ${r.title} runs`} submit="Save" onDone={data.reload} description={`For everyone. It usually runs: ${whenWords(r.usual ?? r.cadence).toLowerCase()}.${r.events.length ? ` It also starts ${r.events.map(onEvent).join(' and ')}, whatever you choose here.` : ''}`} fields={[{ name: 'at', label: 'When it runs', kind: 'when', manual: true, value: r.cadence === 'on demand' ? 'manual' : r.cadence, ...(zone ? { zone } : {}) }]} /> : null}
+                  {r.usual && can('role-schedule') ? <Button size="sm" variant="ghost" onClick={() => void perform(() => act('role-schedule', { name: r.name, at: 'usual' }), data.reload)}>Usual time</Button> : null}
                   <MyWords role={r.name} title={r.title} s={settings.data} onDone={settings.reload} />
                   <ResultPlaces of={`role:${r.name}`} name={r.title} s={settings.data} onDone={settings.reload} />
                 </div></CardContent>

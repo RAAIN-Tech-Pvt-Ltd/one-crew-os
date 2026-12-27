@@ -28,7 +28,15 @@ export interface Job {
   /** Lowercase letters, digits and dashes. */
   id: string;
   /** One of CHECKS, `command` with `run` holding your own command line, `role` to run the role named in `role`, or `role-events` to start the roles that listen for GitHub events and move unanswered role notes up on their deadline. The two role kinds are written by `onecrew role on|off`. */
-  check: CheckName | 'command' | 'agent' | 'role' | 'role-events' | 'social' | 'qa';
+  check: CheckName | 'command' | 'agent' | 'role' | 'role-events' | 'social' | 'qa' | 'briefing';
+  /** What people call it; the id when absent. */
+  title?: string;
+  /** For a paused job: the day it starts again by itself, `2027-01-05`. */
+  until?: string;
+  /** A run whose time passed while nothing ran jobs: `once` runs it when they run again, `skip` waits for the next time [once]. */
+  missed?: 'once' | 'skip';
+  /** The ready-made job it came from, which words that had then (`library.ts` wordsOf), and what was answered. */
+  made?: { name: string; words: string; answers: Record<string, string> };
   run?: string;
   /** Role jobs: the role this job runs. */
   role?: string;
@@ -247,6 +255,29 @@ export function toCron(c: Cadence, offsetMinutes: number): string {
 
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Whether a job is paused now. One paused until a day starts again on that day, in local time. */
+export function resting(job: Pick<Job, 'paused' | 'until'>, now: Date): boolean {
+  if (!job.paused) return false;
+  const [y, m, d] = (job.until ?? '').split('-').map(Number);
+  return !(y && m && d) || now < new Date(y, m - 1, d);
+}
+/** A run later than this counts as missed: runs start every 15 minutes at the most. */
+const LATE_MS = 60 * 60_000;
+/** Due, and not left out because its time passed while nothing ran jobs. */
+export const dueNow = (job: Pick<Job, 'at' | 'missed'>, now: Date, lastRun: number | undefined, firstSeen: number): boolean => {
+  const c = parseCadence(job.at);
+  return isDue(c, now, lastRun, firstSeen) && !(job.missed === 'skip' && now.getTime() - lastSlot(c, now).getTime() > LATE_MS);
+};
+/** The next times it runs, for a person to check what they chose. */
+export function nextTimes(at: string, now: Date, count = 3): number[] {
+  const c = parseCadence(at);
+  if (c.kind === 'once') return c.at > now.getTime() ? [c.at] : [];
+  const out: number[] = [];
+  try { for (let t = now; out.length < count;) { t = nextSlot(c, t); out.push(t.getTime()); } } catch { /* no more within two months */ }
+  return out;
+}
+
 /** Checks a whole file and returns every problem, so one run of the command shows them all. */
 export function validate(file: unknown): { ok: true; file: ScheduleFile } | { ok: false; problems: string[] } {
   const problems: string[] = [];
@@ -302,9 +333,17 @@ export function validate(file: unknown): { ok: true; file: ScheduleFile } | { ok
     } else if (j.check === 'qa') {
       if (j.pulls === true ? j.cases !== undefined || j.fixes !== undefined : (typeof j.cases === 'string' && /^[\w:./#-]+( [\w:./#-]+)*$/.test(j.cases) && !/(^| )-/.test(j.cases)) === (j.fixes === true)) problems.push(`${where}: a qa job needs "cases", such as "tag:smoke", or "fixes": true, or "pulls": true`);
       if (j.on !== undefined && !(typeof j.on === 'string' && /^[a-z0-9][a-z0-9-]{0,30}$/.test(j.on))) problems.push(`${where}: on is the name of an environment, such as staging`);
-    } else if (j.check !== 'role-events' && j.check !== 'social' && !(j.check in CHECKS)) {
+    } else if (j.check !== 'role-events' && j.check !== 'social' && j.check !== 'briefing' && !(j.check in CHECKS)) {
       problems.push(`${where}: check must be one of ${[...Object.keys(CHECKS), 'command'].join(', ')}`);
     }
+    if (j.check === 'briefing') {
+      if (!(typeof j.prompt === 'string' && j.prompt.trim().length > 0 && j.prompt.length <= 8000)) problems.push(`${where}: a briefing needs "prompt", what the report is about, up to 8000 characters`);
+      if (j.budgetUsd !== undefined && !(typeof j.budgetUsd === 'number' && j.budgetUsd >= 0)) problems.push(`${where}: budgetUsd is an amount`);
+    }
+    if (j.title !== undefined && !(typeof j.title === 'string' && j.title.trim().length > 0 && j.title.length <= 80 && !/[\r\n]/.test(j.title))) problems.push(`${where}: title is 1 to 80 characters on one line`);
+    if (j.until !== undefined && !(typeof j.until === 'string' && DAY.test(j.until) && !Number.isNaN(Date.parse(j.until)))) problems.push(`${where}: until is a day, such as 2027-01-05`);
+    if (j.missed !== undefined && !['once', 'skip'].includes(String(j.missed))) problems.push(`${where}: missed is once or skip`);
+    if (j.made !== undefined && !(typeof j.made === 'object' && j.made !== null && ID.test(String(j.made.name)) && typeof j.made.answers === 'object' && j.made.answers !== null)) problems.push(`${where}: made is not a record of a ready-made job`);
     if (j.check !== 'agent' && j.mode !== undefined && j.mode !== 'report') {
       problems.push(`${where}: mode can only be "report" for a check; only an agent job can propose`);
     }
@@ -326,7 +365,7 @@ export const ownerOf = (job: Job, file: Pick<ScheduleFile, 'defaultRunner'>): st
  * person shares, runs for nobody. Each problem says which jobs and the command that gives them to `runner`.
  */
 export function sharedServerProblems(file: Pick<ScheduleFile, 'jobs' | 'defaultRunner'>, runner: string, host: string): string[] {
-  const live = file.jobs.filter((j) => !j.paused);
+  const live = file.jobs.filter((j) => !resting(j, new Date()));
   const out: string[] = [];
   const none = live.filter((j) => !ownerOf(j, file)).map((j) => j.id);
   if (none.length) out.push(`${none.join(', ')} ${none.length === 1 ? 'names' : 'name'} no runner, so on this shared server ${none.length === 1 ? 'it runs' : 'they run'} for nobody: onecrew schedule default-runner ${runner} runs every unassigned job as you`);
@@ -342,7 +381,7 @@ export function sharedServerProblems(file: Pick<ScheduleFile, 'jobs' | 'defaultR
  */
 export function scheduleWarnings(file: ScheduleFile): string[] {
   if (file.defaultRunner) return [];
-  const unassigned = file.jobs.filter((j) => !j.runner && !j.paused).map((j) => j.id);
+  const unassigned = file.jobs.filter((j) => !j.runner && !resting(j, new Date())).map((j) => j.id);
   const named = [...new Set(file.jobs.map((j) => j.runner).filter((r): r is string => !!r))];
   if (!unassigned.length || !named.length) return [];
   return [`${unassigned.length === 1 ? 'Job' : 'Jobs'} ${unassigned.join(', ')} ${unassigned.length === 1 ? 'names' : 'name'} no runner, while other jobs name ${named.join(', ')}, so every runner that serves this schedule runs ${unassigned.length === 1 ? 'it' : 'them'}. Choose the one that does: onecrew schedule default-runner <name>`];
@@ -351,6 +390,7 @@ export function scheduleWarnings(file: ScheduleFile): string[] {
 /** The argument list a job runs: a onecrew command, or your own command line run by the shell. */
 export function commandFor(job: Job): { onecrew: string[] } | { shell: string } {
   if (job.check === 'agent') throw new Error(`${job.id} is an agent job; it is run by runAgentJob`);
+  if (job.check === 'briefing') return { onecrew: ['schedule', 'brief', job.id] };
   if (job.check === 'role') return { onecrew: ['role', 'run', job.role ?? '', '--trigger', 'schedule'] };
   if (job.check === 'role-events') return { onecrew: ['role', 'watch'] };
   if (job.check === 'qa') return { onecrew: job.pulls ? ['qa', 'pr', '--open', '--post', ...(job.on ? ['--on', job.on] : [])] : job.fixes ? ['qa', 'verify', '--post'] : ['qa', 'run', ...job.cases!.split(' '), ...(job.on ? ['--on', job.on] : [])] };

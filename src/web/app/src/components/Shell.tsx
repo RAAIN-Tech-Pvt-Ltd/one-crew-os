@@ -8,6 +8,7 @@ import type { WhereBadge } from '../../../../core/places.ts';
 import { navigate, useLocation } from '../router.ts';
 import { act, GONE, onHost, useApi, useReach, via, type CompanySwitch, type HostInfo } from '../api.ts';
 import { Notice, openCompany, perform } from './app.tsx';
+import { ClockButton } from './Day.tsx';
 import { NativeSelect } from './ui/input.tsx';
 import { cn } from '../lib/utils.ts';
 import { Button } from './ui/button.tsx';
@@ -220,6 +221,7 @@ export function Shell({ children, terminal, host, where, view }: { view?: Compan
             <button onClick={() => setPalette(true)} className="ml-auto flex h-9 w-full max-w-xs items-center gap-2 rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted max-sm:w-9 max-sm:px-2.5" title="Search everything">
               <Search className="size-4 shrink-0" aria-hidden /><span className="max-sm:sr-only">Search…</span><kbd aria-hidden className="ml-auto rounded border bg-card px-1.5 font-mono text-[11px] max-sm:hidden">Ctrl K</kbd>
             </button>
+            <ClockButton />
             <Tooltip label={`Theme: ${themeName}`}><Button variant="ghost" size="icon" aria-label={`Theme: ${themeName}. Switch to ${nextName}`} onClick={() => setTheme(next[theme])}><ThemeIcon /></Button></Tooltip>
             <Tooltip label="Ask about your company"><Button variant={chat ? 'secondary' : 'ghost'} size="icon" aria-label={chat ? 'Close the company chat' : 'Open the chat'} aria-pressed={chat} onClick={() => (chat ? close() : setPanel({ kind: 'chat' }))}><MessageCircle /></Button></Tooltip>
             {terminal ? <Tooltip label={drawer ? 'Hide the terminal (Ctrl `)' : 'Show the terminal (Ctrl `)'}><Button variant={drawer ? 'secondary' : 'ghost'} size="icon" aria-pressed={drawer} aria-label={drawer ? 'Hide the terminal' : 'Show the terminal'} onClick={() => setDrawer((d) => !d)}><SquareTerminal /></Button></Tooltip> : null}

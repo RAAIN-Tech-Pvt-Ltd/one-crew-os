@@ -1,6 +1,6 @@
 // The work pages: Projects (start, stop, logs), Work map (claim, note, done) and Coding agents (sessions, approvals, rules).
 import { useEffect, useState } from 'react';
-import { Bot, ChevronRight, Copy, ExternalLink, FileDiff, FolderGit2, KanbanSquare, MessageSquare, Play, RotateCw, ScrollText, ShieldQuestion, Square, SquareCode, StickyNote, Check } from 'lucide-react';
+import { Bot, ChevronRight, Copy, ExternalLink, FileDiff, FolderGit2, KanbanSquare, MessageSquare, Play, RotateCw, ScrollText, ShieldQuestion, Square, SquareCode, StickyNote, Check, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { act, get, useApi, when, can } from '../api.ts';
 import { cn } from '../lib/utils.ts';
@@ -183,6 +183,7 @@ export function AgentsPage() {
   useEffect(() => { reload(); }, [shown]);
   useEffect(() => { if (!running && !shown) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [running, shown]);
   const [files, setFiles] = useState('');
+  const [removing, setRemoving] = useState<Session>();
   const filesOf = sessions.data?.sessions.find((x) => x.id === files);
   return (
     <>
@@ -208,7 +209,8 @@ export function AgentsPage() {
             </CardContent>
             <CardFooter>{s.resume ? <><code className="truncate font-mono text-xs text-muted-foreground">{s.resume}</code>
               <Button size="sm" variant="ghost" onClick={async () => { await navigator.clipboard.writeText(s.resume!); toast.success('Copied the command'); }}><Copy />Copy</Button></> : null}
-              <Button size="sm" variant="outline" className="ml-auto" aria-pressed={shown === s.id} onClick={() => talk(s.id)}><MessageSquare />{s.resume ? 'Continue' : 'Open'}</Button></CardFooter>
+              <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={`Delete ${s.title || 'this session'}`} disabled={s.state === 'running'} onClick={() => setRemoving(s)}><Trash2 /></Button>
+              <Button size="sm" variant="outline" aria-pressed={shown === s.id} onClick={() => talk(s.id)}><MessageSquare />{s.resume ? 'Continue' : 'Open'}</Button></CardFooter>
           </Card>))}</div>}</Listed> : <Card><EmptyState icon={SquareCode} title="No agent sessions yet" action={<StartSession variant="default" onStarted={started} />}>Sessions you start in OneCrew show here with what they changed.</EmptyState></Card>}</Loader>
         <Card><CardHeader><CardTitle>Your rules</CardTitle><CardDescription>Told to every session you start, after the repository's own rules. Kept outside every repository.</CardDescription></CardHeader>
           <CardContent className="grid gap-2 pt-3">
@@ -227,6 +229,8 @@ export function AgentsPage() {
       </div>
       {allow ? <Confirm title={`Allow ${allow.tool}?`} body={`The ${allow.provider} session ${allow.session.slice(0, 8)}${allow.here === false ? ` in ${allow.name}` : ''} can then use it. Remembering this answer stays in the terminal.`} button="Allow"
         onConfirm={() => perform(() => act('approve', { session: allow.session, workspace: allow.workspace, answer: 'yes', confirm: true }), reload)} onClose={() => setAllow(null)} /> : null}
+      {removing ? <Confirm title="Delete this session?" body={`OneCrew OS forgets "${removing.title || 'this session'}" and what it kept of the conversation, here and on your company server. ${removing.provider} keeps its own record of it.`} button="Delete" destructive
+        onConfirm={() => perform(() => act('session-delete', { id: removing.id, confirm: true }), reload)} onClose={() => setRemoving(undefined)} /> : null}
       {filesOf ? <ChangedFiles session={filesOf} onClose={() => setFiles('')} /> : null}
     </>
   );

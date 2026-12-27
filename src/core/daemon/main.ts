@@ -56,6 +56,7 @@ import { setupPageApi } from '../../web/setup-page.ts';
 import { chatPageApi } from '../../web/chat-page.ts';
 import { answerForServer } from '../host/relay.ts';
 import { workForServer } from '../host/remote-runs.ts';
+import { syncForServer } from '../host/sync.ts';
 import { pipelinePageApi } from '../../web/pipeline-page.ts';
 import { sessionPageApi } from '../../web/session-page.ts';
 import { companyPagesApi } from '../../web/company-pages.ts';
@@ -542,6 +543,7 @@ if (handed && Date.now() - handed.at < 2 * 60_000) await web.start(handed.port, 
 setTimeout(() => void checkReleases(), 30_000).unref();
 setInterval(() => void checkReleases(), 60 * 60_000).unref();
 answerForServer(root, dataHome(), log);
+syncForServer(root, dataHome(), log);
 workForServer(root, dataHome(), { view: pipelinePage.view, log, actions: Object.fromEntries(Object.entries({ ...pipelinePage.actions, ...qaPage.actions, ...rolePages.actions }).map(([n, a]) => [n, (b) => a.run(b)])) });
 scheduleWatch();
 

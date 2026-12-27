@@ -3,6 +3,7 @@
  * and a project for each known repository whose product is certain. Kept apart from scopes.ts, so the tree and its
  * policy do not depend on the people registry, which itself reads the policy.
  */
+import { findDepartment, properName, standardOf } from './department-list.ts';
 import { employees, snapshot } from './people.ts';
 import { inventory, links } from './repos.ts';
 import { editable, projectOf, save, tree } from './scopes.ts';
@@ -23,7 +24,7 @@ const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9._-]+/g, '-
 export function planImport(root: string): ImportPlan {
   const t = tree(root);
   const real = t.implicit ? { ...t, projects: [] } : t;
-  const departments = [...new Set(employees(root).map((e) => slug(e.department)))].filter((d) => !real.departments.some((x) => x.id === d)).sort();
+  const departments = [...new Set(employees(root).map((e) => standardOf(e.department)?.id ?? slug(e.department)))].filter((d) => d && !findDepartment(real.departments, d)).sort();
   const repos = new Set<string>();
   for (const r of inventory(root)) if (!r.archived) repos.add(r.fullName);
   for (const team of snapshot(root)?.teams ?? []) for (const g of team.repos) repos.add(g.repo);
@@ -63,7 +64,7 @@ export function planImport(root: string): ImportPlan {
 /** Writes the departments and certain projects of a plan. Returns what it added. */
 export function applyImport(root: string, plan: ImportPlan): { departments: number; projects: number } {
   const t = editable(root);
-  for (const d of plan.departments) if (!t.departments.some((x) => x.id === d)) t.departments.push({ id: d, name: d });
+  for (const d of plan.departments) if (!t.departments.some((x) => x.id === d)) t.departments.push({ id: d, name: properName(d) });
   let projects = 0;
   for (const p of plan.projects) {
     if (projectOf(t, p.repo) || t.projects.some((x) => x.id === p.id)) continue;

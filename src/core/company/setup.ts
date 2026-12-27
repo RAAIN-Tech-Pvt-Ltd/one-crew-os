@@ -15,9 +15,12 @@ import { ghApi, type GitHubApi } from '../roles/github.ts';
 import type { DriveApi } from '../drive/api.ts';
 import { connect as connectDrive } from '../drive/cli.ts';
 import { setUp } from '../drive/company-drive.ts';
-import { expand, readConfig, writeConfig } from '../drive/layout.ts';
+import { structureOf } from '../drive/grants.ts';
+import { readConfig, writeConfig } from '../drive/layout.ts';
 import { fetchSnapshot, signedIn } from './github-org.ts';
 import { hire } from './hiring.ts';
+import { STANDARD } from './department-list.ts';
+import { addStandard, departmentName, standardDepartments, USUAL } from './departments.ts';
 import { employees, importSnapshot, snapshot, type Employee } from './people.ts';
 import { moveRecords } from './records.ts';
 import { connect as linkRepo, discover, ghSource, guessRole, inventory, links, planConnect, type RepoSource } from './repos.ts';
@@ -124,13 +127,13 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
     } else if (await yesNo(`  Add yourself (GitHub ${gh.login}) as the company owner?`, 'company:owner', true, 'The owner may add people, approve decisions and change every setting.')) {
       const id = await ask(`  Your short id, used wherever a person is named (Enter = ${gh.login.toLowerCase()}) `, 'company:owner-id', gh.login.toLowerCase(), { label: 'Your short id', help: 'Used wherever a person is named, such as in approvals.', kind: 'text', value: gh.login.toLowerCase() });
       const email = await askEmail(ask, say, gitEmail(root));
-      const department = await ask('  Your department, such as leadership or engineering (Enter = leadership) ', 'company:owner-department', 'leadership', { label: 'Your department', help: 'Such as leadership or engineering.', kind: 'text', value: 'leadership' });
+      const department = await ask('  Your department, such as Leadership or Engineering (Enter = Leadership) ', 'company:owner-department', 'leadership', { label: 'Your department', kind: 'choice', options: STANDARD.map((s) => ({ value: s.id, label: s.name, note: s.about })) });
       const position = await ask('  Your position, such as CEO or founder (Enter = Owner) ', 'company:owner-position', 'Owner', { label: 'Your position', help: 'Such as CEO or founder.', kind: 'text', value: 'Owner' });
       if (!email) done(PARTS[0], 'left', 'no email address was given, so you were not added.', { command: `onecrew company people add ${id} --github-id ${gh.id} --login ${gh.login} --email <email> --department ${department} --position ${position} --authority company_owner` });
       else {
         try {
           me = hire(root, { id, githubId: gh.id, login: gh.login, email, department, position, authority: 'company_owner' });
-          done(PARTS[0], 'set', `${me.id} added as the company owner in ${me.department}. From now on, adding a person is a hire with an approved decision.`);
+          done(PARTS[0], 'set', `${me.id} added as the company owner in ${departmentName(root, me.department)}. From now on, adding a person is a hire with an approved decision.`);
         } catch (e) { done(PARTS[0], 'left', `${(e as Error).message}.`, { command: 'onecrew company people add' }); }
       }
     } else done(PARTS[0], 'skipped', 'the company has no owner yet, so nobody can approve anything.', { command: 'onecrew company people add <id> ... --authority company_owner' });
@@ -171,14 +174,20 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
 
     // 3 -------------------------------------------------------------------------------------------------------------
     head(3, 'A department is a group your people belong to. A product is something the company makes, filed under a\ndepartment. A project is a product\'s repository.');
+    const notes: string[] = [];
+    // A company that has recorded one department or none is offered the usual ones; what it has settled is left alone.
+    const missing = standardDepartments(root).filter((s) => s.usual && !s.there);
+    if (tree(root).departments.length <= 1 && missing.length && !needsActor('adding departments')) {
+      say(`  The usual departments: ${missing.map((s) => s.name).join(', ')}`);
+      if (await yesNo('  Add them? You can close or rename any of them later.', 'company:usual-departments', true, `${missing.map((s) => `${s.name}: ${s.about}`).join('. ')}.`)) { const made = addStandard(root, USUAL, actor); if (made.length) notes.push(`${made.length} usual departments added.`); }
+    }
     const plan = planImport(root);
     const have = tree(root);
-    const notes: string[] = [];
     let command: string | undefined;
     let state: PartResult['state'] = 'skipped';
     if (!plan.departments.length && !plan.projects.length) {
       const n = have.implicit ? 0 : have.departments.length;
-      if (n) { state = 'done'; notes.push(`${n} department(s) recorded.`); command = 'onecrew company scope add department <id> --name "<name>"'; }
+      if (n) { state = notes.length ? 'set' : 'done'; notes.push(`${n} department(s) recorded.`); command = 'onecrew company scope add department <id> --name "<name>"'; }
       else { notes.push('nothing to add yet: people and repositories come first.'); command = 'onecrew company scope add department <id>'; }
     } else {
       const adds = [...plan.departments.map((d) => `department ${d}`), ...plan.projects.map((p) => `project ${p.id} (in ${p.product})`)].join(', ');
@@ -221,7 +230,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
         let home = depts.length === 1 ? depts[0]! : '';
         if (depts.length === 1) say(`  Products are filed under a department; ${home} is the only one so far.`);
         for (let tries = 0; !home && depts.length > 1 && tries < 3; tries++) {
-          const a = (await ask(`  Which department do these products belong to? (${depts.join(', ')}) `, 'company:product-department', '', { label: 'Which department do these products belong to?', kind: 'choice', options: depts.map((d) => ({ value: d, label: d })) })).replace(/^department:/, '');
+          const a = (await ask(`  Which department do these products belong to? (${depts.join(', ')}${depts.includes('engineering') ? '; Enter = engineering' : ''}) `, 'company:product-department', depts.find((d) => d === 'engineering') ?? '', { label: 'Which department do these products belong to?', kind: 'choice', options: depts.map((d) => ({ value: d, label: departmentName(root, d) })) })).replace(/^department:/, '');
           if (depts.includes(a)) home = a; else say(`  "${a}" is not one of the departments above.`);
         }
         if (!home) { notes.push('products were not made: there is no department to file them under.'); command = 'onecrew company scope add department <id>'; }
@@ -274,7 +283,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
         let target = units.length === 1 ? units[0]! : '';
         if (units.length === 1) say(`  They are filed under ${target}, the only department so far; its access rules apply.`);
         for (let tries = 0; !target && units.length > 1 && tries < 3; tries++) {
-          const unit = await ask(`  Which department should hold them? Its access rules apply to them. (${units.join(', ')}) `, 'company:knowledge-unit', '', { label: 'Which department should hold them?', help: 'Its access rules then apply to them.', kind: 'choice', options: units.map((u) => ({ value: u, label: u.replace('department:', '') })) });
+          const unit = await ask(`  Which department should hold them? Its access rules apply to them. (${units.join(', ')}${units.includes('department:leadership') ? '; Enter = department:leadership' : ''}) `, 'company:knowledge-unit', units.find((u) => u === 'department:leadership') ?? '', { label: 'Which department should hold them?', help: 'Its access rules then apply to them.', kind: 'choice', options: units.map((u) => ({ value: u, label: departmentName(root, u.replace('department:', '')) })) });
           const candidate = unit.includes(':') ? unit : `department:${slug(unit)}`;
           if (units.includes(candidate)) target = candidate; else say(`  "${unit}" is not one of the departments above.`);
         }
@@ -299,7 +308,7 @@ export async function runCompanySetup(io: CompanySetupIO, o: CompanySetupOptions
     // 6 -------------------------------------------------------------------------------------------------------------
     head(6, 'Folders for knowledge, policies, each department and HR in your Google Drive. Existing folders are\nreused; nothing is renamed, moved, removed or shared. Everyone the top folder is shared with can open them all in\nGoogle Drive, HR and Finance too, so share it with the owners only until you have limited those.');
     const config = readConfig(root);
-    const layout = expand(employees(root), config.departments);
+    const layout = structureOf(root, config);
     const ready = layout.filter((e) => config.folders[e.key]).length;
     let drive: DriveApi | undefined;
     try { drive = io.drive ? io.drive() : process.env.ONECREW_DRIVE_KEY ? connectDrive(root, config) : undefined; } catch (e) { say(`  ${(e as Error).message}`); }

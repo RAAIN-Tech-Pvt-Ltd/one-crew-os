@@ -8,6 +8,8 @@ import type { Capped } from './access.ts';
 import { mayApprove } from './approvers.ts';
 import { authorities, authorityFor, list as decisions } from './decisions.ts';
 import { leavePendingFor, requestsOf, type LeaveRequest } from './leave.ts';
+import { sameDepartment } from './department-list.ts';
+import { departmentName } from './departments.ts';
 import { AUDITOR, employees, snapshot, verified, type Employee, type Permission, type Resolved } from './people.ts';
 import { withRecords } from './records.ts';
 import { localDate, minutesOf, mondayOf, openSession, pendingFor, sessionsOf, weekRecord, weeksIn, type Session, type WeekStatus } from './time.ts';
@@ -47,9 +49,9 @@ function peopleFor(root: string, r: Resolved): MeView['people'] {
   const all = employees(root).filter((e) => e.status !== 'offboarded' && e.id !== r.employee.id);
   const scope = r.authority === 'company_owner' || r.authority === AUDITOR ? 'company' : r.authority === 'department_lead' ? 'department' : all.some((e) => e.manager === r.employee.id) ? 'reports' : undefined;
   if (!scope) return undefined;
-  const mine: Employee[] = all.filter((e) => scope === 'company' || (scope === 'department' ? e.department === r.department || e.manager === r.employee.id : e.manager === r.employee.id));
+  const mine: Employee[] = all.filter((e) => scope === 'company' || (scope === 'department' ? sameDepartment(e.department, r.department) || e.manager === r.employee.id : e.manager === r.employee.id));
   const byDepartment: Record<string, number> = {};
-  for (const e of mine) byDepartment[e.department] = (byDepartment[e.department] ?? 0) + 1;
+  for (const e of mine) { const d = departmentName(root, e.department); byDepartment[d] = (byDepartment[d] ?? 0) + 1; }
   return { scope, byDepartment, names: mine.map((e) => e.id).sort() };
 }
 
@@ -63,7 +65,7 @@ export function meView(root: string, as: string | undefined, o: { home?: string;
   const age = snap ? (now.getTime() - Date.parse(snap.importedAt)) / 864e5 : Number.POSITIVE_INFINITY;
   const week = mondayOf(localDate(now, tz));
   const view: MeView = {
-    who: { id: me, position: r.employee.position, department: r.department, authority: r.authority, manager: r.employee.manager ?? null, teams: r.teams },
+    who: { id: me, position: r.employee.position, department: departmentName(root, r.department), authority: r.authority, manager: r.employee.manager ?? null, teams: r.teams },
     access: { snapshotAt: snap?.importedAt ?? null, stale: snap ? !(age <= STALE_DAYS) : false, repos: Object.entries(r.access).map(([repo, permission]) => ({ repo, permission })).sort((a, b) => a.repo.localeCompare(b.repo)), capped: r.capped },
     time: { clockedIn: null, week, minutes: 0, status: 'open', rejected: [] },
     leave: [],

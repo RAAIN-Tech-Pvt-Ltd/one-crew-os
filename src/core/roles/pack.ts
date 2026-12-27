@@ -34,6 +34,8 @@ export interface Pack {
   sources: Source[];
   outputs: Output[];
   cadence?: string;
+  /** The pack's own time, where the company chose another; `manual` when it had none. */
+  usual?: string;
   events: string[];
   autonomy: Partial<Record<Output, Autonomy>>;
   /** Where each document output is written: `repo-doc` names a folder in the repository. */
@@ -207,6 +209,8 @@ export interface RoleSettings {
   objectives?: string[];
   /** The spending sheet the CFO role reads: a CSV of month (YYYY-MM) and amount in the repository, and the monthly budget. */
   finance?: { file: string; monthBudget: number };
+  /** When a role runs instead of the pack's own time, by role name: a schedule such as `weekdays 09:00`, or `manual` for only when somebody asks. */
+  schedules?: Record<string, string>;
   /** A lower monthly budget than the pack's, by role name, in dollars. A role never spends more than either. */
   budgets?: Record<string, number>;
   /** When a role's scheduled run tells the person, by role name (the schedule's notify modes). */
@@ -217,6 +221,8 @@ export interface RoleSettings {
   agents?: Record<string, { account?: string; model?: string; effort?: 'low' | 'medium' | 'high' }>;
   /** How long a role has to answer a note before it moves up, by severity, as 30m, 4h or 2d. */
   escalation?: Record<string, string>;
+  /** The most the scheduled reports of one person may cost the company in a month, in US dollars. */
+  briefingLimit?: number;
   /** The company's own length limits and roll-up counts, each replacing the default of that name. */
   limits?: Partial<Record<'title' | 'detail' | 'brief' | 'line' | 'questions' | 'decisions' | 'digest', number>>;
 }

@@ -7,20 +7,24 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { backupBytes, backupState, makeBackup, startBackups, testBackup } from '../core/company/backup.ts';
 import { find, isCurrent, list } from '../core/company/decisions.ts';
-import { cleanPath, endAccess, endAllFor, giveAccess, heldOn, holds, keepApart, mayDoc, readDocAccess, toWords } from '../core/company/doc-access.ts';
+import { departments } from '../core/company/departments.ts';
+import { accessOf } from '../core/company/access-of.ts';
+import { accessDesk, type AccessDesk, type Said } from '../core/company/access-desk.ts';
+import { cleanPath, endAccess, endAllFor, giveAccess, holds, keepApart, mayDoc, readDocAccess, toWords } from '../core/company/doc-access.ts';
 import { documentFile, documentsFor, moveDocuments, openDocument, planMove, saveDocument } from '../core/company/documents.ts';
 import { useStaffHome } from '../core/company/home.ts';
 import { startOffboarding } from '../core/company/offboard.ts';
 import { employees, PROFILES, resolve, snapshot, type Resolved } from '../core/company/people.ts';
 import { readAccess } from '../core/company/repo-access.ts';
 import { moveStaff, noteStaff, staffChanges, staffState } from '../core/company/staff-store.ts';
-import { passes } from '../core/drive/access.ts';
 import type { DriveApi } from '../core/drive/api.ts';
 import { connect } from '../core/drive/cli.ts';
-import { expand, readConfig, tree, writeConfig } from '../core/drive/layout.ts';
-import { applyDrive, pathName, planDrive, undoDrive, type PlanInput, type Undo } from '../core/drive/structure.ts';
+import { companyLayout } from '../core/drive/grants.ts';
+import { readConfig, writeConfig } from '../core/drive/layout.ts';
+import { applyDrive, planDrive, undoDrive, type PlanInput, type Undo } from '../core/drive/structure.ts';
 import { runCrew, type RunCrew } from '../core/host/assistants.ts';
 import { driveState } from '../core/host/drive-key.ts';
+import { readApp } from '../core/host/github-app.ts';
 import type { Gh } from '../core/host/github-work.ts';
 import { appendAudit, auditFile } from '../core/hub/audit.ts';
 import { originRepo } from '../core/knowledge/scope.ts';
@@ -37,17 +41,25 @@ export interface AccessApi {
   forPerson: (p: Resolved) => { endpoints: Record<string, (q: URLSearchParams) => unknown>; actions: Record<string, WebAction> };
   /** What is done once a day: a backup, and a look at who can open what outside OneCrew. */
   daily: () => Promise<void>;
+  /** A repository change made elsewhere on the server, put into what the pages show. */
+  noted: AccessDesk['noted'];
+  follow: AccessDesk['follow'];
 }
 
 export function accessApi(o: { root: string; home: string; now: () => number; gh: Gh; save: (p: Resolved, message: string) => string[]; jobs: (id: string) => boolean; stopJobs: (id: string, by: string) => void; run?: RunCrew; drive?: () => DriveApi }): AccessApi {
   const { root, home, now } = o, checkFile = join(home, 'host', 'access-check.json'), undoFile = join(home, 'host', 'drive-undo.json');
   useStaffHome(root, home);
+  const desk = accessDesk({
+    root, home, now, gh: o.gh, app: () => readApp(home),
+    drive: () => { if (!connected()) return undefined; const account = driveState(root, home).account; return { api: o.drive ? o.drive() : connect(root, readConfig(root)), ...(account ? { account } : {}) }; },
+    tell: (who, title, lines) => { addReport(home, who, { from: 'access', title, lines, at: now() }); },
+  });
   let job: Job | undefined, checking: Promise<Check> | undefined;
 
   const drive = (places?: Record<string, string>, closeTop = false): PlanInput => {
     const account = driveState(root, home).account, config = readConfig(root), people = employees(root);
     if (!account && !o.drive) throw new Error('Google Drive is not connected. An owner or administrator connects it on the Connections page');
-    return { api: o.drive ? o.drive() : connect(root, config), layout: expand(people, config.departments), config, people, ...(account ? { account } : {}), ...(places ? { places } : {}), closeTop };
+    return { api: o.drive ? o.drive() : connect(root, config), layout: companyLayout(root, config, now()), config, people, now: now(), ...(account ? { account } : {}), ...(places ? { places } : {}), closeTop };
   };
   const connected = (): boolean => o.drive !== undefined || driveState(root, home).account !== undefined;
 
@@ -62,6 +74,8 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
       else for (const s of off.slice(0, 20)) found.push(`Google Drive, to put right: ${s.words}`);
       if (plan.wide.length) found.push(`Google Drive: the company folder itself is shared with ${plan.wide.join(', ')}, which reaches Restricted too`);
     } catch (e) { problems.push(`Google Drive was not checked: ${(e as Error).message.slice(0, 200)}`); }
+    try { await desk.refresh(); } catch (e) { problems.push(`The organization's repositories were not checked: ${(e as Error).message.slice(0, 200)}`); }
+    for (const x of desk.advice().filter((s) => s.kind === 'close' && !found.includes(`GitHub: ${s.text}`)).slice(0, 20)) found.push(`${x.where}: ${x.text}. ${x.why}`);
     const staff = staffState(root);
     if (staff.apart && staff.files.length) found.push(`The company repository holds staff records again (${staff.files.join(', ')}). They decide nothing; press Take them out under Staff records`);
     for (const r of readDocAccess(root).rules) if (r.to.startsWith('person:') && !resolve(root, r.to.slice(7))) found.push(`Documents: a rule names ${r.to.slice(7)}, who is not active`);
@@ -73,21 +87,7 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
   }
   const check = (): Promise<Check> => (checking ??= look().finally(() => { checking = undefined; }));
 
-  function person(id: string) {
-    const p = resolve(root, id);
-    if (!p) throw Object.assign(new Error(`${id} is not in the people`), { status: 404 });
-    const a = readDocAccess(root), parts = [...new Set(['', ...a.apart, ...a.rules.map((r) => r.path)])].sort();
-    const config = readConfig(root), layout = expand(employees(root), config.departments);
-    const documents = p.authority === 'company_owner' ? [{ path: '', level: 'manage', why: 'Owns the company' }]
-      : parts.flatMap((path) => { const h = heldOn(a, p, path, now()); return h ? [{ path, level: h.level, why: `${toWords(h.rule!.to)}: given by ${h.rule!.by} on ${h.rule!.at.slice(0, 10)}${h.rule!.until ? `, until ${h.rule!.until}` : ''}` }] : []; });
-    const active = p.employee.status === 'active', selfOf = (e: { key: string; template: string }): string | undefined => (e.template.includes('{employee}') ? e.key.split('/').pop() : undefined);
-    return {
-      id: p.employee.id, authority: p.authority, department: p.employee.department, teams: p.teams, status: p.employee.status,
-      repos: Object.entries(p.access).map(([repo, level]) => ({ repo, level, why: `GitHub teams: ${(snapshot(root)?.teams ?? []).filter((t) => p.teams.includes(t.slug) && t.repos.some((r) => r.repo === repo)).map((t) => t.slug).join(', ')}` })).sort((x, y) => x.repo.localeCompare(y.repo)),
-      documents, drive: !connected() ? [] : tree(layout).filter((e) => !e.closed && active).flatMap((e) => { const w = passes(e.write, p.employee, selfOf(e)); return w || passes(e.read, p.employee, selfOf(e)) ? [{ name: pathName(layout, e), level: w ? 'edit' : 'view' }] : []; }),
-      jobs: active && o.jobs(id), runs: active && ['company_owner', 'system_administrator'].includes(p.authority),
-    };
-  }
+  const person = (id: string) => { const x = accessOf(root, id, { drive: connected(), now: now() }), active = x.status === 'active'; return { ...x, jobs: active && o.jobs(x.id), runs: active && ['company_owner', 'system_administrator'].includes(x.authority) }; };
   const leaving = (): { id: string; status: string; decision?: string; ready: boolean }[] => employees(root).filter((e) => e.status === 'offboarding').map((e) => {
     const d = list(root).filter((x) => x.action === 'offboarding' && x.sources.includes(`employee:${e.id}`) && ['proposed', 'approved'].includes(x.status)).at(-1);
     return { id: e.id, status: e.status, ...(d ? { decision: d.id } : {}), ready: d !== undefined && isCurrent(root, find(root, d.id)!) };
@@ -103,6 +103,7 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
       audit(what, words);
       return { said: words, ...(problem.length ? { lines: problem } : {}) };
     };
+    const told = (what: string, r: Said): { said: string; lines?: string[] } => { const k = kept(what, r.said), lines = [...(r.lines ?? []), ...(k.lines ?? [])]; return { said: k.said, ...(lines.length ? { lines } : {}) }; };
     const endpoints: Record<string, (q: URLSearchParams) => unknown> = {
       documents: () => ({ documents: documentsFor(root, p, now()), changes: p.authority !== 'auditor' }),
       document: (q) => openDocument(root, p, text(q.get('path'), 'the document')),
@@ -114,11 +115,12 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
         const folders = !some ? [] : [...new Set(documentsFor(root, p, now()).flatMap((d) => { const s = d.path.split('/'); return s.map((_, i) => s.slice(0, i + 1).join('/')); }))].filter(decides).sort();
         return {
           me, owner, sees, mine: person(me), rules, apart: a.apart.filter((x) => sees || decides(x)), decides: some, folders: owner ? ['', ...folders] : folders,
-          to: some ? [{ value: 'everyone', label: 'Everyone' }, ...PROFILES.filter((r) => r !== 'company_owner').map((r) => ({ value: `role:${r}`, label: `Every ${r.replaceAll('_', ' ')}` })), ...[...new Set(people.map((e) => e.department).filter(Boolean))].sort().map((d) => ({ value: `department:${d}`, label: `The ${d} department` })), ...(snapshot(root)?.teams ?? []).map((t) => ({ value: `team:${t.slug}`, label: `GitHub team ${t.slug}` })), ...people.map((e) => ({ value: `person:${e.id}`, label: e.id }))] : [],
+          to: some ? [{ value: 'everyone', label: 'Everyone' }, ...PROFILES.filter((r) => r !== 'company_owner').map((r) => ({ value: `role:${r}`, label: `Every ${r.replaceAll('_', ' ')}` })), ...departments(root).map((d) => ({ value: `department:${d.id}`, label: `Everyone in ${d.name}` })), ...(snapshot(root)?.teams ?? []).map((t) => ({ value: `team:${t.slug}`, label: `GitHub team ${t.slug}` })), ...people.map((e) => ({ value: `person:${e.id}`, label: e.id }))] : [],
           ...(sees ? { people: employees(root).filter((e) => e.status !== 'offboarded').map((e) => e.id), leaving: leaving(), check: readRecord<Check | null>(checkFile, null), staff: staffState(root), history: staffChanges(root), backups: backupState(home, now()), repo: originRepo(root) ?? null, drive: connected() } : {}),
         };
       },
-      ...(sees ? { 'access-person': (q: URLSearchParams) => person(text(q.get('id'), 'a person')) } : {}),
+      'access-mine': () => desk.mine(p),
+      ...(sees ? { 'access-more': () => ({ ...desk.view(), decides: owner }), 'access-person': (q: URLSearchParams) => person(text(q.get('id'), 'a person')) } : {}),
       ...(owner ? {
         'access-drive': async (q: URLSearchParams) => {
           if (job?.state === 'working') return { job };
@@ -130,7 +132,12 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
         'access-backup': (q: URLSearchParams) => { const file = text(q.get('file'), 'the backup'), b = backupBytes(home, file); audit('backup download', file); return { name: file, data: b.toString('base64') }; },
       } : {}),
     };
-    const actions: Record<string, WebAction> = {};
+    const actions: Record<string, WebAction> = {
+      'access-ask': { confirm: true, run: (b) => kept('access request', desk.ask(p, { kind: text(b.kind, 'what it is'), on: text(b.on, 'what you need'), level: text(b.level, 'what you need to do'), until: b.until, why: text(b.why, 'why you need it') }).said) },
+      'access-withdraw': { run: (b) => kept('access request', desk.withdraw(p, text(b.id, 'a request')).said) },
+      'drive-address': { confirm: true, run: async (b) => told('Google account', await desk.address(p, typeof b.person === 'string' && b.person ? b.person : me, text(b.email, 'the address'))) },
+      ...(sees ? { 'access-read': { run: async () => { const r = await desk.refresh(); return { said: `${r.repos.length} repositories read.`, ...(r.problems.length ? { lines: r.problems } : {}) }; } } } : {}),
+    };
     if (p.authority !== 'auditor') Object.assign(actions, {
       'document-save': { run: (b) => kept('document', saveDocument(root, p, { path: text(b.path, 'the document'), text: typeof b.text === 'string' ? b.text : '', ...(typeof b.hash === 'string' ? { hash: b.hash } : {}) })) },
       'document-move': { confirm: true, run: (b) => kept('documents moved', moveDocuments(root, p, { from: text(b.from, 'the folder'), to: text(b.to, 'the new place'), hash: text(b.hash, 'the plan you looked at') })) },
@@ -139,6 +146,12 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
       'access-apart': { confirm: true, run: (b) => kept('document access', keepApart(root, p, cleanPath(text(b.path, 'a folder')), b.on === true || b.on === 'true', now())) },
     } satisfies Record<string, WebAction>);
     if (owner) Object.assign(actions, {
+      'access-accept': { confirm: true, run: async (b) => told('access suggestions', await desk.accept(p, Array.isArray(b.ids) ? b.ids.map(String) : [text(b.ids, 'a suggestion')])) },
+      'access-hide': { run: (b) => kept('access suggestions', desk.hide(p, text(b.id, 'a suggestion')).said) },
+      'access-answer': { confirm: true, run: async (b) => told('access request', await desk.answer(p, text(b.id, 'a request'), b.yes === true || b.yes === 'true', { ...(typeof b.level === 'string' ? { level: b.level } : {}), until: b.until, ...(typeof b.said === 'string' ? { said: b.said } : {}) })) },
+      'drive-give': { confirm: true, run: async (b) => told('Drive access', await desk.driveGive(p, { on: text(b.address || b.on, 'a folder or file'), to: text(b.to, 'who'), level: text(b.level, 'what they may do'), until: b.until })) },
+      'drive-end': { confirm: true, run: async (b) => told('Drive access', await desk.driveEnd(p, text(b.id, 'what to end'))) },
+      'repo-give': { confirm: true, run: async (b) => told('repository access', await desk.repoGive(p, { repo: text(b.repo, 'the repository'), person: text(b.person, 'who'), level: text(b.level, 'what they may do'), until: b.until })) },
       'access-check': { run: async () => { const c = await check(); return { said: c.found.length ? `${c.found.length} thing${c.found.length === 1 ? '' : 's'} to look at.` : c.problems.length ? 'Not everything could be checked.' : 'Nothing outside OneCrew differs from what you decided.', ...(c.problems.length ? { lines: c.problems } : {}) }; } },
       'drive-apply': { confirm: true, run: async (b) => {
         if (job?.state === 'working') throw new Error('the Drive is being put in order right now');
@@ -187,7 +200,11 @@ export function accessApi(o: { root: string; home: string; now: () => number; gh
 
   return {
     forPerson,
+    noted: (repo, c) => desk.noted(repo, c),
+    follow: (run) => desk.follow(run),
     daily: async () => {
+      const ended = await desk.expire();
+      if (ended.length) { appendAudit(auditFile(home), { who: 'server', what: 'access that ended', scope: 'company', outcome: 'ok', from: 'web', detail: ended.join('; ').slice(0, 1000) }, now()); for (const e of employees(root)) if (e.status === 'active' && e.authority === 'company_owner') addReport(home, e.id, { from: 'access', title: 'Access reached its last day', lines: ended, at: now() }); }
       noteStaff(root, 'server', 'Changed on the server', now());
       // Said on the page; the next time tries again.
       if (backupState(home, now()).due) try { makeBackup(root, home, now()); } catch { /* kept as the problem the page shows */ }

@@ -6,12 +6,12 @@
 import type { Color } from './ansi.ts';
 import type { JobLine, Overview } from '../core/schedule/overview.ts';
 import { GROUPS, groupOf, type Found } from '../core/schedule/templates.ts';
-import { chipStrip } from './strip.ts';
 import { blank, buttons, line, row, summary, wrap, type Action, type ViewRow } from './table.ts';
 
 const STATE_COLOR: Record<JobLine['state'], Color> = { running: 'cyan', waiting: 'yellow', held: 'yellow', paused: 'darkgray', failed: 'red', ok: 'green', new: 'gray' };
 const STATE_WORD: Record<JobLine['state'], string> = { running: 'RUNNING', waiting: 'WAITING FOR A RESET', held: 'HELD BACK', paused: 'PAUSED', failed: 'FAILED', ok: 'OK', new: 'NOT RUN YET' };
 
+const NEW_REPORT = 'schedule add my-report --briefing --prompt "" --at "weekdays 09:00"';
 const NEW_JOB = 'schedule add my-job --agent any --prompt "" --budget 2 --at "daily 02:00"';
 
 /** A title line in a colour, then its wrapped text and buttons. */
@@ -26,7 +26,7 @@ export function jobsViewRows(o: Overview, width: number): ViewRow[] {
   const n = o.jobs.length;
   const count = (s: JobLine['state']): number => o.jobs.filter((j) => j.state === s).length;
   const platform = `On our platform: ${o.platform.used} of ${o.platform.cap}. On this computer or your own server: no limit.`;
-  const add: Action[] = [{ label: 'New job', command: NEW_JOB }, { label: 'From a template', command: 'schedule template list', run: true }];
+  const add: Action[] = [{ label: 'New job', command: NEW_JOB }, { label: 'New report', command: NEW_REPORT }, { label: 'From a template', command: 'schedule template list', run: true }];
   if (!n) {
     return [
       ...summary('No automations yet', 'darkgray', add, width),
@@ -42,7 +42,7 @@ export function jobsViewRows(o: Overview, width: number): ViewRow[] {
     ...wrap(platform, width, 'darkgray'),
     blank(),
     ...o.jobs.flatMap((j) => card(
-      `${j.id}   ${STATE_WORD[j.state]}`,
+      `${j.title === j.id ? j.id : `${j.title} (${j.id})`}   ${STATE_WORD[j.state]}`,
       STATE_COLOR[j.state],
       [j.status, `Does: ${j.what}`, `Next run: ${j.next}.  Delivers: ${j.delivers}.  Runs on: ${j.where}.`],
       [
@@ -52,6 +52,8 @@ export function jobsViewRows(o: Overview, width: number): ViewRow[] {
         { label: 'Customize', command: `schedule edit ${j.id} ` },
         { label: 'Last run', command: 'schedule history 20', run: true },
         { label: 'Save as template', command: `schedule template save ${j.id}-template --from ${j.id}` },
+        { label: 'Copy', command: `schedule copy ${j.id} ${j.id}-copy` },
+        { label: 'Undo last change', command: `schedule undo ${j.id}` },
         { label: 'Remove', command: `schedule remove ${j.id}` },
       ],
       width,
@@ -82,9 +84,6 @@ const settings = (t: Found['template']): string => [
   t.fromCheck ? `works from the ${t.fromCheck} check` : t.issues?.length ? 'works from issues' : t.files?.length ? `works from ${t.files.join(', ')}` : t.prompt ? 'works from a prompt' : 'you say what it works on',
 ].filter(Boolean).join('  ·  ');
 
-/** A group's name on a narrow screen. */
-const SHORT: Record<string, string> = { 'Fix what a check finds': 'Fixes', 'Keep the code healthy': 'Upkeep', 'Build from a list': 'Build', 'Read and report only': 'Reports', 'Research, analyze and plan': 'Research', 'Run without you': 'Unattended', 'Saved in this repository': 'This repository', 'Yours, on every repository': 'Yours' };
-
 /** The name a group has on its sub-tab, and in the command that opens it. */
 export const groupSlug = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -97,22 +96,16 @@ export function templateGroups(o: Overview): { name: string; slug: string; about
   return all.filter((g) => g.items.length).map((g) => ({ ...g, slug: groupSlug(g.name) }));
 }
 
-/** The templates in nested tabs: one sub-tab for each group under the Templates tab. */
+/** The templates of one group; the screen lists the groups at its left. */
 export function templatesViewRows(o: Overview, width: number, group = ''): ViewRow[] {
   const groups = templateGroups(o);
   const open = groups.find((g) => g.slug === group) ?? groups[0];
   if (!open) return summary('No templates', 'darkgray', [], width);
-  // Full names where they fit across the screen; the short names where they would be cut off.
-  const full = chipStrip(groups.map((g) => ({ id: g.slug, label: g.name })), open.slug, 1000);
-  const strip = full.text.length <= width ? chipStrip(groups.map((g) => ({ id: g.slug, label: g.name })), open.slug, width) : chipStrip(groups.map((g) => ({ id: g.slug, label: SHORT[g.name] ?? g.name })), open.slug, width);
-  const [a, b] = [strip.active.from - 1, strip.active.to];
-  const tabs = row([{ t: strip.text.slice(0, a), c: 'gray' }, { t: strip.text.slice(a, b), c: 'green' }, { t: strip.text.slice(b), c: 'gray' }], strip.hits.map((h) => ({ from: h.from, to: h.to, command: `tab templates ${h.id}`, run: true })));
   return [
     ...summary(`${o.templates.length} templates in ${groups.length} groups`, 'green', [{ label: 'Jobs', command: 'schedule list', run: true }], width),
     ...wrap('Pick a group, then a template: give it a name and a time, say what it should work on, and press Enter. To change one for good, make a job from it, customize the job, and save that as your own template.', width, 'darkgray'),
     blank(),
-    tabs,
-    row([{ t: strip.under, c: 'darkgray' }]),
+    row([{ t: open.name, c: 'green' }]),
     ...wrap(open.about, width, 'darkgray', 2),
     blank(),
     ...open.items.flatMap((t) => card(

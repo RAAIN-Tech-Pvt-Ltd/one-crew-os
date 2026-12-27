@@ -7,8 +7,8 @@ page: **Settings**, **Access**. The same rules count in the web app, the termina
 
 ## Open documents to people
 
-1. Open **Access**, **Documents** and press **Give access**.
-2. Choose the folder or file, who, and what they may do. Add a last day if it should end by itself.
+1. Open **Access**, **Documents** and choose a folder or file in the tree. On the right you see who opens it now.
+2. Press **Give access**, choose who and what they may do. Add a last day if it should end by itself.
 
 | Level | They may |
 | --- | --- |
@@ -19,10 +19,11 @@ page: **Settings**, **Access**. The same rules count in the web app, the termina
 **Who** is everyone, a role, a department, a GitHub team or one person. A rule on a department follows its people: someone who
 moves to another department loses the old one's documents and gets the new one's.
 
-**Keep a folder apart** is for a private folder inside an open one, such as payroll inside finance. Rules on the folders above do
-not reach it.
+**Make private** is for a folder inside an open one, such as payroll inside finance. People who open the folder above then no longer
+open this one. Before you press it, the page names who loses it.
 
-**Move or rename a folder** shows every file that moves first. Links between documents, settings and rules follow it.
+**Move or rename** gives a folder another place or name. You see every file that moves first. Links between documents, settings and
+rules follow it.
 
 People read and change their documents under **Work**, **Documents**. Each save is a commit in the company repository, in their name.
 
@@ -30,6 +31,41 @@ People read and change their documents under **Work**, **Documents**. Each save 
 > **Close it** ends it. They keep using onecrew as before.
 
 An assistant that reads the company repository reads all of it, and its report goes to those who run or audit the company.
+
+## What onecrew suggests
+
+**Overview** lists what each person seems to need and what nobody should have, with the reason beside it. Tick what is right and
+approve it once; the crossed-out eye puts away one you do not want. Nothing is given or ended before you say yes. The suggestions come from:
+
+- the department, role and teams a person has, and what most others beside them were given
+- the repositories of their department, and the ones they work on for another
+- people on a repository who are not in your company, or who can delete it without needing to
+- the limits your company set for a repository, which a suggestion never goes over
+
+## Repositories on GitHub
+
+**GitHub** shows every repository of the organization: which teams and people reach it, at what level, and whether changes can reach
+the main branch without a review. Choose one to change a team's or a person's level, or to let one person in until a day. OneCrew asks
+GitHub again after each change, and says so if GitHub did not do it.
+
+> The company's GitHub app needs **Administration: read and write** for this. Without it the page shows what it knows from your last
+> sync and names what an organization owner has to allow.
+
+## Google Drive, also for people with a personal email
+
+Sharing uses each person's Google account. That is their work email unless it is another one:
+
+1. The person opens **Access**, **Overview** and types the Google account they use. An owner can do it for them under **Google Drive**, **Google accounts**.
+2. An owner approves it, because every folder of that person is then shared with that address.
+
+Under **Google Drive**, choose a folder and press **Give access**, or paste the address of one file. Private folders such as
+**Payroll** cannot be opened to everyone. If your Google Workspace does not allow sharing outside the company, the page says so and who
+can change it.
+
+## Ask for access
+
+Anyone presses **Ask for access**, names the repository, folder or file, and says why. The owners get it in their Inbox. A yes gives
+the access at once, until the day that was agreed; the person reads the answer in their own Inbox.
 
 ## See what someone can open, and why
 
@@ -82,6 +118,11 @@ onecrew company documents                      # what you may open
 onecrew company documents pull policies        # download those, and no others
 onecrew company access give finance department:Finance edit --until 2027-03-31
 onecrew company access                         # the rules
+onecrew company access for lee                 # everything one person can open
+onecrew company access suggestions             # then: accept <id>
+onecrew company access ask repo shop read --why "to check the prices"
+onecrew company access drive give departments/finance person:lee view --until 2027-01-31
+onecrew company access github                  # who reaches each repository
 ```
 
 ## Not there yet

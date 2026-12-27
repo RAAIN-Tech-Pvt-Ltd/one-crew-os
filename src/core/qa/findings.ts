@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { linkedIssues } from '../board/reconcile.ts';
 import type { GitHubApi } from '../roles/github.ts';
-import { RoleStore, type Finding } from '../roles/store.ts';
+import { RoleStore, type Finding, unanswered } from '../roles/store.ts';
 import { readJson, writeJsonAtomic } from '../state.ts';
 import type { Case } from './cases.ts';
 import { qaDir } from './plan.ts';
@@ -92,7 +92,7 @@ function settle(store: RoleStore, subject: string, runId: string, now: number): 
   for (const f of gone) {
     f.status = 'done';
     f.history.push({ at: now, change: `passed again in ${runId}` });
-    for (const i of s.items) if (i.findingId === f.id && (i.status === 'open' || i.status === 'failed')) Object.assign(i, { status: 'read', result: `passed again in ${runId}`, updatedAt: now });
+    for (const i of s.items) if (i.findingId === f.id && unanswered(i)) Object.assign(i, { status: 'read', result: `passed again in ${runId}`, updatedAt: now });
   }
   store.save(s);
 }

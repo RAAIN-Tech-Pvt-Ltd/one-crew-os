@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs OneCrew OS from its public repository, then sets up a project step by step.
+# Installs OneCrew OS from its public repository, then offers to connect to a company server or set up a project.
 #   curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/main/scripts/install/install.sh | sh
 # ONECREW_VERSION=X.Y.Z   that release instead of the newest one (the main branch holds only releases)
 #   pinned: curl -fsSL https://raw.githubusercontent.com/RAAIN-Tech-Pvt-Ltd/one-crew-os/vX.Y.Z/install.sh | ONECREW_VERSION=X.Y.Z sh
@@ -60,7 +60,7 @@ main() {
   fi
   echo "       at $(git -C "$dir" describe --tags --always 2>/dev/null)"
 
-  echo '  3/3  installing the onecrew command, then setting up your project'
+  echo '  3/3  installing the onecrew command'
   # Piped into sh, this script is the standard input; the questions need the keyboard.
   if (exec < /dev/tty) 2>/dev/null; then node "$dir/scripts/setup/install.mjs" "$@" < /dev/tty
   else node "$dir/scripts/setup/install.mjs" --no-open "$@"; fi
@@ -134,6 +134,7 @@ bundle_install() {
   "$bin/onecrew" --version
   case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to run: onecrew" ;; esac
   echo "Next, in your project's folder: onecrew setup"
+  echo "Your company already has a OneCrew server? Connect instead, nothing to set up: onecrew host connect https://<its address>"
   echo "It offers to install a coding agent too, and does so only when you choose one."
 }
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { overview } from '../src/core/schedule/overview.ts';
-import { jobsViewRows, runsViewRows, templatesViewRows } from '../src/ui/jobsview.ts';
+import { jobsViewRows, runsViewRows, templateGroups, templatesViewRows } from '../src/ui/jobsview.ts';
 import { scheduleCommand } from '../src/core/schedule/cli.ts';
 
 const NOW = Date.UTC(2026, 11, 6, 2, 0);
@@ -36,15 +36,15 @@ test('the jobs screen lists each job with its state and buttons, and does not pr
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test('templates are nested tabs: one sub-tab for each group, and the open group shows only its own templates', () => {
+test('templates are in groups, which the screen lists at its left, and the open group shows only its own templates', () => {
   const home = mkdtempSync(join(tmpdir(), 'jv-'));
   const root = join(home, 'repo');
   mkdirSync(join(root, '.onecrew'), { recursive: true });
   try {
     const o = overview(root, home, NOW);
     const first = templatesViewRows(o, 200);
-    const cmds = first.flatMap((r) => r.hits ?? []).map((h) => h.command);
-    for (const slug of ['fix-what-a-check-finds', 'keep-the-code-healthy', 'build-from-a-list', 'read-and-report-only', 'run-without-you']) assert.ok(cmds.includes(`tab templates ${slug}`), slug);
+    const slugs = templateGroups(o).map((g) => g.slug);
+    for (const slug of ['fix-what-a-check-finds', 'keep-the-code-healthy', 'build-from-a-list', 'read-and-report-only', 'run-without-you']) assert.ok(slugs.includes(slug), slug);
     assert.match(text(first), /fix-failing-tests/);
     assert.doesNotMatch(text(first), /overnight-unattended/);
     const other = text(templatesViewRows(o, 200, 'run-without-you'));

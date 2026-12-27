@@ -5,11 +5,11 @@
  */
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { employees } from '../company/people.ts';
 import type { DriveApi } from '../drive/api.ts';
 import { setUp } from '../drive/company-drive.ts';
 import { GoogleDrive, type OAuthKey, type ServiceKey } from '../drive/google.ts';
-import { expand, readConfig, writeConfig } from '../drive/layout.ts';
+import { structureOf } from '../drive/grants.ts';
+import { readConfig, writeConfig } from '../drive/layout.ts';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 
 const file = (home: string): string => join(home, 'host', 'drive-key.json');
@@ -25,7 +25,7 @@ export const readKept = (home: string): Partial<ServiceKey & OAuthKey> => readRe
 export function keepDriveKey(home: string, key: ServiceKey | OAuthKey): void { writeJsonAtomic(file(home), key, 0o600); useDriveKey(home); }
 
 export function driveState(root: string, home: string): { account?: string; folders: number; of: number } {
-  const c = readConfig(root), layout = expand(employees(root), c.departments);
+  const c = readConfig(root), layout = structureOf(root, c);
   const account = existsSync(file(home)) ? driveAccount(home) : undefined;
   return { ...(account ? { account } : {}), folders: layout.filter((e) => c.folders[e.key]).length, of: layout.length };
 }
@@ -41,7 +41,7 @@ export async function connectDriveKey(root: string, home: string, text: string, 
   let key: Partial<ServiceKey> | null;
   try { key = JSON.parse(text) as Partial<ServiceKey> | null; } catch { throw new Error('that is not a service account key: paste the whole JSON file'); }
   if (typeof key?.client_email !== 'string' || typeof key.private_key !== 'string') throw new Error('that is not a service account key: client_email and private_key are missing');
-  const top = folderId(folder), c = readConfig(root), layout = expand(employees(root), c.departments);
+  const top = folderId(folder), c = readConfig(root), layout = structureOf(root, c);
   // Only what is needed, and never an address of the key's own choosing to send the signed request to.
   const kept: ServiceKey = { client_email: key.client_email, private_key: key.private_key };
   const api = make(kept);

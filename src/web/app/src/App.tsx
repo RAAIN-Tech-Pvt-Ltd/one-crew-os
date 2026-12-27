@@ -35,6 +35,7 @@ const onServer = () => import('./pages/OnServer.tsx');
 const HostedProjectsPage = lazy(() => onServer().then((m) => ({ default: m.HostedProjectsPage })));
 const HostedQualityPage = lazy(() => onServer().then((m) => ({ default: m.HostedQualityPage })));
 const HostedJobsPage = lazy(() => onServer().then((m) => ({ default: m.HostedJobsPage })));
+const ConversationsPage = lazy(() => import('./pages/Conversations.tsx').then((m) => ({ default: m.ConversationsPage })));
 const HostedAgentRunsPage = lazy(() => onServer().then((m) => ({ default: m.HostedAgentRunsPage })));
 const ServerPage = lazy(() => import('./pages/Server.tsx').then((m) => ({ default: m.ServerPage })));
 const AccessPage = lazy(() => import('./pages/Access.tsx').then((m) => ({ default: m.AccessPage })));
@@ -51,7 +52,7 @@ import type { WhereBadge } from '../../../core/places.ts';
 export const ROUTES: Record<string, () => ReactNode> = {
   '/inbox': () => <InboxPage />, '/people': () => <PeoplePage />, '/access': () => <AccessPage />, '/documents': () => <DocumentsPage />, '/decisions': () => <DecisionsPage />, '/briefings': () => <BriefingsPage />,
   '/roles': () => <RolesPage />, '/runs': () => <RunsPage />, '/posts': () => <PostsPage />, '/qa': () => (onHost ? <GitHubQaPage /> : <QaPage />), '/connections': () => <ConnectionsPage />,
-  '/projects': () => (onHost ? <HostedProjectsPage /> : <ProjectsPage />), '/work': () => <WorkPage />, '/agents': () => <AgentsPage />, '/models': () => <ModelsPage />,
+  '/projects': () => (onHost ? <HostedProjectsPage /> : <ProjectsPage />), '/work': () => <WorkPage />, '/agents': () => (onHost ? <ConversationsPage /> : <AgentsPage />), '/models': () => <ModelsPage />,
   '/git': () => <GitPage />, '/pulls': () => (onHost ? <GitHubGitPage /> : <PullsPage />), '/jobs': () => (onHost ? <HostedJobsPage /> : <JobsPage />), '/agent-runs': () => (onHost ? <HostedAgentRunsPage /> : <AgentRunsPage />), '/quality': () => (onHost ? <HostedQualityPage /> : <QualityPage />), '/settings': () => <SettingsPage />, '/setup': () => <SetupPage />, '/server': () => <ServerPage />, '/pipeline': () => (onHost && !new URLSearchParams(location.search).has('computer') ? <GitHubPipelinePage /> : <PipelinePage />),
 };
 

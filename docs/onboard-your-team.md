@@ -66,6 +66,12 @@ onecrew company people invite lee@example.com --org acme --department design --p
 
 A department groups people and the products they work on, and has a lead. Open **People** and press **Departments**.
 
+Until you have them, **Choose departments** on the same page offers Leadership, Engineering, Product, Design, Marketing, Sales, Customer Success, Operations, Finance and Human
+Resources, and more for larger companies. Each gets its folder in Google Drive, shared with its people.
+
+When you add or sync people, onecrew proposes the department from their position or GitHub team. The People page
+also lists people whose position or team points to another department than the one they are in. You decide; nobody is moved by itself.
+
 | To | Do this |
 | --- | --- |
 | add one | **Add a department**: its name, its lead and who moves into it |

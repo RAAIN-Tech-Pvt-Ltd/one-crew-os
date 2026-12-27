@@ -132,6 +132,8 @@ test('the company is set up as parts with forms: each is saved by itself, one ca
     assert.equal(form.kind, 'names');
     assert.deepEqual(form.options!.map((o) => [o.label, o.note]), [['acme/shop', 'shop']]);
     v = await answer(v, '1=webshop');
+    assert.equal(v.question!.key, 'company:product-department', 'there are several departments now, so it is asked');
+    v = await answer(v, 'engineering');
     assert.equal(v.status, 'done', v.error);
     const { tree } = await import('../src/core/company/scopes.ts');
     assert.deepEqual(tree(root).products.map((p) => p.id), ['webshop']);

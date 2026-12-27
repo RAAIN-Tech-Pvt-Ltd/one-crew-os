@@ -4,7 +4,7 @@
  */
 import { VERSION } from '../daemon/supervisor.ts';
 import { banner } from '../../ui/brand.ts';
-import { runTurn } from '../agentpane/turn.ts';
+import { runTurns } from '../agentpane/turn.ts';
 import { servePermit } from '../agentpane/permit.ts';
 import { PaneStore } from '../agentpane/sessions.ts';
 import { spawn } from 'node:child_process';
@@ -222,7 +222,7 @@ export async function runAgentVerb(args: string[], json: boolean, from: string, 
     const at = findWorkspaceRoot(from) ?? resolve(from);
     return runsCommand([sub, ...rest], { out: io.out, store: new RunStore(at), start: starterFor(at) });
   }
-  if (sub === 'turn') return runTurn(process.cwd(), rest[0] ?? '', io.out, env);
+  if (sub === 'turn') return runTurns(process.cwd(), rest[0] ?? '', io.out, env);
   if (sub === 'permit') {
     // A scheduled job runs in a worktree: its question belongs to the repository's store, named here.
     const at = rest.indexOf('--root') >= 0 ? rest[rest.indexOf('--root') + 1] : undefined;

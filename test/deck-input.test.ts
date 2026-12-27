@@ -19,8 +19,8 @@ const OPENCODE = { id: 'opencode', provider: 'opencode' };
 interface Hand { type: (line: string) => Promise<string>; key: (bytes: string) => Promise<string>; press: (name: string) => Promise<string>; click: (word: string) => Promise<string>; rows: () => string[] }
 
 /** Drives the deck over a workspace, keeping the screen as rows, as a terminal would show it. */
-async function deck(root: string, agents: { id: string; provider: string }[], drive: (h: Hand) => Promise<void>, o: { run?: (line: string) => Promise<void>; calls?: { method: string; params: any }[] } = {}): Promise<void> {
-  const status = { root, git: { branch: 'main', ahead: 0, behind: 0, total: 0 }, repos: [], projects: [], entries: [], defaultProjects: [], autoStart: [], autoStartOnOpen: false, startOptions: {}, daemon: { pid: 1, startedAt: 0, version: 'x' } };
+async function deck(root: string, agents: { id: string; provider: string }[], drive: (h: Hand) => Promise<void>, o: { projects?: string[]; /** These run, so each has a tab. */ running?: boolean; run?: (line: string) => Promise<void>; calls?: { method: string; params: any }[] } = {}): Promise<void> {
+  const status = { root, git: { branch: 'main', ahead: 0, behind: 0, total: 0 }, repos: [], projects: (o.projects ?? []).map((name) => ({ name, dir: join(root, name), kind: 'node', gitChanged: 0, reload: false })), entries: o.running ? (o.projects ?? []).map((name) => ({ name, kind: 'service', project: name, state: 'running', pid: 1, childPid: 2, startedAt: 1, exitCode: null, owned: true, verified: true, muted: false, answers: [], tail: ['ready'] })) : [], defaultProjects: [], autoStart: [], autoStartOnOpen: false, startOptions: {}, daemon: { pid: 1, startedAt: 0, version: 'x' } };
   const screen: string[] = [];
   const written: string[] = [];
   const release = captureStdout(written);
@@ -142,4 +142,18 @@ test('the history lists every chat with any account, newest first, and finds one
     assert.match(box(rows()).title, /^ask claude/);
     assert.match(rows().join('\n'), /❯ the login page fails/);
   });
+});
+
+test('the project tabs take a click while the output is scrolled back', async () => {
+  await deck(temp(), [CLAUDE], async ({ type, key, click, rows }) => {
+    await type('tab shop');
+    assert.match(rows().join('\n'), /┌─ shop /);
+    // The wheel turned up over the output.
+    await key('\u001b[<64;10;12M');
+    await click('blog');
+    assert.match(rows().join('\n'), /┌─ blog /);
+    await key('\u001b[<64;10;12M');
+    await click('All');
+    assert.doesNotMatch(rows().join('\n'), /┌─ (shop|blog) /, 'back to the list of every project');
+  }, { projects: ['shop', 'blog'], running: true });
 });

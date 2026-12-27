@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { aboutPerson } from '../company/about.ts';
 import { authorityFor, effective, list } from '../company/decisions.ts';
+import { departmentName } from '../company/departments.ts';
 import { employees, hasRegistry, verified, type Resolved } from '../company/people.ts';
 import { tree } from '../company/scopes.ts';
 import { reachOf, viewFor } from '../hub/view.ts';
@@ -135,7 +136,7 @@ export function gather(root: string, who: string | undefined, question: string, 
   const reach = person ? reachOf(tree(root), person) : 'all';
   const people = employees(root).filter((e) => e.status === 'active');
   // The directory is what colleagues know of each other; authority is told only to those who manage it. Never an email address.
-  add('employee directory', matching(question, people.map((e) => `${e.id}: ${e.position}, ${e.department}${e.manager ? `, reports to ${e.manager}` : ''}${all || person?.authority === 'auditor' || (reach !== 'all' && reach.has(`department:${e.department}`)) ? `, authority ${e.authority}` : ''}`), 40), '/people');
+  add('employee directory', matching(question, people.map((e) => `${e.id}: ${e.position}, ${departmentName(root, e.department)}${e.manager ? `, reports to ${e.manager}` : ''}${all || person?.authority === 'auditor' || (reach !== 'all' && reach.has(`department:${e.department}`)) ? `, authority ${e.authority}` : ''}`), 40), '/people');
   const t = tree(root);
   add('company structure', [...t.departments.map((u) => ['department', u] as const), ...t.products.map((u) => ['product', u] as const), ...t.projects.map((u) => ['project', u] as const)]
     .filter(([kind, u]) => reach === 'all' || kind !== 'project' || reach.has(`project:${u.id}`))

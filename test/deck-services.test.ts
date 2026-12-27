@@ -34,18 +34,19 @@ async function drive(status: unknown, steps: (open: (cmd: string) => Promise<str
   } finally { release(); process.stdin.pause(); }
 }
 
-test('three services show three tabs and one bar that stays while switching, and each tab holds only its own lines', async () => {
+test('three services are listed down the left with one bar that stays while switching, and each tab holds only its own lines', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'deck-svc-'));
   try {
     require_(dir, 'backend', COMPOSE);
     await drive(base(dir, [entry('backend', tail)], ['backend']), async (type) => {
       const first = await type('tab backend');
-      assert.match(first, /\[all\]  api  worker  gateway/);
+      assert.match(first, /▌ All services/);
+      for (const s of ['api', 'worker', 'gateway']) assert.match(first, new RegExp(`  ${s} +│`), `${s} is in the list`);
       for (const s of ['api', 'worker', 'gateway']) assert.match(first, bar(s), `${s} is in the bar`);
       assert.match(first, /listening on 8787/);
       assert.match(first, /proxy ready/);
       const worker = await type('service worker');
-      assert.match(worker, /all  api  \[worker\]  gateway/);
+      assert.match(worker, /▌ worker +│/);
       for (const s of ['api', 'worker', 'gateway']) assert.match(worker, bar(s), `${s} stays in the bar`);
       assert.match(worker, /job one started/);
       assert.doesNotMatch(worker, /listening on 8787|proxy ready|GET \/x/, 'other services do not appear');
@@ -62,27 +63,26 @@ test('a project with no services shows its one stream as before', async () => {
     await drive(base(dir, [entry('plain', ['hello from plain'])], ['plain']), async (type) => {
       const screen = await type('tab plain');
       assert.match(screen, /hello from plain/);
-      assert.doesNotMatch(screen, /\[all\]/);
+      assert.doesNotMatch(screen, /All services/);
       assert.match(await type('service api'), /plain declares no services/);
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a click on a service tab opens it', async () => {
+test('a click on a service in the list opens it', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'deck-svc-'));
   try {
     require_(dir, 'backend', COMPOSE);
     await drive(base(dir, [entry('backend', tail)], ['backend']), async (type) => {
       const screen = await type('tab backend');
       const rows = [...screen.matchAll(/\[(\d+);1H((?:[^]|\[[\d;]*m)*)/g)];
-      const at = rows.find((m) => /\[all\]  api  worker  gateway/.test(m[2]!))!;
-      const plain = at[2]!.replace(/\[[\d;]*m/g, '');
-      const col = plain.indexOf('worker') + 1;
+      const at = rows.find((m) => /  worker +│/.test(m[2]!.replace(/\u001b\[[\d;]*m/g, '')))!;
+      const col = 4;
       written_.length = 0;
       process.stdin.emit('data', Buffer.from(`[<0;${col};${at[1]}M[<0;${col};${at[1]}m`));
       await new Promise((r) => setTimeout(r, 200));
       const after = written_.join('');
-      assert.match(after, /all  api  \[worker\]  gateway/);
+      assert.match(after, /▌ worker +│/);
       assert.doesNotMatch(after, /proxy ready/);
     });
   } finally { rmSync(dir, { recursive: true, force: true }); }

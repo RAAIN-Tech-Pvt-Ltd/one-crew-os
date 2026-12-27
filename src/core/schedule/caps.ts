@@ -3,7 +3,7 @@
  * counted: they cost us nothing. Everyone has the same number; a signed license can raise it, never lower it.
  */
 import type { LicenseCheck } from '../modules/license.ts';
-import type { Job, ScheduleFile } from './schedule.ts';
+import { resting, type Job, type ScheduleFile } from './schedule.ts';
 
 export const PLATFORM_RUNNER = 'platform';
 export const PLATFORM_AUTOMATIONS = 10;
@@ -24,7 +24,7 @@ export function capOf(ent: readonly string[]): number {
 }
 
 /** The jobs that run on the platform. Paused ones are not counted: they use no server time. */
-export const onPlatform = (jobs: readonly Job[]): Job[] => jobs.filter((j) => j.runner === PLATFORM_RUNNER && !j.paused);
+export const onPlatform = (jobs: readonly Job[]): Job[] => jobs.filter((j) => j.runner === PLATFORM_RUNNER && !resting(j, new Date()));
 
 /** Throws, naming the limit and what is used, when the schedule has more platform automations than allowed. */
 export function assertWithinCap(schedule: ScheduleFile, check: LicenseCheck | undefined): void {

@@ -27,7 +27,7 @@ export function AddDepartment({ people, signInRequired, onDone, variant = 'outli
 export function MovePerson({ person, departments, people, signInRequired, onDone }: Props & { person: Member }) {
   if (!can('people-move')) return null;
   const here = departments.find((d) => d.people.includes(person.id));
-  return <FormAction action="people-move" extra={{ id: person.id }} label="Change" size="sm" icon={Pencil} title={`Change where ${person.id} sits`} submit="Save" onDone={onDone} description="Their authority and what they may reach do not change."
+  return <FormAction action="people-move" extra={{ id: person.id }} label="Change" size="sm" icon={Pencil} title={`Change where ${person.id} sits`} submit="Save" onDone={onDone} description="Their Google Drive folders and the documents opened for their department follow. Their authority and GitHub access stay."
     fields={[{ name: 'department', label: 'Department', kind: 'select', options: departments.map((d) => ({ value: d.id, label: d.name })), required: true, ...(here ? { value: here.id } : {}) }, { name: 'position', label: 'Position', required: true, value: person.position },
       { name: 'manager', label: 'Reports to', kind: 'select', options: [{ value: '', label: 'No one' }, ...active(people).filter((p) => p.id !== person.id).map((p) => p.id)], value: person.manager ?? '' }, ...byField(signInRequired)]} />;
 }
@@ -46,7 +46,7 @@ function OneDepartment({ d, all, hire, onPerson }: { d: Department; all: Props; 
           ? <ul className="divide-y rounded-lg border" aria-label={`People in ${d.name}`}>{shown.map((p) => <li key={p.id}><button type="button" onClick={() => onPerson(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50"><span className="font-medium">{p.id}</span>{p.id === d.lead ? <Crown className="size-3.5 text-primary" role="img" aria-label="Lead" /> : null}<span className="ml-auto truncate text-muted-foreground">{p.position}</span></button></li>)}</ul>
           : <p className="text-sm text-muted-foreground">No one is in it yet.</p>}</Listed></CardContent>
       {can('department-change') ? <CardFooter className="mt-auto flex-wrap gap-2">
-        {outside.length ? <FormAction action="people-move" extra={{ department: d.id }} label="Move people in" size="sm" icon={UserPlus} title={`Move people into ${d.name}`} submit="Move them" onDone={onDone} description="Their authority and what they may reach do not change."
+        {outside.length ? <FormAction action="people-move" extra={{ department: d.id }} label="Move people in" size="sm" icon={UserPlus} title={`Move people into ${d.name}`} submit="Move them" onDone={onDone} description="Their Google Drive folders and the documents opened for their department follow. Their authority and GitHub access stay."
           fields={[{ name: 'people', label: 'People', kind: 'checks', required: true, options: outside.map((p) => ({ value: p.id, label: `${p.id}, now in ${p.department}` })) }, ...by]} /> : null}
         {hire(d.id)}
         <FormAction action="department-change" extra={{ id: d.id }} label="Edit" variant="ghost" size="sm" icon={Pencil} title={`Edit ${d.name}`} submit="Save" onDone={onDone} fields={[{ name: 'name', label: 'Name', required: true, value: d.name }, { name: 'lead', label: 'Lead', kind: 'select', options: leads(people), value: d.lead ?? '' }, ...by]} />

@@ -18,11 +18,12 @@ import { ensureInstalled } from '../agents/ensure.ts';
 import { findTool } from '../agents/tools.ts';
 import { readLine, showEvent, turnCommand, type PaneEvent, type PaneProvider } from './adapters.ts';
 import { handoverPacket, linkedSession, modeOf, offerLines, resultOf, type Handover } from './handover.ts';
-import { clearAsk, PERMIT_TOOL, permitConfig } from './permit.ts';
+import { clearAsk, PERMIT_TOOL, permitConfig, refusal } from './permit.ts';
 import { fitOpencode } from './opencode.ts';
 import { freeOffer, refusedFree, stoppedAtLimit } from './free.ts';
 import { askedLines, PaneStore, type PaneSession } from './sessions.ts';
 import { redact } from '../agentops/failures.ts';
+import { resultHead, resultLines, RESULT, saidLines } from './transcript.ts';
 import { ledgerOf } from './overview.ts';
 import { contextFor } from './context.ts';
 import { sessionPacket } from './packet.ts';
@@ -33,6 +34,9 @@ import { dataHome } from '../paths.ts';
 import { killTree } from '../runs/tree.ts';
 import { RunRecorder } from '../runs/record.ts';
 import { RunStore } from '../runs/store.ts';
+
+const tookWords = (ms: number): string => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+const tokenWords = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 export async function runTurn(root: string, id: string, out: (t: string) => void, env: NodeJS.ProcessEnv = process.env, store = new PaneStore(root), seams: { spawner?: Spawner; /** Given ahead of the request, as the packet of a task handed over is. */ preface?: string } = {}): Promise<number> {
   const session = store.list().find((s) => s.id === id);
@@ -134,10 +138,11 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
   // run carries on without a change record rather than failing for a reason the person did not ask about.
   let base: ReturnType<typeof snapshot> | undefined;
   try { base = snapshot(resolve(root), { reason: request.split('\n')[0]!.slice(0, 120) }); } catch { base = undefined; }
+  const began = Date.now();
   let failed = false;
   // What the program said went wrong, read at the end to tell a limit from any other failure.
   const trouble: string[] = [];
-  const unknown = new Set<string>();
+  const unknown = new Set<string>(), denied = new Set<string>();
   const code = await new Promise<number>((done) => {
     const child = spawn(inv.file, inv.args, { cwd: session.dir ?? root, env: { ...choice.env, ONECREW_AGENT: session.provider }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     rec.attach(child.pid);
@@ -146,16 +151,28 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
     let partial = '';
     const testRuns = new Map<string, { command: string; sub?: boolean }>();
     let streamed = false;
-    const flush = () => { if (partial) { say([partial]); partial = ''; } };
+    /** What was written last was the agent speaking: another message stands apart from it. */
+    let spoke = false;
+    /** The steps of this reply that have not ended, and how many were written, so what each gives back finds its own. */
+    const going = new Map<string, { name: string; n: number; at: number; hidden: boolean }>(), seen = new Set<string>();
+    let written = 0;
+    let shownAt = 0;
+    // The line being written is shown as it grows, a few times a second.
+    const growing = () => { if (Date.now() - shownAt < 100) return; shownAt = Date.now(); store.draft(id, partial.split('\n').map(here).join('\n')); };
+    const flush = () => { if (partial) { say(saidLines(partial)); partial = ''; spoke = true; } if (shownAt) { shownAt = 0; store.draft(id, ''); } };
     const take = (line: string) => {
       for (const e of readLine(session.provider, line)) {
         if (e.kind === 'delta') {
+          if (!streamed && spoke) say(['']);
           streamed = true;
           const parts = (partial + e.text).split('\n');
           partial = parts.pop()!;
-          if (parts.length) say(parts);
+          if (parts.length) { say(saidLines(parts.join('\n'))); spoke = true; }
+          growing();
           continue;
         }
+        // A program that tells of a step when it starts and again when it ends has made one call.
+        if (e.kind === 'tool' && e.id) { if (seen.has(e.id)) continue; seen.add(e.id); }
         rec.on(e);
         // The call past the limit ends the process at once, not at the next once-a-second look.
         if (rec.stopped) { killTree(child.pid!); failed = true; }
@@ -170,10 +187,25 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
         }
         flush();
         if (e.kind === 'text' && !e.sub && streamed) { streamed = false; continue; }
+        if (e.kind === 'text' && !e.sub && spoke) say(['']);
+        if (e.kind === 'tool-end') {
+          const step = going.get(e.id);
+          going.delete(e.id);
+          if (step && !step.hidden) say([resultHead({ back: written - step.n + 1, ok: e.ok, ms: e.ms ?? Date.now() - step.at }), ...resultLines(step.name, e.ok, e.output).map((l) => `${RESULT} ${l}`)]);
+          continue;
+        }
         if (e.kind === 'session' && e.id) keep({ resume: e.id, ...(e.model ? { activeModel: e.model } : {}), ...(e.commands ? { commands: e.commands } : {}) });
         if (e.kind === 'error') { failed = true; trouble.push(e.text); }
         if (e.kind === 'unknown') unknown.add(e.type);
-        say(showEvent(e));
+        const why = e.kind === 'denied' ? refusal(store.transcript(id), e.tool) : undefined;
+        // One line for a tool, however many times it was refused.
+        if (e.kind === 'denied') { if (!denied.has(e.tool)) say(why ? [why] : showEvent(e)); denied.add(e.tool); continue; }
+        const lines = showEvent(e);
+        if (e.kind === 'tool' && !e.sub) {
+          if (lines.length) written++;
+          if (e.id) going.set(e.id, { name: e.name, n: written, at: Date.now(), hidden: !lines.length });
+        }
+        if (lines.length) { say(lines); spoke = e.kind === 'text' && !e.sub; }
       }
     };
     child.stdout.on('data', (d: Buffer) => { held += d.toString(); const parts = held.split('\n'); held = parts.pop()!; parts.forEach(take); });
@@ -217,8 +249,21 @@ export async function runTurn(root: string, id: string, out: (t: string) => void
   }
   // Said, so a provider that changes its output is noticed rather than silently half shown.
   if (unknown.size) say([`  (output onecrew does not read yet: ${[...unknown].join(', ')})`]);
+  const all = total('input') + total('output') + total('cacheRead') + total('cacheWrite');
+  if (all) say([`-- took ${tookWords(now - began)} · ${tokenWords(all)} tokens${cost ? ` · ${cost < 0.01 ? 'under $0.01' : `$${cost.toFixed(2)}`}` : ''}`]);
   say([code === 0 && !failed ? '-- done' : `-- failed (exit ${code})`]);
   // A session at its account's limit is offered a free model; it does not move on its own.
   if (!ok && session.provider !== 'opencode' && stoppedAtLimit(trouble.join('\n'), now)) say([freeOffer(account)]);
   return code === 0 && !failed ? 0 : 1;
+}
+
+/** Runs the waiting request, then what the person typed while it was answered; a reply that failed or asks something ends it. */
+export async function runTurns(root: string, id: string, out: (t: string) => void, env: NodeJS.ProcessEnv = process.env, store = new PaneStore(root), turn: typeof runTurn = runTurn): Promise<number> {
+  for (;;) {
+    const code = await turn(root, id, out, env, store);
+    if (code !== 0 || store.list().find((s) => s.id === id)?.handover) return code;
+    const next = store.unwait(id);
+    if (!next.length) return code;
+    store.put(id, next.join('\n\n'));
+  }
 }

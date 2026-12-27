@@ -42,7 +42,7 @@ test('an automation step is a run marked with its job, ending as the step answer
 });
 
 test('the overview groups automations by where they stand, with the next run and the platform cap', () => {
-  const line = (id: string, state: JobLine['state'], status: string): JobLine => ({ id, kind: 'agent', what: '', where: 'this computer', delivers: '', state, status, next: '12-13 02:00', at: 'daily 02:00', paused: false });
+  const line = (id: string, state: JobLine['state'], status: string): JobLine => ({ id, title: id, kind: 'agent', what: '', where: 'this computer', delivers: '', state, status, next: '12-13 02:00', at: 'daily 02:00', paused: false });
   const text = automationSummary({ jobs: [line('a', 'running', 'working now'), line('b', 'waiting', 'waiting for a limit to reset, continues 12-12 19:35 UTC'), line('c', 'failed', 'failed 2 h ago'), line('e', 'new', 'has not run yet')], platform: { used: 2, cap: 3 } }).map((r) => r.text).join('\n');
   assert.match(text, /running: 1\n\s+a\b.*working now/);
   assert.match(text, /waiting for a reset: 1\n\s+b\b.*continues 12-12 19:35 UTC/);

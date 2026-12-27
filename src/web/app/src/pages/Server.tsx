@@ -1,23 +1,24 @@
 // The company server. On a person's own computer: the connection to it and what answers the chat. On the server itself:
 // how to connect a computer, the person's own unattended jobs, and for owners and administrators the server's settings.
 import { useEffect } from 'react';
-import { Bot, Copy, FolderGit2, KeyRound, Laptop, Link2, MessageCircle, Pause, Play, Plus, RefreshCw, Server as ServerIcon, SlidersHorizontal, Timer, Trash2, Unplug, UserPlus, Workflow } from 'lucide-react';
+import { Bot, Copy, FolderGit2, KeyRound, Laptop, Link2, MessageCircle, Plus, RefreshCw, Server as ServerIcon, SlidersHorizontal, Trash2, Unplug, UserPlus, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { navigate } from '../router.ts';
 import { act, useApi, via, when } from '../api.ts';
 import { Badge } from '../components/ui/badge.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Loader, Notice, openCompany, PageHeader, perform } from '../components/app.tsx';
-import { FormAction, type Values } from '../components/forms.tsx';
-import { AGENT_NAMES, agentFields, placeFields, ResultPlaces, type AgentAccount, type Models, type MySettings } from '../components/choices.tsx';
+import { FormAction } from '../components/forms.tsx';
+import { AGENT_NAMES, agentFields, type AgentAccount, type Models } from '../components/choices.tsx';
 import { Box, Row, Rows } from '../components/box.tsx';
 import { Link } from '../components/Link.tsx';
 import { PageTabs } from '../components/PageTabs.tsx';
 import { ConnectButton, Covers, type Connect, type Drive } from '../components/CompanyConnections.tsx';
+import { Switch } from '../components/ui/misc.tsx';
 import { SignInButton } from '../components/SignInButton.tsx';
 
 interface ChatAgent { account?: string; model?: string; effort?: string; accounts: AgentAccount[] }
-interface Computer { mode: 'computer'; connection: { address?: string; signedIn: boolean; waiting?: string; problem?: string }; allows: 'off' | 'tests' | 'all'; chat: ChatAgent; models?: Models }
+interface Computer { mode: 'computer'; connection: { address?: string; signedIn: boolean; waiting?: string; problem?: string }; allows: 'off' | 'tests' | 'all'; chat: ChatAgent; models?: Models; sync?: { on: boolean; conversations: boolean; said: string } }
 interface Job { id: string; at: string; repo: string; agent: string; model?: string; mode: string; paused: boolean; prompt: string; lastRun?: number }
 interface Mine { allowed: boolean; why?: string; github: boolean; githubApp?: boolean; agents: { id: string; connected: boolean }[]; jobs: Job[]; running: boolean }
 /** A pushed change to who may do what, which waits for the company owner. */
@@ -44,7 +45,7 @@ function OnComputer({ d, reload }: { d: Computer; reload: () => void }) {
   const c = d.connection;
   useEffect(() => { if (!c.waiting) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [c.waiting, reload]);
   const connect = <FormAction action="server-connect" label={c.address ? 'Sign in again' : 'Connect'} icon={Link2} variant="default" title="Connect to your company's server" submit="Connect" onDone={reload}
-    description="You sign in with GitHub. Your code, projects and coding agents stay on this computer." fields={[{ name: 'url', label: 'Address', required: true, value: c.address ?? '', placeholder: 'https://crew.example.com' }]} />;
+    description="You sign in with GitHub. Your code and projects stay on this computer. Your agent conversations and notes are kept on the server too, for you alone; you can turn that off here." fields={[{ name: 'url', label: 'Address', required: true, value: c.address ?? '', placeholder: 'https://crew.example.com' }]} />;
   return (
     <div className="grid gap-4">
       <Box icon={ServerIcon} title={c.address ? c.address.replace('https://', '') : 'Not connected'} about={c.address ? (c.signedIn ? 'This computer is connected. While OneCrew OS runs here, your Claude Code answers your chat questions if the server has no agent.' : 'Your sign-in ended. It lasts 8 hours.') : 'If your company runs OneCrew OS on a server, connect this computer to it.'}
@@ -54,6 +55,10 @@ function OnComputer({ d, reload }: { d: Computer; reload: () => void }) {
       </Box>
       {c.address ? <Box icon={Workflow} title="Tests and releases from the server" about={ALLOWS[d.allows]} action={<FormAction action="server-runs" confirm label="Change" icon={SlidersHorizontal} title="What may be started here from the server" submit="Save" onDone={reload}
         description="Only you can start it, signed in on the server. The commands are the ones in your repository; the server cannot change them." fields={[{ name: 'allows', label: 'Allow', kind: 'select', value: d.allows, options: [{ value: 'off', label: 'Nothing' }, { value: 'tests', label: 'Tests, and steps before production' }, { value: 'all', label: 'Every step, production too' }] }]} />} /> : null}
+      {c.address && d.sync ? <Box icon={RefreshCw} title="Kept up to date on the server" about={d.sync.said}><Rows>
+        <Row name="Your work" note="Names, counts and states of your projects and agent runs, and your Inbox titles for you alone"><Switch checked={d.sync.on} aria-label="Send your work" onCheckedChange={(on) => void perform(() => act('server-sync', { what: 'work', on }), reload)} /></Row>
+        <Row name="Your agent conversations and notes" note="For you alone, with secrets masked. Whoever runs the server machine can read its disk"><Switch checked={d.sync.conversations} disabled={!d.sync.on} aria-label="Keep your agent conversations" onCheckedChange={(on) => void perform(() => act('server-sync', { what: 'conversations', on }), reload)} /></Row>
+      </Rows></Box> : null}
       <Box icon={MessageCircle} title="Chat on this computer" about={using(d.chat)} action={<ChooseAgent chat={d.chat} models={d.models} onDone={reload} />} />
     </div>
   );
@@ -76,36 +81,6 @@ export function MyAgents({ d, reload }: { d: Hosted; reload: () => void }) {
 export const JobsOff = ({ why, manages }: { why?: string; manages: boolean }) => (
   <Notice tone="info"><span className="block">{why}</span>{manages ? <Button size="sm" variant="outline" className="mt-2" onClick={() => navigate('/server?tab=people')}>Choose who may run jobs</Button> : null}</Notice>
 );
-
-export function MyJobs({ d, reload }: { d: Hosted; reload: () => void }) {
-  const settings = useApi<MySettings>('my-settings'), s = settings.data, m = d.mine, about = 'Your own agent works on them at the times you set, on a fresh copy of the repository, also while your computer is off.';
-  if (!m.allowed) return <Box icon={Timer} title="Your own jobs on this server" about={about}><JobsOff why={m.why} manages={d.manages} /></Box>;
-  const agents = m.agents.filter((a) => a.connected), ready = m.github && agents.length > 0 && d.access.length > 0;
-  return (
-    <Box icon={Timer} title="Your own jobs on this server" about={about} action={ready ? <FormAction action="job-add" extra={{ results: true }} confirm label="Add a job" title="Add a job" submit="Add the job" variant="default" onDone={reload}
-      description="Your agent does this by itself at the times you give, on a fresh copy of the repository." fields={[
-        { name: 'id', label: 'Name', required: true, placeholder: 'nightly-tests' },
-        { name: 'prompt', label: 'What it does', kind: 'area', required: true, placeholder: 'Run the tests, find why any fail and fix them' },
-        { name: 'repo', label: 'Repository', kind: 'select', options: d.access },
-        { name: 'at', label: 'When', required: true, value: 'daily 02:00', hint: 'hourly, every 6h, daily 02:00, weekdays 09:00, weekly mon 08:00 or monthly 1 03:00, in the server\'s time' },
-        ...agentFields({ accounts: agents.map((a) => ({ id: a.id, provider: a.id, label: '' })), models: d.models ?? s?.models, sizes: true }).map((f) => (f.name === 'account' ? { ...f, name: 'agent', label: 'Your account', options: agents.map((a) => ({ value: a.id, label: AGENT_NAMES[a.id] ?? a.id })) } : { ...f, options: (v: Values) => (f.options as (v: Values) => { value: string; label: string }[])({ ...v, account: v.agent! }) })),
-        { name: 'mode', label: 'What it leaves', kind: 'select', options: [{ value: 'propose', label: 'A draft pull request' }, { value: 'report', label: 'A report, no changes' }] },
-        { name: 'budget', label: 'Most to spend on one run, in US dollars', required: true, value: '2' },
-        ...placeFields(s, { inbox: true, always: true }),
-      ]} /> : undefined}>
-      {!ready ? <div className="grid justify-items-start gap-2 text-sm text-muted-foreground"><p>{d.access.length ? 'Sign in to GitHub and one agent to add a job.' : 'Your GitHub teams give you no repository yet, so there is nothing to run a job on.'}</p>{d.access.length ? <Button size="sm" onClick={() => navigate('/connections')}>Sign in on the Connections page</Button> : null}</div> : !m.jobs.length ? <p className="text-sm text-muted-foreground">No job yet.</p> : null}
-      {m.jobs.length ? <Rows>{m.jobs.map((j) => (
-        <Row key={j.id} name={j.id} note={<>{j.at} on {j.repo} with {AGENT_NAMES[j.agent] ?? j.agent}{j.model ? ` (${j.model})` : ''}, {j.lastRun ? `last ran ${when(j.lastRun)}` : 'not run yet'}<br />Results go to {s?.results[`job:${j.id}`]?.said ?? 'your Inbox'}<br />{j.prompt}</>}>
-          {j.paused ? <Badge>Paused</Badge> : null}
-          <Button size="sm" variant="outline" onClick={() => void perform(() => act('job-change', { id: j.id, what: 'run' }), reload)}><Play />Run now</Button>
-          <Button size="sm" variant="ghost" onClick={() => void perform(() => act('job-change', { id: j.id, what: j.paused ? 'resume' : 'pause' }), reload)}>{j.paused ? <Play /> : <Pause />}{j.paused ? 'Resume' : 'Pause'}</Button>
-          <ResultPlaces of={`job:${j.id}`} name={j.id} s={s} onDone={settings.reload} />
-          <Button size="sm" variant="ghost" aria-label={`Remove ${j.id}`} onClick={() => void perform(() => act('job-change', { id: j.id, what: 'remove' }), reload)}><Trash2 /></Button>
-        </Row>))}</Rows> : null}
-      {m.jobs.length ? <div><FormAction action="job-history" label="What they did" icon={Timer} size="sm" title="What your jobs did" submit="Show" fields={[]} /></div> : null}
-    </Box>
-  );
-}
 
 /** The company's own agent accounts: they answer the chat and work for the assistants. */
 export function CompanyAgents({ d, reload }: { d: Hosted; reload: () => void }) {

@@ -1,3 +1,4 @@
+import { tellGuard } from '../ui/guard.ts';
 import { readNamed } from './named-file.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -22,9 +23,7 @@ import { everydayHelp, keepsCompany } from '../ui/everyday.ts';
 import { projectsCommand } from './projects.ts';
 import { devicesCommand } from './devices.ts';
 import { indexCommand, searchCommand } from './knowledge/cli.ts';
-import { timeCommand } from './company/time-cli.ts';
-import { hrCommand } from './company/leave-cli.ts';
-import { meCommand } from './company/me-cli.ts';
+import { runDay } from './company/day.ts';
 import { boardCommand } from './board/cli.ts';
 import { ghCli } from './git/github.ts';
 import { feedbackCommand } from './feedback.ts';
@@ -67,6 +66,7 @@ import { starterCommand } from './starter.ts';
 import { dataHome, workspacePaths } from './paths.ts';
 import { detectInstall } from './install-method.ts';
 import { discoverProjects } from './workspace.ts';
+import { isBareHome, knownFolders, whereLines, whereQuestion, whereTo } from './open-where.ts';
 import { handTerminal, runInTerminal } from '../ui/attach.ts';
 import { fileProgress } from './setup-progress.ts';
 import { splash } from '../ui/splash.ts';
@@ -331,13 +331,13 @@ async function dispatch(typed: string[], dir: string | undefined, json: boolean)
   }
   if (verb === 'clockin' || verb === 'clockout' || verb === 'timesheet') {
     const from = resolve(dir ?? cwd);
-    const r = timeCommand(verb, json ? [...args.slice(1), '--json'] : args.slice(1), findWorkspaceRoot(from) ?? from);
+    const r = await runDay(verb, json ? [...args.slice(1), '--json'] : args.slice(1), findWorkspaceRoot(from) ?? from);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
     return r.code;
   }
   if (verb === 'hr' || verb === 'me') {
     const from = resolve(dir ?? cwd);
-    const r = (verb === 'hr' ? hrCommand : meCommand)(json ? [...args.slice(1), '--json'] : args.slice(1), findWorkspaceRoot(from) ?? from);
+    const r = await runDay(verb, json ? [...args.slice(1), '--json'] : args.slice(1), findWorkspaceRoot(from) ?? from);
     for (const line of r.lines) (r.code ? console.error : console.log)(line);
     return r.code;
   }
@@ -421,6 +421,9 @@ async function dispatch(typed: string[], dir: string | undefined, json: boolean)
   if (verb && !CONSOLE_VERBS.has(verb) && moduleInstalled(verb)) return runInstalledModule(args, json, VERSION);
 
   const from = resolve(dir ?? process.env.ONECREW_WORKSPACE ?? cwd);
+  // Typed with no folder named, in a place that is no workspace: ask which one to open.
+  const asks = !verb && Boolean(process.stdin.isTTY);
+  if (asks && !dir && !process.env.ONECREW_WORKSPACE && isBareHome(from)) return openWhere(from, cwd);
   const root = findWorkspaceRoot(from);
   if (verb === 'deck' && args[1] === 'shortcut') {
     for (const line of writeShortcuts(root ?? from, args.includes('--all'))) console.log(line);
@@ -444,13 +447,7 @@ async function dispatch(typed: string[], dir: string | undefined, json: boolean)
   }
   if (verb === 'deck' && !process.stdin.isTTY) { console.error('onecrew deck needs a terminal; for scripts use: onecrew status --json or onecrew deck --web'); return 2; }
   if (!root) {
-    if (!verb && process.stdin.isTTY) {
-      console.log(`${from} is not set up for OneCrew OS yet.`);
-      const io = terminalIO();
-      const go = (await io.ask('Run the guided setup now? [Y/n] ', 'start')).trim().toLowerCase();
-      io.close();
-      if (go === '' || go.startsWith('y')) return setup([], from, cwd);
-    }
+    if (asks) return openWhere(from, cwd);
     console.error(`There is nothing OneCrew OS can open in ${from}: no project, and no repository that was set up. Go to your repository, or name it with -C <folder>, then run: onecrew setup`);
     return 2;
   }
@@ -458,7 +455,7 @@ async function dispatch(typed: string[], dir: string | undefined, json: boolean)
   // workspace to open; with projects in it the deck still works, and says plainly what is missing.
   if ((!verb || verb === 'deck' || verb === 'console') && !isSetUp(root)) {
     const note = `${root} is not set up for OneCrew OS yet: projects run, and rules, work and checks are off. Set it up: onecrew setup`;
-    if (discoverProjects(root, {}).length === 0) { console.error(`${note}\nThere is nothing to run here yet either.`); return 2; }
+    if (discoverProjects(root, {}).length === 0) { if (asks) return openWhere(root, cwd); console.error(`${note}\nThere is nothing to run here yet either.`); return 2; }
     console.error(note);
   }
   const slip = verb ? notACommand(verb) : undefined;
@@ -483,6 +480,7 @@ async function dispatch(typed: string[], dir: string | undefined, json: boolean)
         process.stdin.destroy();
         process.stdout.write('[0m[2J[H');
         splash(process.stdout, graphics, true);
+        if (await tellGuard({ again: handOver(graphics) })) return 0;
         return spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', env: { ...process.env, ONECREW_GRAPHICS: handOver(graphics) } }).status ?? 0;
       }
       const typed = readFileSync(0, 'utf8');
@@ -615,6 +613,21 @@ function standardsFlag(args: string[]): { standards?: 'minimal' | 'standard' | '
   if (v === undefined) return {};
   if (!['minimal', 'standard', 'strict', 'skip'].includes(v)) throw new Error('--standards is minimal, standard, strict or skip');
   return { standards: v as 'minimal' | 'standard' | 'strict' | 'skip' };
+}
+
+/** Asks which folder to open, and opens it as `onecrew -C <folder>` does. */
+async function openWhere(from: string, cwd: string): Promise<number> {
+  const known = knownFolders();
+  for (const line of whereLines(from, known)) console.log(line);
+  for (;;) {
+    const io = terminalIO();
+    let typed: string;
+    try { typed = await io.ask(whereQuestion(known), 'folder'); } finally { io.close(); }
+    const to = whereTo(typed, known, from);
+    if ('problem' in to) { console.log(to.problem); continue; }
+    if ('leave' in to) return 0;
+    return 'setup' in to ? setup([], from, cwd) : dispatch([], to.open, false);
+  }
 }
 
 function terminalIO(): SetupIO & { close: () => void } {

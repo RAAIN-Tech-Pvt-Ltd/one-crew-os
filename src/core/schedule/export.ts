@@ -2,7 +2,7 @@
  * The schedule as a GitHub Actions workflow, for when this computer is not on reliably: GitHub runs the same jobs at the
  * same local times, and a finding fails the run, which GitHub reports by email.
  */
-import { parseCadence, toCron } from './schedule.ts';
+import { parseCadence, resting, toCron } from './schedule.ts';
 import type { ScheduleFile } from './schedule.ts';
 
 export const WORKFLOW_FILE = '.github/workflows/onecrew-schedule.yml';
@@ -17,9 +17,9 @@ export interface ExportOptions {
 /** The workflow text. Paused jobs are left out; a job cron cannot express is refused with the reason. */
 export function workflow(schedule: ScheduleFile, o: ExportOptions): string {
   const byCron = new Map<string, string[]>();
-  const agentJobs = schedule.jobs.filter((j) => !j.paused && j.check === 'agent');
+  const agentJobs = schedule.jobs.filter((j) => !resting(j, new Date()) && j.check === 'agent');
   if (agentJobs.length) throw new Error(`${agentJobs.map((j) => j.id).join(', ')}: an agent job runs where your agent is signed in, not in GitHub Actions; pause it or run it on this computer or your own server`);
-  for (const job of schedule.jobs.filter((j) => !j.paused)) {
+  for (const job of schedule.jobs.filter((j) => !resting(j, new Date()))) {
     let cron: string;
     try { cron = toCron(parseCadence(job.at), o.offsetMinutes); } catch (e) { throw new Error(`${job.id}: ${(e as Error).message}`); }
     byCron.set(cron, [...(byCron.get(cron) ?? []), job.id]);

@@ -30,7 +30,7 @@ test('the list puts who needs the person first, then what runs, then the rest by
   store.save({ ...store.list().find((x) => x.id === s.id)!, title: 'look around', at: Date.now() });
   const rows = (w = 130) => pane.rows('claude', 'claude', w, 30, [`agent:${runs.id}`]);
   const nav = rows().map((r) => r.nav?.t.trimEnd() ?? '').join('\n');
-  assert.match(nav, /^ \+ New session[\s\S]*NEEDS YOU 1\n ◎ ship it +3m\n {3}Bash npm publish[\s\S]*WORKING 1\n ◎ long job +5m\n {3}Bash npm test[\s\S]*RECENT 2\n▌✻ look around +now\n ✗ old work +1d/);
+  assert.match(nav, /^ \+ New session[\s\S]*NEEDS YOU 1\n ◎ ship it +3m\n {3}Bash npm publish[\s\S]*WORKING 1\n ◎ long job +5m\n {3}Bash npm test[\s\S]*RECENT 2\n▌✻ look around +now ×\n ✗ old work +1d ×/);
   assert.equal(rows().find((r) => r.nav?.t.includes('old work'))!.nav!.account, 'codex', 'a click opens it on its own account');
   assert.ok(rows().every((r) => !r.info), 'the details are closed until asked for');
   pane.toggle('info');
@@ -41,7 +41,25 @@ test('the list puts who needs the person first, then what runs, then the rest by
   assert.ok(rows(80).some((r) => r.nav) && rows(80).every((r) => !r.left), 'until the list is asked for');
   pane.pick(old);
   assert.ok(rows(80).some((r) => r.left), 'choosing a session shows it');
-  assert.ok(accountStrip([{ id: 'claude', provider: 'claude' }], 'claude', 120, true).hits.some((h) => h.id === '+sessions'));
+});
+
+test('one button shows and hides the list of sessions, in reach however many accounts there are, and the choice is kept', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `claude-${i}`, provider: 'claude' as const }));
+  for (const [hidden, label] of [[true, 'Show sessions'], [false, 'Hide sessions']] as const) {
+    assert.equal(accountStrip(many, 'claude-3', 80, hidden).text.slice(0, 5).trim().replace('│', '').trim(), '☰', 'narrow, it is the sign alone');
+    const strip = accountStrip(many, 'claude-3', 160, hidden);
+    assert.equal(strip.hits[0]!.id, '+sessions');
+    assert.ok(strip.text.slice(strip.hits[0]!.from - 1, strip.hits[0]!.to).includes(label));
+  }
+  assert.ok(!accountStrip(many, 'claude-3', 80).hits.some((h) => h.id === '+sessions'), 'no button where there is no list');
+  const { store, pane } = make();
+  const listed = (p: AgentPane) => p.rows('claude', 'claude', 130, 30, []).some((r) => r.nav);
+  assert.equal(listed(pane), true);
+  pane.toggle('nav');
+  assert.equal(listed(pane), false);
+  const next = new AgentPane('.', store);
+  next.current('claude', 'claude');
+  assert.equal(listed(next), false, 'still hidden the next time onecrew opens');
 });
 
 test('the arrow keys walk the sessions in the order shown, across accounts', () => {

@@ -10,6 +10,7 @@
  * security reviewer lists the difference so a person can tighten the team.
  */
 import { CAPS, capOf, chain, effectivePolicy, parseScope, projectOf, tree, unitOf, type Cap, type Scope, type Tree } from './scopes.ts';
+import { sameDepartment } from './department-list.ts';
 import type { Employee, Permission } from './people.ts';
 
 /** A repository where the policy holds a person below what GitHub grants. */
@@ -37,7 +38,7 @@ function departmentIn(t: Tree, c: Scope[]): string | undefined {
 export function capFor(t: Tree, e: Pick<Employee, 'authority' | 'department'>, repo: string): { cap: Cap; scope: Scope } | undefined {
   const c = scopeOfRepo(t, repo);
   const dept = departmentIn(t, c);
-  const outside = dept !== undefined && dept !== e.department;
+  const outside = dept !== undefined && !sameDepartment(dept, e.department);
   let held: { cap: Cap; scope: Scope } | undefined;
   // Widest first, so the scope named is the narrowest one that lowered the cap.
   for (const s of [...c].reverse()) {

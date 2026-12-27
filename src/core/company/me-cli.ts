@@ -6,8 +6,9 @@ import { meView, type MeView } from './me.ts';
 import { hours } from './time-cli.ts';
 import { localTime } from './time.ts';
 
-export const ME_HELP = `onecrew me --as <id> [--json]   your hours, leave, what waits for your decision, and what you can reach
+export const ME_HELP = `onecrew me [--as <id>] [--json]   your hours, leave, what waits for your decision, and what you can reach
 
+Without --as it is whoever is signed in: on the company server this computer is connected to, else on GitHub.
 --as must be an active employee in the registry. Each part is shown only when your identity, your teams' grants in the
 org snapshot or your authority profile gives it to you: approvals for someone who may approve a timesheet or leave,
 decisions for a profile that approves them, people for a company owner, auditor, department lead or manager. Your

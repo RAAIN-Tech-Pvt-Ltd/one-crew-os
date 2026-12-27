@@ -185,11 +185,12 @@ test('an agent session is started and carried on from the page, as the same sess
   assert.equal((await log()).running, true);
   assert.ok((await log()).lines.includes('you> Fix the total'));
 
-  await assert.rejects(act('session-say', { id, request: 'And the tax' }), /still answering/);
-  assert.equal(store.take(id!), null, 'a refused message does not wait to be sent');
+  assert.match(JSON.stringify(await act('session-say', { id, request: 'And the coupon' })), /sent when this reply ends/, 'what is said meanwhile waits');
+  assert.equal(store.take(id!), null, 'it is not given to the reply that is running');
+  assert.deepEqual((await log() as unknown as { waiting: string[] }).waiting, ['And the coupon']);
   running = [];
   await act('session-say', { id, request: 'And the tax' });
-  assert.equal(store.take(id!), 'And the tax');
+  assert.equal(store.take(id!), 'And the coupon\n\nAnd the tax', 'what waited goes along, in order');
   await assert.rejects(act('session-say', { id: 's99', request: 'x' }), /no session s99/);
 
   // What the terminal sets with edits, /model, /thinking and /mode.
@@ -210,7 +211,7 @@ test('an agent session is started and carried on from the page, as the same sess
   running = [];
   await act('session-allow', { id, tool: 'Bash' });
   assert.deepEqual((await view()).set.allowed, ['Bash']);
-  assert.equal(store.take(id!), 'And the tax');
+  assert.equal(store.take(id!), 'And the coupon\n\nAnd the tax');
 
   running = [`agent:${id}`];
   await assert.rejects(act('session-delete', { id }), /still answering/);
@@ -225,7 +226,7 @@ test('the people read from GitHub teams who are not in the registry are listed, 
   const view = () => page.endpoints.people!(none) as { unlisted: { login: string; githubId: number; teams: string[] }[] };
   await act('people-add', { id: 'dana', login: 'dana', email: 'd@a.test', department: 'ops', position: 'CEO', authority: 'company_owner' });
   importSnapshot(root, { version: 1, org: 'acme', importedAt: 'x', teams: [{ slug: 'eng', members: [1, 2], repos: [] }, { slug: 'ops', members: [1, 3], repos: [] }], logins: { dana: 1, lee: 2, ann: 3 } });
-  assert.deepEqual(view().unlisted, [{ login: 'ann', githubId: 3, teams: ['ops'] }, { login: 'lee', githubId: 2, teams: ['eng'] }]);
+  assert.deepEqual(view().unlisted, [{ login: 'ann', githubId: 3, teams: ['ops'], department: 'ops' }, { login: 'lee', githubId: 2, teams: ['eng'] }], 'a team named as a department proposes it');
   await act('people-add', { id: 'lee', login: 'lee', email: 'l@a.test', department: 'eng', position: 'Engineer', authority: 'employee', by: 'dana' });
   assert.deepEqual(view().unlisted.map((u) => u.login), ['ann']);
 });

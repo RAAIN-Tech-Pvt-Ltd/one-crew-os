@@ -7,6 +7,7 @@ import { rmSync } from 'node:fs';
 import { answererFor, type Answerer } from '../chat/agent.ts';
 import { answerQuestion, hubAddress, hubAddressFile, hubOrigin, remoteSession, remoteSignin, remoteSignout, setHubAddress, waitingQuestion } from '../hub/client.ts';
 import { httpFetch, type Http } from '../hub/signin.ts';
+import { connected } from './sync.ts';
 
 /** The request is held open by the server, so it may take longer than an ordinary call. */
 const RETRY_MS = 60_000;
@@ -65,7 +66,7 @@ export class ServerConnection {
     let shown: (t: string) => void = () => undefined;
     const code = new Promise<string>((ok) => { shown = ok; });
     const signing = remoteSignin(origin, this.home, (t) => { this.waiting ??= t; shown(t); }, this.http);
-    const done = signing.then(() => { setHubAddress(origin, this.home); }, (e: Error) => { this.problem = e.message; throw e; }).finally(() => { this.waiting = undefined; });
+    const done = signing.then(() => { setHubAddress(origin, this.home); connected(this.home); }, (e: Error) => { this.problem = e.message; throw e; }).finally(() => { this.waiting = undefined; });
     done.catch(() => undefined);
     return { code: await Promise.race([code, signing.then(() => 'Signed in.')]), done };
   }

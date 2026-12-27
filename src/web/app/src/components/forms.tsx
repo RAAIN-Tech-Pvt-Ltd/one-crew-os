@@ -3,6 +3,8 @@ import { useId, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { LoaderCircle, Plus, type LucideIcon } from 'lucide-react';
 import { act, can } from '../api.ts';
+import { fromLabels, fromPaths, Tree, type Node } from './Tree.tsx';
+import { When } from './When.tsx';
 import { Button } from './ui/button.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx';
 import { Field, Input, NativeSelect, Textarea } from './ui/input.tsx';
@@ -14,7 +16,16 @@ export interface FormField {
   label: string;
   hint?: string;
   /** `checks` is a list of choices to tick; `check` is one yes or no. */
-  kind?: 'text' | 'email' | 'date' | 'password' | 'area' | 'select' | 'check' | 'checks';
+  kind?: 'text' | 'email' | 'date' | 'number' | 'password' | 'area' | 'select' | 'check' | 'checks' | 'tree' | 'when';
+  /** The kind, or the hint, where it follows from what else is filled in. */
+  kindOf?: (v: Values) => 'text' | 'select' | 'tree';
+  hintOf?: (v: Values) => string | undefined;
+  /** For a tree: its folders. Without them the choices are read as paths. */
+  nodes?: readonly Node[];
+  /** For a schedule: whose clock it goes by, and whether it may be left to run only when somebody asks. */
+  zone?: string;
+  manual?: boolean;
+  once?: boolean;
   options?: readonly Option[] | ((v: Values) => readonly Option[]);
   required?: boolean;
   value?: string | boolean | string[];
@@ -47,12 +58,13 @@ function startOf(f: FormField): Values[string] {
   if (f.value !== undefined) return f.value;
   if (f.kind === 'check') return false;
   if (f.kind === 'checks') return [];
+  if (f.kind === 'when') return 'weekdays 09:00';
   return f.kind === 'select' && Array.isArray(f.options) && f.options.length ? optionOf(f.options[0]!).value : '';
 }
 const filled = (v: Values[string] | undefined): boolean => (typeof v === 'string' ? v.trim() !== '' : Array.isArray(v) ? v.length > 0 : v === true);
 
 /** A field with its choices as they are for what is filled in now. */
-type Settled = Omit<FormField, 'options'> & { options?: readonly Option[] };
+type Settled = Omit<FormField, 'options' | 'kindOf' | 'hintOf'> & { options?: readonly Option[] };
 function Control({ f, id, value, set }: { f: Settled; id: string; value: Values[string]; set: (v: Values[string]) => void }) {
   const [find, setFind] = useState('');
   if (f.kind === 'check') {
@@ -77,6 +89,17 @@ function Control({ f, id, value, set }: { f: Settled; id: string; value: Values[
       </fieldset>
     );
   }
+  if (f.kind === 'when') return <When id={id} label={f.label} value={String(value)} onChange={set} {...(f.zone ? { zone: f.zone } : {})} {...(f.manual ? { manual: true } : {})} {...(f.once ? { once: true } : {})} {...(f.hint ? { hint: f.hint } : {})} />;
+  if (f.kind === 'tree') {
+    const all = (f.options ?? []).map(optionOf), nodes = f.nodes ?? (all.some((o) => o.label !== o.value) ? fromLabels(all) : fromPaths(all.map((o) => o.value)));
+    return (
+      <fieldset className="grid min-w-0 gap-2">
+        <legend className="mb-2 text-sm font-medium">{f.label}</legend>
+        <Tree nodes={nodes} label={f.label} value={String(value)} onSelect={(id) => set(!f.required && id === value ? '' : id)} className="max-h-64 content-start overflow-y-auto rounded-lg border p-2" />
+        <p className="text-xs text-muted-foreground" aria-live="polite">{value ? `Chosen: ${nodes.find((n) => n.id === value)?.name ?? String(value)}` : f.required ? 'Choose one' : 'None chosen'}{f.hint ? `. ${f.hint}` : ''}</p>
+      </fieldset>
+    );
+  }
   const input = f.kind === 'area' ? <Textarea id={id} value={String(value)} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />
     : f.kind === 'select' ? <NativeSelect id={id} value={String(value)} onChange={(e) => set(e.target.value)}>{f.options?.map(optionOf).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</NativeSelect>
       : <Input id={id} type={f.kind ?? 'text'} autoComplete={f.kind === 'password' ? 'new-password' : undefined} value={String(value)} placeholder={f.placeholder} onChange={(e) => set(e.target.value)} />;
@@ -91,7 +114,7 @@ function FormDialog({ p, onClose }: { p: FormActionProps; onClose: () => void })
   const [error, setError] = useState('');
   const [reply, setReply] = useState<Reply | null>(null);
   const base = useId();
-  const shown = form.fields.filter((f) => !f.when || f.when(values)).map((f): Settled => { const { options, ...rest } = f, now = typeof options === 'function' ? options(values) : options; return { ...rest, ...(now ? { options: now } : {}) }; });
+  const shown = form.fields.filter((f) => !f.when || f.when(values)).map((f): Settled => { const { options, kindOf, hintOf, ...rest } = f, now = typeof options === 'function' ? options(values) : options, hint = hintOf?.(values) ?? rest.hint; return { ...rest, ...(kindOf ? { kind: kindOf(values) } : {}), ...(hint ? { hint } : {}), ...(now ? { options: now } : {}) }; });
   /** A choice that no longer stands, because another field changed, is the first one again. */
   const valueOf = (f: Settled): Values[string] => { const v = values[f.name]!; return f.kind === 'select' && f.options?.length && !f.options.some((o) => optionOf(o).value === v) ? optionOf(f.options[0]!).value : v; };
   const ready = shown.every((f) => !f.required || filled(valueOf(f)));

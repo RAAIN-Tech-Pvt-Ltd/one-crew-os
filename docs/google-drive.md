@@ -114,11 +114,16 @@ On the server, the company owner opens **Settings**, **Access**, **Google Drive*
 Nothing is deleted, and a folder that moves keeps its files and links. **Put names and places back** undoes the moves and names;
 who may open the folders stays closed. If the Drive or your people change after you looked, the plan is refused and you look again.
 
-When someone joins, moves department or leaves, look at the plan again: it holds just what changed. Once a day onecrew compares
+Once the folders are in order, onecrew keeps them so. When you add a person or a department, move someone or sync with GitHub, it makes
+the folder that is missing and shares or ends exactly what that change calls for. If Google refuses something, the page names it and the
+plan holds it. Once a day onecrew compares
 the sharing with your rules and tells the owners in their Inbox when somebody changed it in Google Drive.
 
 > Tested against a stand-in for Google Drive, not yet with a real one. A share with a Google group is named and left alone, because
 > onecrew does not know who is in it.
+
+People who use a personal Google account are shared with at that address, once an owner approved it:
+[Google Drive, also for people with a personal email](access.md#google-drive-also-for-people-with-a-personal-email).
 
 ## The second way: a key file
 
@@ -195,6 +200,7 @@ who asks. Who may open a file is asked again every time, so a change in sharing 
 | Google says the API has not been used or is disabled | step 2, in the same project as the service account |
 | Google says the storage quota has been exceeded | the folder is in a personal My Drive: use a Shared drive |
 | you cannot share outside your organization | your Google Workspace administrator must allow the service account's email |
+| "Google could not be reached from here" | the server tried four times. See that it may open `www.googleapis.com` and `oauth2.googleapis.com`, then try again |
 
 ## Disconnect it
 

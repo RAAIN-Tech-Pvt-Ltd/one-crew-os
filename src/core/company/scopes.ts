@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { readRecord, writeJsonAtomic } from '../state.ts';
 import { workspacePaths } from '../paths.ts';
+import { properName } from './department-list.ts';
 import { companyRecord } from './home.ts';
 
 export const KINDS = ['department', 'product', 'project'] as const;
@@ -49,7 +50,7 @@ export const hasScopes = (root: string): boolean => existsSync(file(root));
 export function tree(root: string): Tree {
   if (!hasScopes(root)) return { version: 1, company: {}, departments: [], products: [], projects: [{ id: 'workspace', name: basename(root) }], answers: {}, implicit: true };
   const t = readRecord<Partial<Tree>>(file(root), {});
-  return { version: 1, company: t.company ?? {}, departments: t.departments ?? [], products: t.products ?? [], projects: t.projects ?? [], answers: t.answers ?? {} };
+  return { version: 1, company: t.company ?? {}, departments: (t.departments ?? []).map((d) => ({ ...d, name: properName(d.name ?? d.id) })), products: t.products ?? [], projects: t.projects ?? [], answers: t.answers ?? {} };
 }
 
 /** The tree to change: the implicit workspace project is not written into a new file. */

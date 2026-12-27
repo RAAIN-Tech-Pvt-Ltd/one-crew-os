@@ -44,7 +44,7 @@ export interface HubDeps { http?: Http; sleep?: Sleep; /** GitHub for approving 
 const BOOLEAN_FLAGS = new Set(['--verify', '--no-inbox', '--phone']);
 const flag = (a: string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
 const positional = (a: string[]): string[] => { const out: string[] = []; for (let i = 0; i < a.length; i++) { if (a[i]!.startsWith('--')) { if (!BOOLEAN_FLAGS.has(a[i]!)) i++; } else out.push(a[i]!); } return out; };
-const defaultReporter = (): string => hostname().split('.')[0]!.replace(/[^\w.-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'computer';
+export const defaultReporter = (): string => hostname().split('.')[0]!.replace(/[^\w.-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'computer';
 const groups = (g: Record<string, number>): string => RUN_GROUPS.filter((k) => g[k]).map((k) => `${k} ${g[k]}`).join(', ') || 'no runs';
 
 export function reportFor(root: string, reporter: string, home: string = dataHome()): HubReport {

@@ -41,6 +41,7 @@ import { changesOf, recordChange, roleOwned, settleChange, type Change } from '.
 import { inboxesOf, sanitizeInbox, storeInbox } from './inbox.ts';
 import { checkSubscription, dropEndpoint, pushFile, pushKeys, pushPayload, sendPush, subscribe, subscriptionsOf, unsubscribe } from './push.ts';
 import { writeReport, type HubReport } from './report.ts';
+import { dropTalk, keyOf, MOST_BODY, sanitizeTalk, storeTalk } from '../host/conversations.ts';
 import { brandPage, GITHUB_MARK, type BrandPage } from '../brand-page.ts';
 import { sessionRule } from './session-rule.ts';
 import { COOKIE_NAME, RateLimit, checkSession, createSession, endSession, sameOrigin, sessionCookie, sessionsFile } from './sessions.ts';
@@ -698,6 +699,23 @@ export function createHubHandler(ctx: HubContext): (req: IncomingMessage, res: S
           const all = inboxesOf(ctx.home, who.employee.id).map((s) => ({ ...s, chain: place(t, s) }));
           appendAudit(audit, { who: who.employee.id, what: 'inbox read', scope: 'self', outcome: 'ok', from, detail: `${all.length} workspace(s)` });
           json(res, 200, { who: who.employee.id, workspaces: all });
+          return;
+        }
+        if (method === 'POST' && path === '/api/conversations') {
+          // A person's own agent conversations: kept for them alone. What was said is never written to the audit trail.
+          let raw: unknown;
+          try { raw = JSON.parse(await readBody(req, MOST_BODY)); } catch (e) { json(res, 400, { error: (e as Error).message === 'too large' ? 'the conversation is too large' : 'the conversation is not JSON' }); return; }
+          try {
+            const drop = (raw as { drop?: unknown } | null)?.drop;
+            if (typeof drop === 'string') {
+              if (dropTalk(ctx.home, who.employee.id, drop)) appendAudit(audit, { who: who.employee.id, what: 'conversation deleted', scope: 'self', outcome: 'ok', from, detail: drop });
+              json(res, 200, { dropped: drop });
+              return;
+            }
+            const t = sanitizeTalk(raw);
+            if (storeTalk(ctx.home, who.employee.id, t)) appendAudit(audit, { who: who.employee.id, what: 'conversation kept', scope: 'self', outcome: 'ok', from, detail: keyOf(t) });
+            json(res, 200, { kept: keyOf(t) });
+          } catch (e) { json(res, 400, { error: `not read: ${(e as Error).message}` }); }
           return;
         }
         if (method === 'GET' && path === '/api/view') {

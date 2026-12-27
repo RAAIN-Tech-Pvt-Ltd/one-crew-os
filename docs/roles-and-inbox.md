@@ -84,6 +84,14 @@ In the browser the same is on **Settings**, **Connections** and on **Company**, 
 
 ## When roles run
 
+Each assistant has its own time. To choose another, press **When it runs** beside it on the Assistants page, or:
+
+```
+onecrew role schedule cto "weekly mon 09:00"
+onecrew role schedule cto manual     # only when somebody asks
+onecrew role schedule cto usual      # back to its own time
+```
+
 Switching a role on adds one job to `.onecrew/schedule.json` at the role's `cadence`, and the runner on this computer
 (`onecrew schedule install`) runs it from then on. A role that listens for `ci-failed`, `release-published` or
 `issue-labelled` also turns on the `role-events` job, which looks at the watched repositories every 15 minutes and starts

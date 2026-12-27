@@ -85,11 +85,11 @@ export function tasksListing(items: readonly WorkLine[]): Listing {
 const JOB: Record<JobLine['state'], [string, Color]> = { running: ['running', 'green'], waiting: ['waits for a reset', 'yellow'], held: ['held back', 'yellow'], paused: ['paused', 'darkgray'], failed: ['failed', 'red'], ok: ['ok', 'gray'], new: ['not run yet', 'gray'] };
 export function jobsListing(o: Overview): Listing {
   const one = (j: JobLine): Item => ({
-    id: j.id, title: j.id, side: JOB[j.state][0], c: JOB[j.state][1],
-    detail: [{ t: j.status, c: JOB[j.state][1] }, gap, g(`Does       ${j.what}`), g(`Next run   ${j.next}`), g(`Delivers   ${j.delivers}`), g(`Runs on    ${j.where}`)],
+    id: j.id, title: j.title, side: JOB[j.state][0], c: JOB[j.state][1],
+    detail: [{ t: j.status, c: JOB[j.state][1] }, gap, g(`Does       ${j.what}`), g(`Next run   ${j.next}`), g(`Delivers   ${j.delivers}`), g(`Runs on    ${j.where}`), ...(j.title === j.id ? [] : [g(`Id         ${j.id}`)])],
     actions: [
       key('r', 'run now', `schedule run ${j.id}`, true), key('p', j.paused ? 'resume' : 'pause', `schedule ${j.paused ? 'resume' : 'pause'} ${j.id}`, true),
-      key('e', 'change', `schedule edit ${j.id} `), ...(j.kind === 'agent' ? [key('d', 'dry run', `schedule dryrun ${j.id}`, true)] : []), key('v', 'save as template', `schedule template save ${j.id}-template --from ${j.id}`), key('x', 'remove', `schedule remove ${j.id}`),
+      key('e', 'change', `schedule edit ${j.id} `), ...(j.kind === 'agent' ? [key('d', 'dry run', `schedule dryrun ${j.id}`, true)] : []), key('v', 'save as template', `schedule template save ${j.id}-template --from ${j.id}`), key('c', 'copy', `schedule copy ${j.id} ${j.id}-copy`), key('u', 'undo last change', `schedule undo ${j.id}`), key('x', 'remove', `schedule remove ${j.id}`),
     ],
   });
   const of = (...is: JobLine['state'][]): Item[] => o.jobs.filter((j) => is.includes(j.state)).map(one);
@@ -97,8 +97,8 @@ export function jobsListing(o: Overview): Listing {
   return {
     top: { t: `${some(o.jobs.length, 'job')}  ·  ${of('running', 'waiting').length} working or waiting  ·  ${failed.length} failed  ·  on our platform ${o.platform.used} of ${o.platform.cap}`, c: failed.length ? 'red' : 'gray' },
     groups: [{ title: 'FAILED', c: 'red', items: failed }, { title: 'WORKING', c: 'green', items: of('running', 'waiting') }, { title: 'READY', c: 'darkgray', items: of('ok', 'new', 'held') }, { title: 'PAUSED', c: 'darkgray', items: of('paused') }],
-    actions: [key('t', 'from a template', 'schedule template list', true), key('n', 'new', 'schedule add my-job --agent any --prompt "" --budget 2 --at "daily 02:00"')],
-    empty: 'A scheduled job is an agent or a check that works by itself: every night, every week, or when something happens. A template has the settings ready.',
+    actions: [key('t', 'from a template', 'schedule template list', true), key('n', 'new', 'schedule add my-job --agent any --prompt "" --budget 2 --at "daily 02:00"'), key('b', 'new report', 'schedule add my-report --briefing --prompt "" --at "weekdays 09:00"')],
+    empty: 'A scheduled job is an agent or a check that works by itself: every night, every week, or when something happens. A template has the settings ready: press t, or type schedule template list --for marketing for one department.',
   };
 }
 

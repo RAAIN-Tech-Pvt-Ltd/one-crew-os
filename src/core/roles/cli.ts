@@ -37,13 +37,15 @@ import { dataHome } from '../paths.ts';
 import { postsHere } from '../social/report.ts';
 import { join } from 'node:path';
 import { draftOf, promise, settled } from './make.ts';
-import { answerItem, connectable, connectRunner, customizeRole, inboxEntries, roleSpend, packsAt, placeRole, preview, roleRows, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
+import { pauseChoices } from './pause.ts';
+import { answerItem, connectable, connectRunner, customizeRole, inboxEntries, pauseItem, pausesView, resumePause, roleSpend, packsAt, placeRole, preview, roleRows, scheduleRole, setConnection, setRepositories, storeAt, switchRole, type Where } from './service.ts';
 
 export const ROLE_HELP = `onecrew role [list] [--json]   every role assistant: where it comes from, when it runs, whether it is on, and what it still needs
 onecrew role show <name>   what the role reads, may produce and spend, and its instructions
 onecrew role on|off <name>   switch a role on or off: on schedules it at its cadence, off removes the job and keeps its findings
 onecrew role on <name> --connect [--repository <owner/name>]... [--objective "<text>"]... [--month-budget <amount> [--spent-in <YYYY-MM=amount>]...]   connect what it uses, give it what it asks for, and switch it on, in one step
 onecrew role connect|disconnect <source|output>   say what this workspace has connected (${[...SOURCES, ...OUTPUTS].filter((x) => !['repository', 'docs', 'work-map', 'company-records', 'inbox'].includes(x)).join(', ')})
+onecrew role schedule <name> ["weekdays 09:00"|"weekly mon 09:00"|"every 6h"|manual|usual]   when an assistant runs; manual is only when somebody asks, usual goes back to its own time
 onecrew role customize <name> [--instructions "<words>"|none] [--account <id>|none] [--model <name>|none] [--effort low|medium|high|none]   what the company tells an assistant, and the account, model and thinking it works with; nothing given shows it
 onecrew role results <name> [<place>,...|none]   where else what it finds goes: github:<owner/name>, drive:<folder>, slack, teams, telegram, whatsapp, discord; its findings are always in the Inbox
 onecrew role run <name> [--trigger <what started it>] [--evidence-only] [--json]   run a role now: the engine reads for itself, or your coding agent does, read-only and within the role's budget; its findings go to the Inbox
@@ -72,6 +74,9 @@ onecrew inbox approve <id> [--yes] [--to issue|document|drive|chat] [--repo <own
 onecrew inbox reject <id> [--reason "<why>"] [--by <id> [--authority <profile>]]   not useful: it is removed and comes back only if it gets worse; the assistant learns from the reason
 onecrew inbox return <id> --reason "<what to fix>" [--by <id> [--authority <profile>]]   send it back to the assistant that wrote it; the reason (200 characters at most) is in its next run
 onecrew inbox done <id> [--by <id> [--authority <profile>]]   mark it as done: nothing is created or sent, and it leaves the open items
+onecrew inbox pause <id> [--for 3d|1w|2m|always] [--only same|target|kind|place] [--by <id>]   not now: keep it, and with --only everything like it, out of the Inbox for a week or as long as you say. same is this kind about this thing, target this kind in its repository, kind this kind everywhere, place everything about its repository. It comes through if it gets worse
+onecrew inbox paused   what is paused, until when, and how often it was kept out
+onecrew inbox resume <pause>   end a pause such as P-1; what it held is back
 onecrew inbox send <id> <place>,...   send a report or a finding on: github:<owner/name> opens an issue, drive:<folder> writes a document, and slack, teams, telegram, whatsapp or discord sends it to you
 A role that has owners (role-<name> in .onecrew/company/authority.json) takes answers only from someone with one of
 those profiles: --by names you, and with an employee registry your profile comes from it, so --authority is ignored.`;
@@ -118,7 +123,7 @@ async function evalCommand(args: string[], root: string, out: (t: string) => voi
 }
 
 const flag = (a: string[], n: string): string | undefined => { const i = a.indexOf(`--${n}`); return i >= 0 ? a[i + 1] : undefined; };
-const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--account', '--baseline', '--repository', '--month-budget', '--spent-in', '--instructions', '--model', '--effort']);
+const VALUED = new Set(['--reason', '--trigger', '--spent', '--runner', '--objective', '--role', '--for', '--only', '--account', '--baseline', '--repository', '--month-budget', '--spent-in', '--instructions', '--model', '--effort']);
 const valuesOf = (a: string[], n: string): string[] => a.flatMap((x, i) => (x === `--${n}` && a[i + 1] !== undefined ? [a[i + 1]!] : []));
 const positional = (a: string[]): string[] => { const out: string[] = []; for (let i = 0; i < a.length; i++) { if (a[i]!.startsWith('--')) { if (VALUED.has(a[i]!)) i++; } else out.push(a[i]!); } return out; };
 const TRIGGER = /^[a-z][a-z0-9:/#._-]{0,200}$/i;
@@ -195,6 +200,7 @@ function tell(root: string, s: RoleSeams, role: string, changed: Finding[], now:
     // A note between roles is not news for a person; it reaches one once it is significant.
     if (f.level === 'roles') continue;
     const it = items.find((i) => i.findingId === f.id && !i.to && i.status === 'open');
+    if (!it && items.some((i) => i.findingId === f.id && !i.to && i.status === 'paused')) continue;
     send(root, { key: f.fingerprint, version: String(f.history.length), source: role, kind: 'finding', severity: f.severity, title: f.title, ...(it ? { item: it.id } : {}) }, o);
   }
   for (const it of items.filter((i) => i.role === role && !i.findingId && !i.to && i.status === 'open' && i.updatedAt === now)) {
@@ -388,6 +394,11 @@ export async function roleCommand(args: string[], root: string, out: (t: string)
       out(`It works with ${[uses?.account ?? 'whichever account has room', uses?.model ?? `a ${pack.model} model`, ...(uses?.effort ? [`${uses.effort} thinking`] : [])].join(', ')}.`);
       return 0;
     }
+    if (sub === 'schedule') {
+      const at = args.slice(args.indexOf(name) + 1).filter((x) => !x.startsWith('--')).join(' ');
+      out(at ? scheduleRole(where(root, s), name, at) : `${pack.title} runs ${pack.cadence ?? 'only when somebody asks it to'}${pack.usual ? `; its usual time is ${pack.usual}` : ''}.`);
+      return 0;
+    }
     if (sub === 'results') { out(resultsHere(s.home ?? dataHome(), `role:${name}`, file)); return 0; }
     const missing = unconnected(pack, settings);
     if (sub === 'prompt') { const st = store(root, s); out(buildPrompt(pack, [], notesFor(st, pack.name), movedFrom(st, pack.name), limitsIn(settings), toldBy(root, pack, settings))); return 0; }
@@ -444,6 +455,13 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
       if (!items.length) out(role ? `No notes wait for ${role}.` : 'The Inbox is empty: nothing waits for you. onecrew role list shows the roles.');
       return 0;
     }
+    if (sub === 'paused') {
+      const all = pausesView(where(root, s));
+      for (const p of all) out(`${p.id}  ${p.words}  ${p.until === undefined ? 'until you resume it' : `until ${new Date(p.until).toISOString().slice(0, 10)}`}, kept out ${p.held} time${p.held === 1 ? '' : 's'}${p.by ? `, by ${p.by}` : ''}  (onecrew inbox resume ${p.id})`);
+      if (!all.length) out('Nothing is paused. onecrew inbox pause <id> keeps an item, or everything like it, out of the Inbox for a while.');
+      return 0;
+    }
+    if (sub === 'resume') { if (!id) { out('say which: onecrew inbox paused lists them'); return 2; } out(resumePause(where(root, s), id)); return 0; }
     const it = st.items().find((i) => i.id === id);
     if (!it) { out(id ? `no Inbox item ${id}` : INBOX_HELP); return id ? 1 : 2; }
     const f = finding(it.findingId);
@@ -461,6 +479,7 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
         for (const l of preview(settings, f)) out(l);
       }
       for (const l of reviewLines()) out(l);
+      if (it.status === 'open' && !it.to) for (const c of pauseChoices(it, f)) out(`not now: onecrew inbox pause ${it.id}${c.scope === 'same' ? '' : ` --only ${c.scope}`}   ${c.words}`);
       if (it.reason) out(`rejected: ${it.reason}`);
       if (it.by) out(`answered by ${it.by}${it.authority ? ` as ${it.authority}` : ''}`);
       return 0;
@@ -484,6 +503,7 @@ export async function inboxCommand(args: string[], root: string, out: (t: string
       return 0;
     }
     if (sub === 'reject') { const r = await answerItem(where(root, s), it.id, 'reject', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} rejected; ${f ? `${f.id} is dismissed and comes back only if it gets worse.` : 'it will not be shown again.'}`); return 0; }
+    if (sub === 'pause') { out(pauseItem(where(root, s), it.id, { ...as, ...(flag(args, 'for') ? { length: flag(args, 'for')! } : {}), ...(flag(args, 'only') ? { scope: flag(args, 'only')! } : {}), ...(s.api ? { api: s.api } : {}), ...(s.now !== undefined ? { now: s.now } : {}) })); return 0; }
     if (sub === 'return') { const r = await answerItem(where(root, s), it.id, 'return', { ...as, reason: flag(args, 'reason') ?? '', ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} sent back to ${r.role} with your reason; it comes back to you when ${r.role} next finds it.`); return 0; }
     if (sub === 'done') { const r = await answerItem(where(root, s), it.id, 'done', { ...as, ...(s.now !== undefined ? { now: s.now } : {}) }); out(`${r.id} is done; nothing was created or sent.`); return 0; }
   } catch (e) { out((e as Error).message); return 1; }

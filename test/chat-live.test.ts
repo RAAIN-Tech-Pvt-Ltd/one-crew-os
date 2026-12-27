@@ -1,7 +1,7 @@
 // The chat while it answers: what is written so far, stopping it, looking for more, and several conversations.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -104,4 +104,18 @@ test('the pieces of a long file that answer the question are taken, and a named 
   assert.match(pick([{ name: 'Handbook.docx', parts: long }], 'What is the notice period?')[0]!, /Chapter 31\nThe notice period is 90 days/);
   const named = pick([{ name: 'Handbook.docx', parts: long.slice(0, 20) }], 'Summarise the handbook')[0]!;
   assert.ok(named.includes('Chapter 0') && named.includes('Chapter 19'));
+});
+
+test('a scheduled report is written from what the person may read, is not one of their talks, and waits for their computer when the server has no agent', async () => {
+  const root = repo({ 'a.md': '# Refunds\n\nWithin 14 days.\n' }), home = tmp('home'), prompts: string[] = [];
+  const here = new ChatService({ root, home, answerer: () => async (p) => { prompts.push(p); return 'Refunds take 14 days [1].'; } });
+  const r = await here.report(undefined, 'Sum up the refunds');
+  assert.equal(r.text, 'Refunds take 14 days [1].');
+  assert.match(prompts[0]!, /Within 14 days/);
+  assert.equal(r.sources.length, 1);
+  assert.equal(here.view(undefined).length, 0);
+  const away = new ChatService({ root, home, server: true, answerer: () => undefined, reportWaitMs: 30 });
+  await assert.rejects(away.report(undefined, 'Sum up the refunds'), /has no AI account for reports, and your own computer was not connected/);
+  const left = readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => readFileSync(join(f.parentPath, f.name), 'utf8')).join('');
+  assert.doesNotMatch(left, /Sum up the refunds/, 'what nobody wrote does not stay behind for a computer that comes later');
 });
